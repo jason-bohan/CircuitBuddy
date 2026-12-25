@@ -54,6 +54,15 @@ def open_pack(rows):
             + frame(PREFIX[:6] + [9, 0, 1, 2, 3, 4, 10, 6, 7, *([0] * 10), 1]) + pack_listing(rows))
 
 
+def save_settings():
+    """Independent active-pack settings response before opening a file session."""
+    return frame(PREFIX[:6]+[9,0,1,2,3,4,10,6,7,*([0]*10),1])+["wait 60"]
+
+
+def save_listing(rows):
+    return save_settings()+pack_listing(rows)
+
+
 def confirm_save(rows, target, generation, cutoff=55):
     """Fresh settings, directory and exact byte read after rename ACK."""
     new_name=f"{target:02}_CB Knobs 05-{generation:04}.wav"
@@ -151,11 +160,11 @@ class KnobFile(unittest.TestCase):
         script += ["wait 300"] + read_reply(9, older, bad_crc=not older_readable)
         script += ["wait 60", BEACON, "wait 60", "expect bp_ready 2",
                    "turn K1 15 5", "wait 40", "tap SAVE", "wait 40"]
-        script += pack_listing(rows) + ["wait 60"]
+        script += save_listing(rows) + ["wait 60"]
         script += read_reply(11, corrupt) + ["wait 300"]
         script += read_reply(9, older, bad_crc=not older_readable) + ["wait 300"]
         if older_readable:
-            script += ack() + ["wait 40"] + ack(*nib(0), 5, 1, 11)
+            script += save_settings() + ack() + ["wait 40"] + ack(*nib(0), 5, 1, 11)
             script += ["wait 1000", BEACON, "wait 500"]
             if finish:
                 script += ack(*nib(1), 5, 1, 11) + ["wait 100"]
@@ -201,7 +210,7 @@ class KnobFile(unittest.TestCase):
         newest = knob_file([("Ember Bass", session_row(DEFAULTS))], gen=3)
         script = open_pack(rows) + ["wait 60"] + read_reply(11, newest)
         script += ["wait 60", BEACON, "wait 60", "expect bp_ready 2", "tap SAVE", "wait 40"]
-        script += pack_listing(rows) + ["wait 60", "expect direct_job 9", "usbh midi CF 45 00"]
+        script += save_listing(rows) + ["wait 60", "expect direct_job 9", "usbh midi CF 45 00"]
         script += read_reply(11, newest) + ["wait 300", "expect direct_job 0"]
         messages = sent_messages(self.play(script))
         self.assertFalse([m for m in messages if m[:1] == [1] and m[12:13] == [1]])
@@ -226,14 +235,14 @@ class KnobFile(unittest.TestCase):
 
     def test_clock_during_save_listing_retires_late_reply(self):
         rows = [(3, "03_Ember Bass.wav")]
-        script = self.clock_save_prefix(rows) + ["tap SAVE", "wait 40", "expect direct_job 10",
+        script = self.clock_save_prefix(rows) + ["tap SAVE", "wait 40"] + save_settings() + ["expect direct_job 10",
                   "usbh pkt 0ff80000", "wait 40"] + pack_listing(rows) + ["wait 60", "expect direct_job 0"]
         messages = sent_messages(self.play(script))
         self.assertFalse([m for m in messages if m[:1] == [1] and m[12:13] == [1]])
 
     def test_clock_before_write_header_refuses_late_open_ack(self):
         rows = [(3, "03_Ember Bass.wav")]
-        script = self.clock_save_prefix(rows) + ["tap SAVE", "wait 40"] + pack_listing(rows)
+        script = self.clock_save_prefix(rows) + ["tap SAVE", "wait 40"] + save_listing(rows) + ["wait 40"] + save_settings()
         script += ["wait 30", "expect direct_job 11", "usbh pkt 0ff80000", "wait 20"] + ack()
         script += ["wait 60", "expect direct_job 0"]
         messages = sent_messages(self.play(script))
@@ -244,7 +253,7 @@ class KnobFile(unittest.TestCase):
         newest = knob_file([("Ember Bass", session_row(DEFAULTS))], gen=3)
         script = open_pack(rows) + ["wait 60"] + read_reply(11, newest)
         script += ["wait 60", BEACON, "wait 60", "expect bp_ready 2", "tap SAVE", "wait 40"]
-        script += pack_listing(rows) + ["wait 60", "expect direct_job 9", "usbh pkt 0ff80000", "wait 40"]
+        script += save_listing(rows) + ["wait 60", "expect direct_job 9", "usbh pkt 0ff80000", "wait 40"]
         script += read_reply(11, newest) + ["wait 300", "expect direct_job 0", "expect bp_ready 2"]
         messages = sent_messages(self.play(script))
         self.assertFalse([m for m in messages if m[:1] == [1] and m[12:13] == [1]])
@@ -252,7 +261,7 @@ class KnobFile(unittest.TestCase):
     def test_explicit_stop_with_idle_clock_permits_new_save(self):
         rows = [(3, "03_Ember Bass.wav")]
         script = self.clock_save_prefix(rows) + ["usbh pkt 0ffc0000", "usbh pkt 0ff80000", "wait 20",
-                  "tap SAVE", "wait 40", "expect direct_job 10"] + pack_listing(rows) + ["wait 40", "expect direct_job 11"]
+                  "tap SAVE", "wait 40", "expect direct_job 10"] + save_listing(rows) + ["wait 40"] + save_settings() + ["expect direct_job 11"]
         handle = [5, 1, 0]
         script += ack() + ["wait 40"] + ack(*nib(0), *handle) + ["wait 900", BEACON, "wait 600"]
         script += ack(*nib(1), *handle) + ["wait 60"] + ack(*nib(2), *handle) + ["wait 60"] + ack(*handle)
@@ -268,7 +277,7 @@ class KnobFile(unittest.TestCase):
         """Turn Cutoff down, press SAVE and answer as the Rhythm does."""
         script = open_pack(rows) + ["wait 80", BEACON, "wait 40", "expect bp_ready 2", "turn K1 -72 5", "wait 40",
                                     "tap SAVE", "wait 40", "expect direct_job 10"]
-        script += ack() + pack_listing(rows)[len(ack()):] + ["wait 40", "expect direct_job 11"]
+        script += save_listing(rows) + ["wait 40"] + save_settings() + ["expect direct_job 11"]
         script += ack() + ["wait 40"]
         if refuse_header:
             script += frame(PREFIX + [5, *([0] * 11), 9]) + ["wait 40", "expect direct_job 0"]
@@ -284,7 +293,7 @@ class KnobFile(unittest.TestCase):
         handle = [5, 1, 2]
         script = open_pack(rows) + ["wait 80", BEACON, "wait 40", "expect bp_ready 2", "turn K1 -72 5", "wait 40",
                                     "tap SAVE", "wait 40"]
-        script += pack_listing(rows) + ["wait 40", "expect direct_job 11"]
+        script += save_listing(rows) + ["wait 40"] + save_settings() + ["expect direct_job 11"]
         script += ack() + ["wait 40"]
         if before_header_ack:
             script += change + ["wait 40"]
@@ -354,8 +363,8 @@ class KnobFile(unittest.TestCase):
         newest = knob_file([("Ember Bass", session_row(DEFAULTS))], gen=8)
         script = open_pack(rows) + ["wait 60"] + read_reply(11, newest) + ["wait 80", BEACON, "wait 40", "expect bp_ready 2",
                                                                 "turn K1 -72 5", "wait 40", "tap SAVE", "wait 40"]
-        script += pack_listing(rows) + ["wait 60"]
-        script += read_reply(11, newest) + ["wait 60"] + ack() + ["wait 40"]
+        script += save_listing(rows) + ["wait 60"]
+        script += read_reply(11, newest) + ["wait 60"] + save_settings() + ack() + ["wait 40"]
         handle = [5, 1, 9]
         script += ack(*nib(0), *handle) + ["wait 1500", BEACON, "wait 1500", BEACON]
         script += ack(*nib(1), *handle) + ["wait 300"] + ack(*nib(2), *handle) + ["wait 60"] + ack(*handle)

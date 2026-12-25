@@ -12,6 +12,15 @@ SAVE yet.
 
 ## Runtime Buddy Play knob SAVE readback
 
+The standalone FM-1 knob writer first queries fresh active-pack settings
+before opening a SAVE directory session, then checks settings again after
+the listing and any prior-generation read, immediately before opening the
+write. A changed active pack cannot authorize a new write to an old
+addressed pack, even if the file service still exposes that pack. An
+observed project/clock change or missing settings response aborts without
+reopening on a late reply. These are bounded pack/observed-project checks,
+not a native active-project acknowledgement from the Rhythm.
+
 The standalone FM-1 knob writer now treats the rename acknowledgement only
 as a completed write attempt. Before saying `Knobs saved to Rhythm` it
 rereads the active pack settings, resolves the newly named generation in

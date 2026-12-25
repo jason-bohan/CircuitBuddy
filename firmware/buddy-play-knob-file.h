@@ -40,7 +40,8 @@ static int ks_newer(unsigned a,unsigned b){
     unsigned d=(a+9999u-b)%9999u;
     return d && d<5000u;
 }
-enum { KS_BEGIN, KS_HEADER, KS_STREAM, KS_BLOCK, KS_CRC, KS_NAME, KS_CONFIRM_SETTINGS, KS_CONFIRM_LIST };
+enum { KS_BEGIN, KS_HEADER, KS_STREAM, KS_BLOCK, KS_CRC, KS_NAME, KS_CONFIRM_SETTINGS, KS_CONFIRM_LIST,
+       KS_SAVE_SETTINGS, KS_SAVE_LIST, KS_WRITE_SETTINGS };
 #define KS_CONFIRM 2u
 static int ks_busy(void){return direct.job>=DR_KNOB_READ;}
 /* SAVE preflight, transfer and its backup check/queued retry are deliberate
@@ -84,6 +85,8 @@ static int ks_same_project(void){
     return direct.known_project && bp_ks.loaded==1 && bp_ks.project==direct.project && bp_ks.pack==direct.pack;
 }
 static void ks_start_write(unsigned target);
+static void ks_open_write(void);
+static void ks_stop_save(void);
 /* A pending SAVE owns only its listing/backup read or unopened write. Do
    not fall back to another backup or keep a queued write after Start/clock. */
 static void ks_unverified(void){
@@ -92,11 +95,18 @@ static void ks_unverified(void){
     direct_status("Knob SAVE not verified");cb_dirty=1;
 }
 static int bp_store_settings_pending(void){
-    return bp_ks.verify==KS_CONFIRM && bp_ks.phase==KS_CONFIRM_SETTINGS;
+    return (bp_ks.verify==KS_CONFIRM && bp_ks.phase==KS_CONFIRM_SETTINGS) ||
+        bp_ks.phase==KS_SAVE_SETTINGS || bp_ks.phase==KS_WRITE_SETTINGS;
 }
 static void bp_store_settings_done(void){
-    if(!ks_same_project() || lib_playing()){ks_unverified();return;}
-    bp_ks.phase=KS_CONFIRM_LIST;
+    if(!ks_same_project()){
+        if(bp_ks.verify==KS_CONFIRM)ks_unverified();
+        else {direct_end();direct.quiet=plat_ms()+250;direct_status("Reload the Rhythm project to save");}
+        return;
+    }
+    if(lib_playing()){ks_stop_save();return;}
+    if(bp_ks.phase==KS_WRITE_SETTINGS){ks_open_write();return;}
+    bp_ks.phase=bp_ks.verify==KS_CONFIRM?KS_CONFIRM_LIST:KS_SAVE_LIST;
     direct_begin(DR_KNOB_LIST);
 }
 static void ks_stop_save(void){
@@ -297,6 +307,13 @@ static void ks_start_write(unsigned target){
     if(lib_playing()){ks_stop_save();return;}
     bp_ks.target=(uint8_t)target;
     bp_ks.newgen=(uint16_t)(bp_ks.slot[0]==KS_NONE?1u:bp_ks.gen[0]%9999u+1u);
+    /* Directory/backup reads may take time. Check the active pack again
+       immediately before starting the first write; target/generation are
+       frozen from that listing, never recomputed against a different pack. */
+    bp_ks.phase=KS_WRITE_SETTINGS;
+    direct_begin(DR_KNOB_LIST);
+}
+static void ks_open_write(void){
     bp_ks.rows=0;
     for(unsigned k=0;k<BP_NAMES;k++)bp_ks.rows+=ks_row_set(k);
     bp_ks.phase=KS_BEGIN;bp_ks.cache_r=bp_ks.cache_k=0;
@@ -334,6 +351,7 @@ static void bp_store_reply(const uint8_t *h,unsigned n){
     direct.deadline=plat_ms()+4000;
     switch(phase){
     case KS_BEGIN:
+        if(!ks_same_project()){direct_fail("Project changed - knobs not saved");return;}
         if(lib_playing()){ks_stop_save();return;}
         if(!ks_header()){direct_fail("USB busy - knobs not saved");return;}
         bp_ks.phase=KS_HEADER;break;
@@ -430,7 +448,7 @@ static void bp_store_save(void){
     }
     if(direct.job!=DR_IDLE || direct.quiet || bp_ks.retry){direct_status("Rhythm busy - try again");return;}
     if(lib_playing()){direct_status("Stop the Rhythm to save knobs");return;}
-    bp_ks.verify=0;
-    direct_status("Saving knobs");
+    bp_ks.verify=0;bp_ks.phase=KS_SAVE_SETTINGS;
+    direct_status("Checking Rhythm for SAVE");
     direct_begin(DR_KNOB_LIST);
 }
