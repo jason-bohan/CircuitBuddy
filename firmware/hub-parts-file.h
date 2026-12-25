@@ -86,6 +86,27 @@ struct hpf_snapshot {
 };
 _Static_assert(sizeof(struct hpf_snapshot)<=TRACK_BLOCK*2,"SAVE snapshot fits one leased page");
 static uint16_t hpf_page = HP_NONE;
+/* The same direct file service also carries an explicitly staged Save As
+   copy. Keep its independent state and buffer implementation below. */
+static int sc_active(void);
+static int sc_armed(void);
+static void sc_name(unsigned id,const uint8_t *s,unsigned len);
+static void sc_list_reset(void);
+static void sc_list_done(void);
+static unsigned sc_read_slot(void);
+static int sc_read_size_valid(uint32_t size);
+static void sc_read_byte(unsigned pos,uint8_t b);
+static int sc_read_done(void);
+static uint8_t sc_stream_byte(unsigned pos);
+static int sc_copy_knobs(void);
+static void sc_settings_done(void);
+static void sc_named(void);
+static void sc_fail(void);
+static void sc_cancel(void);
+static void sc_reset(void);
+static void sc_started_write(void);
+static int sc_poll_guard(void);
+
 static int hub_layout_in_front(void);
 static int hub_layout_have(void);                    /* hub-layout.h: the saved kit layout */
 static unsigned hub_layout_byte(unsigned i);
@@ -239,6 +260,7 @@ static struct hp_part *hpf_part(struct hp_dir *d,unsigned r){
 
 /* ---- listing: "NN_CB Parts PP-GGGG.wav" for the loaded project ---- */
 static void hpf_name(unsigned id,const uint8_t *s,unsigned len){
+    if(sc_active()){sc_name(id,s,len);return;}
     struct hpf_state *f=hpf(0);
     if(!f || !direct.known_project || id>=128)return;
     unsigned confirming=f->phase==HPF_CONFIRM_LIST;
@@ -282,6 +304,7 @@ static void hpf_name(unsigned id,const uint8_t *s,unsigned len){
     }
 }
 static void hpf_list_reset(void){
+    if(sc_active()){sc_list_reset();return;}
     struct hpf_state *f=hpf(0);
     if(f){
         if(f->phase==HPF_CONFIRM_LIST)f->tried=0;
@@ -294,11 +317,13 @@ static const uint8_t *hpf_check_ref(struct hpf_state *f){
         snap->refs+f->take_check*TAKE_REF_BYTES:0;
 }
 static unsigned hpf_read_slot(void){
+    if(sc_active())return sc_read_slot();
     struct hpf_state *f=hpf(0);
     const uint8_t *r=hpf_check_ref(f);
     return r?r[0]-1u:f?(f->phase==HPF_CONFIRM_READ?f->target:f->slot[f->tried]):0;
 }
 static int hpf_read_size_valid(uint32_t size){
+    if(sc_active())return sc_read_size_valid(size);
     const uint8_t *r=hpf_check_ref(hpf(0));
     if(!r)return size>=44 && size<=65535u;
     unsigned expected=r[1]|(unsigned)r[2]<<8|(unsigned)r[3]<<16;
@@ -429,7 +454,7 @@ static void hpf_parse_byte(struct hpf_state *f,unsigned pos,uint8_t b){
        (part && (!hp_add(part,n) || !hp_scan_put(part,part->count-1,scan))))f->rd_bad=1;
     if(!--f->rd_left){f->rd_rec++;f->rd_hdr=0;}
 }
-static void hpf_read_byte(unsigned pos,uint8_t b){hpf_parse_byte(hpf(0),pos,b);}
+static void hpf_read_byte(unsigned pos,uint8_t b){if(sc_active())sc_read_byte(pos,b);else hpf_parse_byte(hpf(0),pos,b);}
 static int hpf_archive_valid(const struct hpf_state *f,unsigned size,unsigned generation){
     return !f->rd_bad && f->rd_parts && f->rd_rec==2u*f->rd_parts+!!(f->rd_flags&HPF_BASS) &&
         f->readgen==generation && (!(f->rd_flags&2u) || f->rd_hdr==9) &&
@@ -460,6 +485,7 @@ static int hpf_confirm_valid(struct hpf_state *f){
 }
 static void hpf_take_next(struct hpf_state *f);
 static int hpf_read_done(void){
+    if(sc_active())return sc_read_done();
     struct hpf_state *f=hpf(0);
     if(f && f->phase==HPF_TAKE_CHECK){
         const uint8_t *r=hpf_check_ref(f);
@@ -533,6 +559,7 @@ static uint8_t hpf_record_byte(struct hpf_state *f,struct hp_dir *d){
     return v;
 }
 static uint8_t hpf_file_byte(struct hpf_state *f,unsigned pos){
+    if(sc_active())return sc_stream_byte(pos);
     struct hp_dir *d=hp_table(0);
     unsigned p=hpf_payload(f),total=hpf_file_size(f);
     if(pos<4)return (uint8_t)"RIFF"[pos];
@@ -616,7 +643,7 @@ static int hpf_crc_msg(struct hpf_state *f){
 static int hpf_rename(struct hpf_state *f){
     /* "TT_CB Parts PP-GGGG.wav" */
     uint8_t m[4+24];
-    static const char stem[]="_CB Parts ";
+    const char *stem=sc_copy_knobs()?"_CB Knobs ":"_CB Parts ";
     unsigned t=f->target,p=f->project+1u,g=f->newgen,o=4;
     m[0]=7;m[1]=5;m[2]=f->pack;m[3]=(uint8_t)t;
     if(t>=100)m[o++]=(uint8_t)('0'+t/100u);
@@ -684,6 +711,7 @@ static void hpf_start_write(struct hpf_state *f,unsigned target){
 }
 /* The listing is complete: read the newest (load), or write over the older (save). */
 static void hpf_list_done(void){
+    if(sc_active()){sc_list_done();return;}
     struct hpf_state *f=hpf(0);
     direct_end();          /* no quiet time before a write: the Rhythm's replies would be dropped */
     if(!f)return;
@@ -719,6 +747,7 @@ static void hpf_list_done(void){
     direct_status("No free slot: parts not saved");
 }
 static void hpf_settings_done(void){
+    if(sc_active()){sc_settings_done();return;}
     struct hpf_state *f=hpf(0);
     if(f && f->phase==HPF_WRITE_SETTINGS){
         if(!hpf_confirm_valid(f)){direct_fail("Project changed - parts not saved");return;}
@@ -782,6 +811,7 @@ static void hpf_reply(const uint8_t *h,unsigned n){
     case HPF_BEGIN:
         if(lib_playing()){hpf_stop_save();return;}
         if(!hpf_header(f)){direct_fail("USB busy - parts not saved");return;}
+        if(sc_active())sc_started_write();
         f->phase=HPF_HEADER;break;
     case HPF_HEADER:
         f->pos=0;f->block=0;f->crc_lo=f->crc_hi=0xffff;hpf_start_block(f);break;
@@ -793,6 +823,7 @@ static void hpf_reply(const uint8_t *h,unsigned n){
         if(!hpf_rename(f)){direct_fail("USB busy - parts not saved");return;}
         f->phase=HPF_NAME;break;
     case HPF_NAME:
+        if(sc_active()){sc_named();return;}
         f->phase=HPF_CONFIRM_SETTINGS;
         if(!hpf_confirm_valid(f)){hpf_unverified();return;}
         direct_status("Verifying saved parts");cb_dirty=1;
@@ -805,6 +836,7 @@ static void hpf_reply(const uint8_t *h,unsigned n){
 static int hpf_retire_clock_read(void){
     struct hpf_state *f=hpf(0);
     if(!f || !lib_playing())return 0;
+    if(sc_active()){sc_cancel();return !sc_active();}
     bs_join_stop_pending();
     if(f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING){hpf_pause_recall(f);return 1;}
     if(f->phase>=HPF_SAVE_SETTINGS && f->phase<=HPF_BEGIN){hpf_stop_save();return 1;}
@@ -816,6 +848,7 @@ static int sb_guide_active(void);
 static void hpf_poll(void){
     struct hpf_state *f=hpf(0);
     if(!f || hpf_retire_clock_read())return;
+    if(sc_active() && sc_poll_guard())return;
     if(direct.job==DR_PART_WRITE && f->phase==HPF_STREAM){
         unsigned before=f->wire;
         while(f->wire<f->wire_len && plat_midi_out_room(TO_USB)){
@@ -829,6 +862,7 @@ static void hpf_poll(void){
         if(f->wire>=f->wire_len)f->phase=HPF_BLOCK_ACK;
         return;
     }
+    if(sc_active())return;
     if(f->load_pending==3 && direct.job==DR_IDLE && !direct.quiet){
         f->load_pending=0;     /* explicit SAVE during the reply-drain quiet window */
         if(!hpf_same_project(f)){
@@ -878,6 +912,7 @@ static void hpf_job_cut(void){
     f->load_pending=1;f->phase=HPF_IDLE;
 }
 static void hpf_failed(void){
+    if(sc_active()){sc_fail();return;}
     struct hpf_state *f=hpf(0);
     if(!f)return;
     if(f->phase==HPF_VERIFY){
@@ -895,7 +930,7 @@ static void hpf_failed(void){
     f->phase=HPF_IDLE;hpf_release();
 }
 /* Unplugged: forget the listing; the parts in RAM stay until the next project loads. */
-static void hpf_reset(void){if(hpf_page!=HP_NONE){hpf_drop_snapshot(hpf(0));hp_give(hpf_page);hpf_page=HP_NONE;}}
+static void hpf_reset(void){sc_reset();if(hpf_page!=HP_NONE){hpf_drop_snapshot(hpf(0));hp_give(hpf_page);hpf_page=HP_NONE;}}
 /* Explicit SAVE from either face. The Rhythm's module emits its Save/exit
    word after queued edits drain; it saves the whole confirmed Buddy rack,
    not a native Rhythm project. Unlike the FM-1 page button it is independent
@@ -904,6 +939,7 @@ static int hpf_save_request(int rhythm){
     unsigned slot=cb_slot_number;
     const int kit=cb_page==CB_KIT && hub_layout_have();   /* the kit layout rides in the same file */
     if(!direct.connected)return 0;
+    if(sc_armed() || sc_active()){direct_status("Finish Buddy copy first");return 1;}
     if(bs_join_state>=BS_PARTS && bs_join_state<=BS_KNOBS){direct_status("Buddy SAVE in progress");return 1;}
     /* The name editor's SAVE is RAM-only. A Rhythm Save/exit word must not
        start a separate card write behind that modal, or queue a later retry. */
@@ -959,3 +995,5 @@ static void hpf_join_save(unsigned pack,unsigned project){
     if(direct.quiet)f->load_pending=3;else direct_begin(DR_PART_SETTINGS);
 }
 static int hpf_save_pressed(void){return hpf_save_request(0);}
+
+#include "song-sidecar-copy.h"
