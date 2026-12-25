@@ -141,3 +141,64 @@ Clock Rx (pad 31), Tx (pad 32), Program Change Tx (pad 30) and Tempo Sync if
 visible; matching BPM or transport lamps alone does not prove external clock
 follow. Leave clock following unverified if not observable. No live card
 changes or flashing to prove this contract.
+
+## Native FM-1 guide for a legacy saved project
+
+This is a **manual selection rehearsal adapter**, not the verified SM2
+song-ID handoff above. From FM-1 HOME+SEQ, select the exact saved
+pack/project row, SEL detail, EDIT Inspect, then K3 right (Guide).
+Inspection must have finished its CRC-checked native read and directory;
+the guide freezes that displayed numeric location and the observed native
+file CRC. It uses a temporary leased page and no persistent identity
+marker. Preserve any unsaved edits explicitly on the Rhythm before
+manually changing anything. The guide itself sends no PC, Save, Start or
+pack-select commands.
+
+1. On the actual Rhythm, use Shift+Projects to choose the displayed card
+   pack, then SEL on the FM-1 to request a fresh ordinary settings reply.
+   The display uses one-based card pack numbers (not a physical pad
+   number). A different reported pack stays on the pack step; no project
+   selection can be confirmed until the desired pack is observed.
+2. Use the Rhythm Projects view to choose the exact displayed one-based
+   project slot (even if it is the same slot, a fresh observation matters).
+   The guide waits for a new low project notice from the ordinary native
+   MIDI path or an accepted applied-slot beacon after the pack check.
+   The first periodic beacon after a pack reset establishes a baseline, not a
+   fresh selection. Queued/high notices, a stale notice from before the pack check, or the
+   wrong slot do not permit confirmation. A low event alone is still not
+   proof the desired revision is active.
+3. Check the actual Rhythm screen and press SEL on the FM-1 only when
+   the expected project is active, stopped and not queued. Busy recalls
+   and confirmed writes are not interrupted; retry manually. A second
+   fresh settings reply must still report the same pack and current
+   reported slot, then read the exact saved RUSE file again through the
+   ordinary full size/packet/CRC gate. Compare the full observed CRC with
+   the preselection file observation.
+4. Only after this sequence does the guide display Owner confirmed,
+   Reported pack/slot match, and Saved file CRC matches or changed.
+   **Applied revision unknown / Whole restore unverified / Open blocked**
+   remain explicit. The stock settings reply has no request nonce; the adapter can drain old
+   replies but cannot certify their freshness cryptographically. A matching saved-file CRC is not a comparison with
+   the applied live RAM, not proof of unchanged card identity, and not
+   a durable expected song revision. Actual project selection is entirely
+   the owner's operation using normal Rhythm controls; the native recall
+   machinery continues its existing behavior.
+
+While the guide is awaiting the owner's action, ordinary pack/project
+edges may update the target observation, but a changed pack resets the
+project-notice evidence. Any new such edge during the confirmation reads
+or after a result retires the guide. Playback, link/context loss or an
+unsafe recording state retire the attempt; late packets cannot publish.
+SEQ/HOME exits, K3 left cancels, and there is no automatic retry or save.
+A read error or no memory leaves Open blocked. The guide is not an SM6
+verified handoff and does not implement full SM7 restoration.
+
+Owner bench: start stopped with a known backed-up song, inspect an
+inactive pack with a duplicate title, and follow the exact guide above.
+First deliberately select the wrong pack and slot, then select correctly.
+Record the as-found Clock Rx (31), Tx (32), Program Change Tx (30) and
+Tempo Sync if visible. Observe whether native slot notices arrive after
+the pack check; if no notice is observed, don't infer application from a
+successful file read. Try same-slot reload, queued request, an unrelated
+project change and an unplug during recheck. No card modifications or
+automatic selection are requested by the guide.

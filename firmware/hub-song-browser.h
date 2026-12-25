@@ -17,12 +17,14 @@ struct sb_state {
     char name[4][49],query[SB_QUERY_MAX+1];
 };
 _Static_assert(sizeof(struct sb_state)<=TRACK_BLOCK*2,"song directory fits one pool page");
+enum { SG_PACK=1,SG_PROJECT,SG_RECHECK,SG_NATIVE,SG_MATCH,SG_CHANGED };
+struct sb_manual_guide { uint8_t stage,observed_pack,reported_slot,queued,busy; };
 struct sb_pack_label { uint8_t id; char name[103]; uint8_t row_pack[4]; };
 _Static_assert(sizeof(struct sb_pack_label)<=TRACK_BLOCK*2,"pack label fits one pool page");
 static uint16_t sb_page=HP_NONE;
 
 static struct sb_state *sb(void){return sb_page==HP_NONE?0:(struct sb_state *)track_pcm[sb_page];}
-static int sb_job(void){return direct.job==DR_SONG_PACKS || direct.job==DR_SONG_PROJECTS || direct.job==DR_SONG_PROJECT || direct.job==DR_SONG_PCM || direct.job==DR_SONG_PCM_READ;}
+static int sb_job(void){return direct.job==DR_SONG_PACKS || direct.job==DR_SONG_PROJECTS || direct.job==DR_SONG_PROJECT || direct.job==DR_SONG_PCM || direct.job==DR_SONG_PCM_READ || direct.job==DR_SONG_GUIDE_SETTINGS;}
 static struct song_native_deps *sb_deps(const struct sb_state *s){
     return !s || s->deps_page==HP_NONE?0:(struct song_native_deps *)track_pcm[s->deps_page];
 }
@@ -42,8 +44,14 @@ static void sb_scan_release(struct song_native_deps *d){
     if(!scan)return;
     hp_give(scan->crc_page[0]);hp_give(scan->crc_page[1]);hp_give(d->scan_page);d->scan_page=HP_NONE;
 }
+static struct sb_manual_guide *sb_guide(const struct song_native_deps *d){
+    return !d || d->guide_page==HP_NONE?0:(struct sb_manual_guide *)track_pcm[d->guide_page];
+}
+static void sb_guide_release(struct song_native_deps *d){
+    if(d && d->guide_page!=HP_NONE){hp_give(d->guide_page);d->guide_page=HP_NONE;}
+}
 static void sb_deps_release(struct sb_state *s){
-    if(s && s->deps_page!=HP_NONE){sb_check_release(sb_deps(s));sb_scan_release(sb_deps(s));hp_give(s->deps_page);s->deps_page=HP_NONE;}
+    if(s && s->deps_page!=HP_NONE){sb_check_release(sb_deps(s));sb_scan_release(sb_deps(s));sb_guide_release(sb_deps(s));hp_give(s->deps_page);s->deps_page=HP_NONE;}
 }
 static int sb_has(const uint8_t *m,unsigned id){return !!(m[id/8]&(1u<<(id%8)));}
 static void sb_end_read(void){
@@ -70,13 +78,38 @@ static void sb_failed(unsigned error){
     s->rows=s->total=s->detail=0;
     app_redraw();
 }
-static void sb_direct_fail(void){struct song_native_deps *d=sb_deps(sb());sb_failed(d?(d->check_state==1?10:9):0);}
+static void sb_direct_fail(void){struct song_native_deps *d=sb_deps(sb());sb_failed(d?(sb_guide(d)?11:d->check_state==1?10:9):0);}
 static void sb_context_changed(void){
     struct sb_state *s=sb();
     if(!s)return;
     sb_filter_release(s);sb_label_release(s);sb_deps_release(s);sb_end_read();
     s->rows=s->total=s->detail=0;s->phase=SB_CLOSING;
     app_redraw();
+}
+/* Normal project/pack actions belong to the owner. Only the guide's
+ * waiting phase can retain a display target across these observations;
+ * any event after confirmation retires the whole attempt. */
+static void sb_guide_pack_edge(void){
+    struct sb_state *s=sb();struct sb_manual_guide *g=sb_guide(sb_deps(s));
+    if(!g || (s->phase!=SB_READY && !(g->stage==SG_PACK && direct.job==DR_SONG_GUIDE_SETTINGS))){
+        sb_context_changed();return;
+    }
+    if(g->stage!=SG_PACK && g->stage!=SG_PROJECT){sb_context_changed();return;}
+    g->stage=SG_PACK;g->observed_pack=g->reported_slot=255;g->queued=g->busy=0;app_redraw();
+}
+static void sb_guide_project_edge(unsigned key,unsigned first_beacon){
+    struct sb_state *s=sb();struct sb_manual_guide *g=sb_guide(sb_deps(s));
+    if(!g || s->phase!=SB_READY || (g->stage!=SG_PACK && g->stage!=SG_PROJECT)){
+        sb_context_changed();return;
+    }
+    if(g->stage==SG_PROJECT){
+        /* After the pack boundary direct.beacon was reset. Its first
+         * periodic slot/parity reply may still describe the old load.
+         * Keep it as baseline only; require a later accepted parity edge
+         * or physical low Program Change after this pack observation. */
+        if(first_beacon){g->reported_slot=255;app_redraw();return;}
+        g->queued=key>=64;g->reported_slot=key>=64?255:(uint8_t)key;g->busy=0;app_redraw();
+    }
 }
 static int sb_stopped(void){return direct.connected && direct.explicit_stop && !lib_playing();}
 /* Unknown clocks and a pending local Stop are not proof of playback or
@@ -142,6 +175,8 @@ static void sb_poll(void){
     }
     if(direct.quiet || direct.close_pending)return;
     s->phase=SB_READING;
+    struct sb_manual_guide *g=sb_guide(sb_deps(s));
+    if(g){direct_begin(g->stage==SG_NATIVE?DR_SONG_PROJECT:DR_SONG_GUIDE_SETTINGS);return;}
     direct_begin(s->detail && sb_deps(s)?(sb_deps(s)->check_state==1?DR_SONG_PCM_READ:sb_deps(s)->native_ready?DR_SONG_PCM:DR_SONG_PROJECT):s->kind==2?DR_SONG_PACKS:DR_SONG_PROJECTS);
 }
 static void sb_native_byte(unsigned pos,uint8_t b){
@@ -149,7 +184,8 @@ static void sb_native_byte(unsigned pos,uint8_t b){
     /* Staging only; USB transport edges retire the lease before any
      * late bytes can publish, and the footer rechecks Stop. */
     if(!s || !d || s->phase!=SB_READING || !s->detail)return;
-    snd_byte(d,pos,b);
+    if(sb_guide(d)){if(pos<sizeof d->header)d->header[pos]=b;}
+    else snd_byte(d,pos,b);
     if(!(pos&16383u))app_redraw();
 }
 static void sb_pcm_begin(struct sb_state *s,struct song_native_deps *d){
@@ -161,17 +197,59 @@ static void sb_pcm_begin(struct sb_state *s,struct song_native_deps *d){
 static int sb_native_done(void){
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
     if(!s || !d || s->phase!=SB_READING || !s->detail || !sb_stopped() || !snd_valid(d))return 0;
+    struct sb_manual_guide *g=sb_guide(d);
+    if(g){
+        if(g->stage!=SG_NATIVE)return 0;
+        unsigned same=direct_le32(d->native_crc)==~direct.crc;
+        sb_end_read();g->stage=same?SG_MATCH:SG_CHANGED;s->phase=SB_READY;app_redraw();return 1;
+    }
+    for(unsigned i=0;i<4;i++)d->native_crc[i]=(uint8_t)(~direct.crc>>(8*i));
     sb_end_read();d->native_ready=1;sb_pcm_begin(s,d);return 1;
 }
 static void sb_native_begin(struct sb_state *s){
     if(s->cursor>=s->total)return;
     unsigned index=s->cursor%4u;
     if(s->deps_page==HP_NONE)s->deps_page=hp_lease();
-    else {sb_check_release(sb_deps(s));sb_scan_release(sb_deps(s));}
+    else {sb_check_release(sb_deps(s));sb_scan_release(sb_deps(s));sb_guide_release(sb_deps(s));}
     struct song_native_deps *d=sb_deps(s);
     if(!d){s->error=8;app_redraw();return;}
-    s->error=0;memset(d,0,sizeof *d);d->check_page=d->scan_page=HP_NONE;
+    s->error=0;memset(d,0,sizeof *d);d->check_page=d->scan_page=d->guide_page=HP_NONE;
     d->pack=(uint8_t)sb_row_pack(s,index);d->project=s->id[index];
+    s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();sb_poll();
+}
+/* The observed pre-selection CRC is not a durable song revision.
+ * Only guide the owner's switch and re-read the same file after a fresh
+ * reported slot and an explicit SEL confirmation. Never send a PC or Save. */
+static int sb_guide_settings_done(unsigned pack){
+    struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);struct sb_manual_guide *g=sb_guide(d);
+    if(!g || s->phase!=SB_READING || !sb_stopped())return 0;
+    if(g->stage==SG_PACK){
+        g->observed_pack=(uint8_t)pack;g->reported_slot=255;g->queued=g->busy=0;
+        g->stage=pack==d->pack?SG_PROJECT:SG_PACK;
+        sb_end_read();s->phase=SB_READY;app_redraw();return 1;
+    }
+    if(g->stage!=SG_RECHECK || pack!=d->pack || g->queued || g->reported_slot!=d->project ||
+       !direct.known_project || direct.project!=d->project || direct.parts_parked==PARTS_QUEUED)return 0;
+    sb_end_read();g->stage=SG_NATIVE;s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();return 1;
+}
+static void sb_guide_begin(struct song_native_deps *d){
+    sb_scan_release(d);sb_check_release(d);d->scan_mode=d->check_state=0;
+    d->guide_page=hp_lease();
+    struct sb_manual_guide *g=sb_guide(d);
+    if(!g){d->guide_error=1;app_redraw();return;}
+    d->guide_error=0;*g=(struct sb_manual_guide){.stage=SG_PACK,.observed_pack=255,.reported_slot=255};app_redraw();
+}
+static void sb_guide_input(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g,uint32_t push,int k3){
+    if(k3<0){sb_context_changed();return;}
+    if(!(push&(1u<<B_SEL)))return;
+    if(g->stage!=SG_PACK && g->stage!=SG_PROJECT)return;
+    if(g->stage==SG_PROJECT && (g->queued || g->reported_slot!=d->project || !direct.known_project ||
+       direct.project!=d->project || direct.parts_parked==PARTS_QUEUED))return;
+    if(direct.job!=DR_IDLE || direct.kit_pending || direct.wanted || hpf_busy() || ks_saving() || rs_busy()){
+        g->busy=1;app_redraw();return;
+    }
+    g->busy=0;
+    if(g->stage==SG_PROJECT)g->stage=SG_RECHECK;
     s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();sb_poll();
 }
 /* One explicitly selected reference, not an audio load or persistent
@@ -437,7 +515,8 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
     if(s->filter_page!=HP_NONE){sb_filter_input(s,push,sel,k1,k2,k3);return 1;}
     if(push&(1u<<B_HOME)){sb_context_changed();return 1;}
     if(push&(1u<<B_SEQ)){
-        if(s->detail){sb_end_read();sb_deps_release(s);s->detail=0;s->phase=SB_READY;app_redraw();}
+        if(s->detail && sb_guide(sb_deps(s)))sb_context_changed();
+        else if(s->detail){sb_end_read();sb_deps_release(s);s->detail=0;s->phase=SB_READY;app_redraw();}
         else sb_context_changed();
         return 1;
     }
@@ -448,11 +527,13 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
     if(s->phase!=SB_READY)return 1;
     if(s->detail){
         /* Read-only inspection, not the SEL/Open command. */
-        if(push&(1u<<B_EDIT))sb_native_begin(s);
+        if(sb_guide(sb_deps(s)))sb_guide_input(s,sb_deps(s),sb_guide(sb_deps(s)),push,k3);
+        else if(push&(1u<<B_EDIT))sb_native_begin(s);
         else if(sb_deps(s) && sb_deps(s)->ready){
             struct song_native_deps *d=sb_deps(s);
             unsigned count=snd_count(d);
-            if(k2){
+            if(k3>0)sb_guide_begin(d);
+            else if(k2){
                 if(k2<0){sb_scan_release(d);d->scan_mode=d->scan_error=0;d->check_state=0;}
                 else d->scan_mode=1;
                 app_redraw();
@@ -557,12 +638,55 @@ static void sb_scan_detail(const struct song_native_deps *d){
     }else memcpy(footer,scan?"SEQ Cancel":"SEL Check all",scan?11:14);
     song_list_footer(footer,"Open blocked",P_WARN);
 }
+static void sb_guide_detail(const struct sb_state *s,const struct song_native_deps *d,const struct sb_manual_guide *g){
+    sb_named_header(s,"SEQ Exit",P_LILAC);
+    cv_begin(240,20,P_STAGE);cv_text(10,1,&FONT_XS,"Manual Rhythm selection",P_MINT);
+    cv_text(230-text_w(&FONT_XS,"Unverified"),1,&FONT_XS,"Unverified",P_WARN);cv_blit(0,68);
+    char line[36];const char *footer="SEL Check pack";
+    for(unsigned i=0;i<5;i++){
+        cv_begin(240,24,C_BLACK);
+        const char *msg=0;uint16_t ink=P_TEXT;
+        if(s->phase!=SB_READY){
+            if(i==1)msg=g->stage==SG_NATIVE?"Re-reading saved project":"Reading live pack";
+            if(i==2)msg="No selection sent";
+            footer="SEQ Cancel";
+        }else if(g->stage==SG_PACK){
+            if(i==0)msg="Preserve your edits first";
+            if(i==1)msg="Rhythm Shift + Projects";
+            if(i==2){panel_value(line,"Choose card pack ",d->pack+1u,"");msg=line;}
+            if(i==3 && g->observed_pack!=255){panel_value(line,"Reported pack ",g->observed_pack+1u,"");msg=line;ink=P_WARN;}
+            if(i==4)msg=g->busy?"Busy - SEL retry":"SEL to read live pack";
+        }else if(g->stage==SG_PROJECT){
+            if(i==0)msg="Choose on Rhythm Projects";
+            if(i==1){panel_value(line,"Project ",d->project+1u,"");msg=line;}
+            if(i==2){
+                if(g->queued){msg="Queued - wait for switch";ink=P_WARN;}
+                else if(g->reported_slot==255)msg="Await fresh project notice";
+                else {panel_value(line,"Reported project ",g->reported_slot+1u,"");msg=line;ink=g->reported_slot==d->project?P_MINT:P_WARN;}
+            }
+            if(i==3)msg=g->reported_slot==d->project && !g->queued?"Confirm actual Rhythm view":"Do not confirm a queued slot";
+            if(i==4 && g->busy)msg="Busy - SEL retry";
+            footer=g->reported_slot==d->project && !g->queued?"SEL Confirm":"Await selection";
+        }else if(g->stage==SG_MATCH || g->stage==SG_CHANGED){
+            if(i==0)msg="Owner confirmed";
+            if(i==1)msg="Reported pack / slot match";
+            if(i==2){msg=g->stage==SG_MATCH?"Saved file CRC matches":"Saved file CRC changed";ink=g->stage==SG_MATCH?P_MINT:P_WARN;}
+            if(i==3)msg="Applied revision unknown";
+            if(i==4)msg="Whole restore unverified";
+            footer="SEQ Exit";
+        }
+        if(msg)cv_text(12,3,&FONT_XS,msg,ink);
+        cv_blit(0,88+i*24);
+    }
+    song_list_footer(footer,"Open blocked",P_WARN);
+}
 static void sb_native_detail(const struct sb_state *s){
     struct song_list_row row;sb_native_row(s,&row);
     song_detail_draw(&row,0,0,0,0);sb_named_header(s,"SEQ  Back",P_LILAC);
     const struct song_native_deps *d=sb_deps(s);
     if(!d){song_list_footer(s->error==8?"Track RAM full":"EDIT Inspect","Open blocked",P_WARN);return;}
-    if(d->ready)sb_named_header(s,d->scan_mode?"K2 Single":"K2 All / SEQ",P_LILAC);
+    if(sb_guide(d)){sb_guide_detail(s,d,sb_guide(d));return;}
+    if(d->ready)sb_named_header(s,d->guide_error?"Track RAM full":d->scan_mode?"K2 Single / K3":"K2 All / K3 Guide",P_LILAC);
     if(d->scan_mode){sb_scan_detail(d);return;}
     cv_begin(240,20,P_STAGE);
     unsigned check_show=d->check_state==2 && snd_row_slot(d,d->scroll+d->focus)==d->check_slot;
@@ -639,7 +763,7 @@ static int sb_frame(void){
         }else memcpy(filter+11," K1 EDIT",9);
     }
     if(s->phase==SB_FAILED){
-        const char *why=s->error==1?"Playing: Stop / SEL":s->error==2?"Connect Rhythm / SEL":s->error==3?"Busy / SEL retry":s->error==4?"Finish REC / SEL":s->error==5?"Stop not seen / SEL":s->error==6?"Packs changed / SEL":s->error==7?"Stopped / SEL retry":s->error==8?"Track RAM full":s->error==9?"Project read failed":s->error==10?"PCM read failed":"SEL retry";
+        const char *why=s->error==1?"Playing: Stop / SEL":s->error==2?"Connect Rhythm / SEL":s->error==3?"Busy / SEL retry":s->error==4?"Finish REC / SEL":s->error==5?"Stop not seen / SEL":s->error==6?"Packs changed / SEL":s->error==7?"Stopped / SEL retry":s->error==8?"Track RAM full":s->error==9?"Project read failed":s->error==10?"PCM read failed":s->error==11?"Guide interrupted":"SEL retry";
         song_list_draw(SONG_LIST_FAILED,why,0,0,-1);return 1;
     }
     if(s->phase!=SB_READY){
