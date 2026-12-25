@@ -55,6 +55,58 @@ folder or point the export at the actual Rhythm card. The exported files
 are for local recovery inspection and the disposable linked test hub; a
 safe live adapter and physical validation are still required.
 
+## Prepare an independent Save As / Duplicate work copy
+
+For a verified standalone revision in a disposable **local copied pack**,
+prepare a second song alongside the source dependencies, without changing
+any file in the source. Supply the independent expected manifest and a
+small proposed-identity JSON file, for example:
+
+```json
+{"songId":"22222222-2222-4222-8222-222222222222","name":"New Song","projectSlot":9}
+```
+
+Use a genuinely new UUID, a portable 1–16 character ASCII title, and a
+different one-based project slot (1–64). These are proposed identifiers
+for the offline pair, not verified live card or song identity.
+
+```sh
+node tools/song_snapshot.mjs duplicate-copy "/path/to/local/copied-pack" "/path/to/expected-manifest.json" "/path/to/new-identity.json" "/path/to/new-local-work-copy"
+```
+
+The command checks the entire observed source slot inventory before
+creating anything. An occupied project, orphan Parts/Knobs or bridge
+archive for that destination, ambiguous or unmapped native filenames,
+hosted engine dependency, stale expected bytes or insufficient PCM slots
+blocks the copy. It reserves distinct unused PCM slots for the duplicate's
+assigned takes and Parts/Knobs archives, respecting every occupied slot even
+when it belongs to an unrelated project. Ordinary native samples are shared at their exact
+existing slots. A take that also serves as native PCM is relocated in the
+duplicate's known RUSE v1 base and active Sample Flip reference fields;
+the matching Parts reference gets the new slot, while size and audio CRC
+remain unchanged. Other native bytes, including unproven internal title
+fields and dormant step bytes, are not edited. The proposed title is
+written in the new manifest and copied project filename.
+
+The new folder contains the original and duplicate's exact dependency
+subset; it is **not a complete pack and must never be installed or written
+to the Rhythm SD card**. It contains no unrelated songs, pack-wide Grid FX
+bank, pack metadata or native SAVE acknowledgment. Every source dependency
+is read independently, both output manifests are independently observed
+against the actual new files, and the original source is checked again.
+An interrupted copy leaves only a new incomplete folder, never a source
+overwrite. Do not use a path on the actual device or reuse a destination.
+
+The JSON receipt reports `duplicate-copy-verified`,
+`scope: "offline-copy-not-live"`, `stage: "unpublished"`, and the exact
+original and candidate manifests and observed file identities. It does
+not publish either song, certify all feature semantics, prove the UUID is
+unused across other libraries, or grant live selection/save authority.
+The compiled-hub regression starts from the work-copy files, verifies
+both slots recall the rack, notes and take, and checks that altering the
+copy's take cannot damage the original. The saved native project is a
+RUSE v1 fixture, not a physical native SAVE.
+
 ## Separate pack-wide Grid FX evidence
 
 The Rhythm has a pack-wide `GridFx/00_GRIDFX.ncg` file in addition to Grid FX bytes embedded in a native RUSE project. The repository's [known pack layout](../tools/afterglow_pack.py) authors 112 bytes (16 pads × 7) in both locations, at RUSE v1 offset `0x2909C`. The separate file is not a v1 manifest dependency kind. It can affect other songs in the same pack, and which bank the physical Rhythm actually applies is not established.
