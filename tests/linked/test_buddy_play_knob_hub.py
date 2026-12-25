@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host
 from hub_walkthrough import BLUNT, BP_CARD
 from rhythm_standin import RhythmStandin
+from test_hub_track8_ownership import text_hash
 
 try:
     import unicorn
@@ -44,7 +45,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
             c.pump(300)
         return c
 
-    def verify(self, c, original):
+    def verify(self, c, original, readback=True):
         self.assertEqual(c.card.written, [(2, "02_CB Knobs 06-0001.wav", True)])
         self.assertTrue({k: v for k, v in c.card.samples.items() if k != 2} == original)
         _, data = c.card.samples[2]
@@ -54,14 +55,19 @@ class BuddyPlayKnobHub(unittest.TestCase):
                              (48000, 2, 1, 2400))
             self.assertEqual(f.readframes(2400), bytes(4800))
         self.assertEqual(c.fm1_value("direct_job"), 0)
+        if readback:self.assertIn((5,7,2),c.card.reads,"SAVE must independently reread the new file")
+        else:
+            self.assertNotIn((5,7,2),c.card.reads)
+            self.assertNotEqual(c.fm1_value("cb_band_hash"),text_hash("Knobs saved to Rhythm"))
         return data[54] & 127
 
     def test_knobs_save_and_fresh_host_restores(self):
         c = self.rig()
         original = dict(c.card.samples)
         c.fm1_tap("SAVE")
-        c.pump(4000)
+        self.finish_save(c)
         cutoff = self.verify(c, original)
+        self.assertEqual(c.fm1_value("cb_band_hash"),text_hash("Knobs saved to Rhythm"))
         self.assertLess(cutoff, 127)
         restored = self.rig(saved=c.card.samples[2], edit=False)
         self.assertIn((5, 7, 2), restored.card.reads)
@@ -69,6 +75,70 @@ class BuddyPlayKnobHub(unittest.TestCase):
                    if way == "F->R" and len(m) == 3 and m[0] & 0xF0 == 0xB0 and m[1] == 27]
         self.assertEqual(cutoffs[-1], cutoff)
         self.assertEqual(restored.card.writes, [])
+
+    def finish_save(self,c):
+        for _ in range(700):
+            c.pump(10)
+            if c.card.written and c.fm1_value("direct_job")==0:break
+
+    def test_knob_save_rename_ack_does_not_prove_persisted_bytes(self):
+        for damage in ("content", "missing name", "bad transport CRC"):
+            with self.subTest(damage=damage):
+                c=self.rig()
+                original=dict(c.card.samples)
+                answer=c.card.answer
+                def corrupt(msg,answer=answer,c=c,damage=damage):
+                    replies=answer(msg)
+                    if msg[:8]==FILES+[7] and c.card.written:
+                        slot=c.card.written[-1][0]
+                        name,data=c.card.samples[slot]
+                        if damage=="content":
+                            bad=bytearray(data);bad[54]^=1
+                            c.card.samples[slot]=(name,bytes(bad))
+                        elif damage=="missing name":
+                            c.card.samples[slot]=(f"{slot:02}_Unnamed.wav",data)
+                        else:c.card.bad_crc.add((5,7,slot))
+                    return replies
+                c.card.answer=corrupt
+                c.fm1_tap("SAVE");self.finish_save(c)
+                self.assertEqual(len(c.card.written),1)
+                self.assertFalse(c.card.session)
+                self.assertEqual(c.fm1_value("direct_job"),0)
+                self.assertEqual(c.fm1_value("cb_band_hash"),text_hash("Knob SAVE not verified"))
+                self.assertEqual({k:c.card.samples[k] for k in original},original)
+                self.assertEqual(c.fm1_value("bp_ready"),2)
+                c.close()
+
+    def test_knob_readback_never_publishes_across_pack_clock_or_timeout(self):
+        for interruption in ("pack", "clock", "read timeout"):
+            with self.subTest(interruption=interruption):
+                c=self.rig()
+                before=dict(c.card.samples)
+                answer=c.card.answer
+                intercepted=[]
+                def interrupt(msg,answer=answer,c=c,interruption=interruption,intercepted=intercepted):
+                    replies=answer(msg)
+                    if msg[:8]==FILES+[7] and c.card.written:
+                        if interruption=="pack":
+                            c.card.pack=c.rhythm.pack=8
+                        if interruption=="clock":
+                            return [[0xf8],*replies]
+                    if interruption=="read timeout" and c.card.written and msg[:8]==FILES+[1] and msg[19]==2:
+                        intercepted.append(True)
+                        return []
+                    return replies
+                c.card.answer=interrupt
+                c.fm1_tap("SAVE");self.finish_save(c)
+                self.assertEqual(len(c.card.written),1)
+                self.assertEqual(c.fm1_value("direct_job"),0)
+                self.assertNotEqual(c.fm1_value("cb_band_hash"),text_hash("Knobs saved to Rhythm"))
+                if interruption=="read timeout":
+                    self.assertTrue(intercepted)
+                    self.assertEqual(c.fm1_value("cb_band_hash"),text_hash("Knob SAVE not verified"))
+                else:self.assertNotIn((5,7,2),c.card.reads)
+                self.assertEqual({k:c.card.samples[k] for k in before},before)
+                self.assertFalse(c.card.session)
+                c.close()
 
     def test_external_clock_before_preflight_open_ack_sends_no_list(self):
         self.guard_preflight_open(1, ((0xfa, False, False), (0xfb, False, False),
@@ -322,7 +392,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
         c.fm1_tap("SAVE")
         c.pump(4000)
         self.assertTrue(switched)
-        self.verify(c, original)
+        self.verify(c, original,readback=False)
 
     @staticmethod
     def room(c, budget):

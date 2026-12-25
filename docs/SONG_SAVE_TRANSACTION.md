@@ -10,6 +10,21 @@ success from the desired manifest. SM5 remains open for that integration
 and physical validation; this contract does not claim a usable whole-song
 SAVE yet.
 
+## Runtime Buddy Play knob SAVE readback
+
+The standalone FM-1 knob writer now treats the rename acknowledgement only
+as a completed write attempt. Before saying `Knobs saved to Rhythm` it
+rereads the active pack settings, resolves the newly named generation in
+a fresh directory listing, and reads the named file without altering the
+working knob rows. The observed length and CRC must equal the bytes sent
+in the acknowledged write. A changed pack/project, missing or changed
+file, running clock, or timeout cannot publish success; there is no
+automatic repair or second write. The earlier readable generation is
+retained by the existing backup rule. Compiled-hub tests cover a rename
+acknowledged despite changed valid file bytes, missing filename and
+bad transfer CRC. This is verification of the Buddy knob artifact only,
+not an independent native SAVE acknowledgement or complete-song commit.
+
 ## The important Previous Versions distinction
 
 The existing dock CB Parts generations do not include the native .ncs or
