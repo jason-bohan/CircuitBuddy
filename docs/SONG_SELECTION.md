@@ -462,11 +462,18 @@ On the paired FM-1 Songs screen, stop the Rhythm, select its confirmed current
 saved project, SEL then EDIT Inspect. With no existing title record, turn
 K4 left to open the name editor. SELECT/SEL adds characters, K1 moves the
 insertion point, K2 changes the character bank, SEQ backspaces and HOME cancels.
-SAVE explicitly writes the name (1–64 UTF-8 bytes). It first re-reads the
-exact saved native project, then checks the active pack and an empty PCM slot
-before using the existing verified file writer. Slots referenced by the selected
-native project are excluded even when the sample is missing. It never modifies or saves
-the native project, overwrites an existing title, or starts playback.
+SAVE explicitly writes the name (1–64 UTF-8 bytes). It first lists every
+saved native project in the pack and reads each complete RUSE file, including
+base assignments and active Sample Flips. A PCM slot referenced by **any** saved
+project is excluded even when its sample is missing. The project directory is
+checked again and the original selected file is re-read before the existing
+verified writer checks the active pack and chooses an unlisted, unreferenced
+slot. Incomplete reads, unknown reference formats, changes observed during
+the check, or no safe slot refuse the write. On a large pack this scan may be
+slow; SEQ or HOME cancels before the writer starts. It never modifies or saves
+native project files, overwrites an existing title, or starts playback.
+This checks saved native files, not unsaved edits or unobservable concurrent
+changes, and is not an atomic card transaction.
 
 The reserved `CB Title PP-0001.wav` is a silent 48 kHz mono WAV containing
 a fixed `cbnm` chunk: CBN1, version 1, card pack index, zero-based project
