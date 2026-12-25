@@ -1161,7 +1161,7 @@ class HubSongBrowser(unittest.TestCase):
             self.assertEqual(c.fm1_value("songs_test_guide_stage"),20 if full else 14)
         return rows,files
 
-    def title_fixture(self, draft=False):
+    def title_fixture(self, draft=False, saved_title=None):
         c = self.c
         c.card.accept_writes = True
         c.rhythm.apply_project(5); c._hub_in([0xcf, 5]); c.pump(1200)
@@ -1178,10 +1178,12 @@ class HubSongBrowser(unittest.TestCase):
         native = bytearray(project("Native", [3]+[0]*7))
         native[8:12] = (1).to_bytes(4, "little")
         c.card.projects = {5: ("Native", bytes(native))}
+        if saved_title:
+            c.card.samples[110] = ("110_CB Title 06-0001.wav", self.title_wave(7, 5, saved_title, native))
         entries = c.card.entries
         c.card.entries = lambda kind, pack: [(5, "Native")] if (kind, pack) == (3, 7) else entries(kind, pack)
         self.open_songs()
-        c.fm1_tap("SEL"); c.fm1_tap("EDIT"); c.pump(1800)
+        c.fm1_tap("SEL"); c.fm1_tap("EDIT"); c.pump(3000 if saved_title else 1800)
         self.assertEqual(c.fm1_value("songs_test_dep_ready"), 1)
         return bytes(native)
 
@@ -1391,6 +1393,39 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.card.projects[5][1], native)
         self.assertEqual(c.fm1_value("songs_test_copy_result"), 1)
 
+    def test_title_rename_preserves_project_and_cold_search(self):
+        c = self.c
+        native = self.title_fixture(draft=True, saved_title="Old")
+        before = dict(c.card.samples)
+        self.assertEqual(c.fm1_value("songs_test_title_state"), 2)
+        c.fm1_turn("K4", -1); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_test_title_edit"), 1)
+        c.fm1_tap("EDIT")  # replace the untouched name with the confirmed GA draft
+        c.fm1_tap("SEL"); c.fm1_tap("EDIT")  # protect edits from a second import
+        self.assertFalse(c.card.writes)
+        c.fm1_tap("SAVE"); c.pump(5500)
+        self.assertEqual(c.fm1_value("songs_test_copy_result"), 1)
+        self.assertEqual(c.card.projects, {5: ("Native", native)})
+        self.assertTrue(all(c.card.samples[k] == v for k,v in before.items()))
+        [(name, raw)] = [v for k,v in c.card.samples.items() if k not in before]
+        self.assertIn("CB Title 06-0002.wav", name)
+        self.assertEqual(raw[52:56], crc32(native).to_bytes(4,"little"))
+        self.assertEqual(raw[56:59], b"GAA")
+
+        fresh = Chain(self.host, {}, card=CARD, hub=True)
+        self.addCleanup(fresh.close)
+        fresh.card.samples = dict(c.card.samples)
+        fresh.card.projects = dict(c.card.projects)
+        fresh.pump(1500); fresh.rhythm.apply_project(5); fresh._hub_in([0xcf,5]); fresh.pump(1200)
+        fresh._hub_in([0xfc]); fresh.pump(100)
+        self.c = fresh
+        self.open_songs()
+        fresh.fm1_turn("K2", 1); fresh.pump(4000)
+        self.assertEqual(fresh.fm1_value("songs_total"), 1)
+        self.assertEqual(fresh.fm1_value("songs_project"), 5)
+        self.assertEqual(fresh.fm1_value("songs_name_hash"), title_hash("GAA"))
+        self.assertFalse(fresh.card.writes)
+
     def stale_title_fixture(self):
         c = self.c
         native = self.title_fixture()
@@ -1506,9 +1541,13 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(fresh.fm1_value("songs_test_detail_title_hash"), title_hash("AA"))
         self.assertFalse(fresh.card.writes)
         self.assertIn((5, 7, slot), fresh.card.reads)
-        # Existing marker cannot be replaced by repeating the name action.
+        # Unchanged SAVE and cancelling an edit must not allocate another title.
         fresh.fm1_turn("K4", -1); fresh.pump(100)
-        self.assertEqual(fresh.fm1_value("songs_test_title_edit"), 0)
+        self.assertEqual(fresh.fm1_value("songs_test_title_edit"), 1)
+        fresh.fm1_tap("SAVE"); fresh.pump(100)
+        self.assertEqual(fresh.fm1_value("songs_test_title_edit"), 1)
+        fresh.fm1_tap("SEL"); fresh.fm1_tap("HOME"); fresh.pump(100)
+        self.assertEqual(fresh.fm1_value("songs_test_detail_title_hash"), title_hash("AA"))
         fresh.fm1_tap("HOME"); fresh.pump(100)
         self.assertFalse(fresh.card.writes)
         # Corrupt the title itself while the file service returns a correct
