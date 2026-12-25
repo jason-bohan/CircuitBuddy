@@ -16,7 +16,7 @@
  * If no recall is waiting, the parts in RAM already belong to this
  * project (or are the player's own edits), and Open keeps them. */
 
-static struct { uint8_t pending, pack, project, diff, differs; } so_open;   /* diff: the What differs view; differs: items an Open anyway accepted */
+static struct { uint8_t pending, pack, project, diff, differs, parts; } so_open;   /* pending: 1 parts, 2 takes; diff: the What differs view; differs: items an Open anyway accepted */
 
 /* Everything the guide's result screen shows must be a match: the native
  * CRC and, when the optional scan ran, every PCM, archive and take. */
@@ -62,32 +62,61 @@ static int so_open_from_guide(struct sb_state *s,struct song_native_deps *d,stru
 }
 /* hpf_poll: may the waiting recall start without a track in front? */
 static int so_open_wants_recall(void){
-    if(!so_open.pending)return 0;
+    if(so_open.pending!=1)return 0;
     if(!direct.connected || !direct.known_project || direct.parts_parked ||
        direct.pack!=so_open.pack || direct.project!=so_open.project){
         so_open.pending=0;direct_status("Project changed - song not opened");return 0;
     }
     return 1;
 }
-/* The recall's own result. Its failures keep their own message. */
-static void so_open_loaded(unsigned parts){
-    if(!so_open.pending)return;
-    so_open.pending=0;
-    if(so_open.differs){
-        static char line[32];
-        panel_value(line,"Song opened - ",so_open.differs,so_open.differs==1?" item differs":" items differ");
-        so_open.differs=0;direct_status(line);return;
-    }
-    direct_status(parts==2?"Song opened - no Buddy parts":parts?"Song opened":"Song opened - no parts");
+/* Takes the parts file named that are still waiting for their CRC-checked
+ * read (hub-library.h), and takes whose read was refused. */
+static unsigned so_takes_waiting(void){
+    unsigned n=0;
+    for(unsigned i=0;i<6;i++){const uint8_t *r=track_clips[i].ref;
+        if(track_kind[i]==3 && r[0] && !track_clips[i].frames && (r[3]&TAKE_REF_PENDING))n++;}
+    return n;
 }
-/* Each frame from hpf_poll: once no recall is waiting the Open is over. */
+static unsigned so_takes_missing(void){
+    unsigned n=0;
+    for(unsigned i=0;i<6;i++){const uint8_t *r=track_clips[i].ref;
+        if(track_kind[i]==3 && r[0] && !track_clips[i].frames && !(r[3]&TAKE_REF_PENDING))n++;}
+    return n;
+}
+/* The final line, once the parts and every take have been checked. */
+static void so_open_finish(void){
+    static char line[32];
+    unsigned missing=so_takes_missing();
+    so_open.pending=0;
+    if(missing){panel_value(line,"Song opened - ",missing,missing==1?" take needs WAV":" takes need WAV");direct_status(line);}
+    else if(so_open.differs){panel_value(line,"Song opened - ",so_open.differs,so_open.differs==1?" item differs":" items differ");direct_status(line);}
+    else direct_status(so_open.parts==2?"Song opened - no Buddy parts":so_open.parts?"Song opened":"Song opened - no parts");
+    so_open.differs=0;
+}
+/* The parts file was read (or there was none). Song opened waits for
+ * the takes it names to pass their own size and CRC check (#1016: an
+ * early cue was reported from the SM8 rehearsal). */
+static void so_open_loaded(unsigned parts){
+    if(so_open.pending!=1)return;
+    so_open.parts=(uint8_t)parts;
+    if(so_takes_waiting()){so_open.pending=2;direct_status("Opening song - checking takes");return;}
+    so_open_finish();
+}
+/* Each frame from hpf_poll: once no recall is waiting the Open is over;
+ * after the parts, once no take is waiting. */
 static void so_open_poll(void){
     if(!so_open.pending)return;
+    if(so_open.pending==2){
+        if(!direct.connected || !direct.known_project || direct.pack!=so_open.pack || direct.project!=so_open.project){
+            so_open.pending=0;so_open.differs=0;return;   /* the take recall reports its own cancel */
+        }
+        if(!so_takes_waiting())so_open_finish();
+        return;
+    }
     struct hpf_state *f=hpf(0);
     if(f && (f->load_pending || (f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING)))return;
-    so_open.pending=0;
+    so_open.pending=0;so_open.differs=0;
 }
-
 /* ---- What differs (slice 2) ----
  * A guide result that isn't clean lists what didn't match, from the
  * guide's own second pass: a changed saved project, a changed sample or

@@ -21,6 +21,9 @@ PROBES = r"""
         struct song_native_deps *d=sb_deps(sb());*got=sb_guide(d)?(int)so_diff_count(d,sb_guide(d)):-1;
     }
     else if(!strcmp(what,"songs_open_diff_view"))*got=so_open.diff;
+    else if(!strcmp(what,"songs_open_status")){
+        uint32_t h=0;for(const char *p=direct.status?direct.status:"";*p;p++)h=31u*h+(uint8_t)*p;*got=(int)(h&0x7fffffffu);
+    }
     else if(!strncmp(what,"songs_open_diff_item",20) && what[20]>='0' && what[20]<='9' && !what[21]){
         struct song_native_deps *d=sb_deps(sb());struct sb_manual_guide *g=sb_guide(d);*got=-1;
         if(g && so_diff_count(d,g)>(unsigned)(what[20]-'0')){
@@ -151,6 +154,7 @@ class HubSongOpen(songs.HubSongBrowser):
                 self.assertEqual(c.fm1_value("track_kind4"), 6)
                 self.assertEqual(c.fm1_value("hub_rack_35"), depth)
                 self.assertEqual(c.fm1_value("hub_part_notes"), notes)
+                self.assertEqual(c.fm1_value("songs_open_status"), text_hash("Song opened"))
                 # The take already sits in Track 4's clip: bringing the
                 # Resample track to the front reads nothing more.
                 test_hub_rack_save.HubRackSave.focus_resample(c)
@@ -288,6 +292,40 @@ class HubSongOpen(songs.HubSongBrowser):
         c.fm1_tap("EDIT"); c.pump(100)
         self.assertEqual(c.fm1_value("songs_open_diff_view"), 0)
 
+
+    def test_song_opened_waits_for_the_take_check(self):
+        """Song opened appears only after the take's own CRC-checked read."""
+        c = self.c
+        self.start_on_pack_a()
+        self.guide_to_match(8)
+        held = []
+        answer = c.card.answer
+        def hold_take(msg):
+            replies = answer(msg)
+            if msg[:8] == songs.FILES+[1] and msg[16:19] == [5, 8, 3] and not held:
+                held[:] = [replies[-1]]
+                return replies[:-1]
+            return replies
+        c.card.answer = hold_take
+        c.fm1_tap("SEL"); c.pump(3000)
+        self.assertTrue(held, "the take read is in flight")
+        self.assertEqual(c.fm1_value("hub_rack_35"), 91, "parts are back")
+        self.assertEqual(c.fm1_value("songs_open_status"), text_hash("Opening song - checking takes"))
+        c.card.answer = answer
+        c._hub_in(held[0]); c.pump(1500)
+        self.assertEqual(c.fm1_value("songs_open_status"), text_hash("Song opened"))
+
+    def test_changed_take_ends_with_take_needs_wav(self):
+        c = self.c
+        files = self.start_on_pack_a_files()
+        self.guide_to_match(8)
+        name, take = files[8][3]
+        changed = bytearray(take); changed[-1] ^= 1
+        files[8][3] = (name, bytes(changed))   # no K2 All scan: the guide can't see it
+        c.fm1_tap("SEL"); c.pump(4000)
+        self.assertEqual(c.fm1_value("hub_rack_35"), 91)
+        self.assertEqual(c.fm1_value("songs_open_status"), text_hash("Song opened - 1 take needs WAV"))
+        self.assertFalse(c.card.writes)
 
 # Inherited browser tests run from test_hub_song_browser.py, not here.
 for _name in dir(songs.HubSongBrowser):
