@@ -1542,6 +1542,10 @@ class HubSongBrowser(unittest.TestCase):
         sample = next(s for s in BP_CARD["samples"] if s["id"] == 80)
         c.card.samples[80] = (sample["name"], wav(sample["pcm"], sample["rate"]))
         rows, files = self.save_guide_fixture()
+        # Every listed project needs a complete v1 native file for allocation.
+        other = bytearray(project("Other", [0]*8))
+        other[8:12] = (1).to_bytes(4, "little")
+        files[0] = other
         new = bytearray(files[5])
         new[pattern_offset(0, 0)+3*8+2] = 1
         rows[1] = "Saved B"; files[1] = new
@@ -1550,6 +1554,90 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.fm1_value("songs_test_guide_stage"), 19)
         self.assertFalse(c.card.writes)
         return rows, files
+
+    def test_native_save_as_copy_preserves_neighbor_missing_samples(self):
+        c = self.c
+        _, files = self.copy_fixture()
+        neighbor = bytearray(project("Other", [5]+[0]*7))
+        neighbor[8:12] = (1).to_bytes(4, "little")
+        cell = pattern_offset(7, 7)+31*8
+        neighbor[cell+2] = 1
+        neighbor[cell+5] = 6
+        files[0] = neighbor
+        original = dict(c.card.samples)
+        native = {k:bytes(v) for k,v in files.items()}
+        c.fm1_tap("SAVE"); c.pump(200); c.fm1_tap("SEL"); c.pump(15000)
+        self.assertEqual(c.fm1_value("songs_test_copy_result"), 1)
+        self.assertEqual([slot for slot,_,_ in c.card.written], [7,8])
+        self.assertEqual({k:bytes(v) for k,v in files.items()}, native)
+        self.assertTrue(all(c.card.samples[k] == v for k,v in original.items()))
+        self.assertFalse(c.card.session)
+
+    def test_native_save_as_copy_refuses_missing_or_changed_pack_evidence(self):
+        for fault in ("missing", "bad-crc", "unknown-flip", "no-safe-pair", "source", "destination", "directory"):
+            with self.subTest(fault=fault):
+                self.c.close(); self.setUp()
+                c = self.c
+                rows, files = self.copy_fixture()
+                neighbor = bytearray(project("Other", [5]+[0]*7))
+                neighbor[8:12] = (1).to_bytes(4, "little")
+                cell = pattern_offset(7,7)+31*8
+                neighbor[cell+2] = 1
+                neighbor[cell+5] = 128 if fault=="unknown-flip" else 6
+                files[0] = neighbor
+                if fault=="missing":
+                    original_file = c.card.file
+                    c.card.file = lambda kind,pack,slot,original_file=original_file: None if (kind,pack,slot)==(3,7,0) else original_file(kind,pack,slot)
+                elif fault=="bad-crc":
+                    c.card.bad_crc.add((3,7,0))
+                elif fault=="no-safe-pair":
+                    for slot in range(8,128):
+                        c.card.samples[slot] = (f"{slot:03}_Occupied.wav", b"retain")
+                elif fault in ("source","destination"):
+                    slot = 5 if fault=="source" else 1
+                    files[slot][pattern_offset(0,0)+7*8+2] ^= 1
+                answer = c.card.answer
+                dirs = []
+                def changed(msg, fault=fault, dirs=dirs, rows=rows, answer=answer):
+                    if msg == FILES+[11,3,7,2,247]:
+                        dirs.append(True)
+                        if fault=="directory" and len(dirs)==2:
+                            rows[0] = "Changed other"
+                    return answer(msg)
+                c.card.answer = changed
+                before = dict(c.card.samples)
+                native = {k:bytes(v) for k,v in files.items()}
+                c.fm1_tap("SAVE"); c.pump(100); c.fm1_tap("SEL"); c.pump(12000)
+                self.assertEqual(c.fm1_value("songs_test_copy_result"), 3, fault)
+                self.assertFalse(c.card.writes, fault)
+                self.assertEqual(c.card.samples, before)
+                self.assertEqual({k:bytes(v) for k,v in files.items()}, native)
+                self.assertFalse(c.card.session)
+
+    def test_native_save_as_copy_guard_remote_save_cancel(self):
+        c = self.c
+        self.copy_fixture()
+        before = dict(c.card.samples)
+        answer = c.card.answer
+        held = []
+        def hold_neighbor(msg):
+            replies = answer(msg)
+            if msg[:8]==FILES+[1] and msg[16:20]==[3,7,0,2] and not held:
+                held.extend(replies)
+                return []
+            return replies
+        c.card.answer = hold_neighbor
+        c.fm1_tap("SAVE"); c.pump(100); c.fm1_tap("SEL"); c.pump(1500)
+        self.assertTrue(held)
+        c._hub_in([0xaf,75,1]); c.fm1_tap("SEL"); c.pump(100)
+        self.assertFalse(c.card.writes)
+        c.fm1_tap("HOME"); c.pump(300)
+        c.card.answer = answer
+        for reply in held: c._hub_in(reply)
+        c.pump(500)
+        self.assertFalse(c.card.writes)
+        self.assertEqual(c.card.samples, before)
+        self.assertFalse(c.card.session)
 
     def test_native_save_as_sidecars_copy_explicitly_and_verify(self):
         c = self.c

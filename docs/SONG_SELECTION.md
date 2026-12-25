@@ -444,7 +444,13 @@ project sidecars, rejects missing or ambiguous source generations, refuses
 any existing destination sidecar, leases RAM for both exact source files,
 and independently verifies any Parts-referenced take WAVs before writing.
 Both copied files get names scoped to the already-selected new project,
-in free PCM slots; their source file bytes, generations and unrelated card
+in free PCM slots not referenced by any listed saved native project in the pack.
+Before opening a write, the FM-1 checks all complete supported native files
+(including base sample and active Sample Flip references), rechecks directory
+membership/names and the verified source and destination CRCs, and refuses
+missing or unsupported evidence or fewer than two safe slots. This is
+observed saved-file evidence, not atomic protection against unseen concurrent
+edits or unsaved native RAM. Source bytes, generations and unrelated card
 files are preserved. The pair and shared take dependencies are rechecked
 after both writes. Take references in the same pack are shared, not
 independent new take files. Reload the destination to recall its copied data.
