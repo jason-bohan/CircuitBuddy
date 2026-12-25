@@ -10,6 +10,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host
 from hub_walkthrough import BLUNT, BP_CARD
+from rhythm_card import project
+from rhythm_project_format import pattern_offset
 from rhythm_standin import RhythmStandin
 from test_hub_track8_ownership import text_hash
 
@@ -96,7 +98,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
         native = dict(c.card.projects)
         c.fm1_tap("SAVE"); c.pump(100)
         initial = (c.fm1_value("cb_band_hash"), c.fm1_value("songs_state"), c.fm1_value("songs_error"), c.fm1_value("bp_ready"), c.fm1_value("direct_job"))
-        for _ in range(650):
+        for _ in range(1500):
             c.pump(10)
             if len(c.card.written) == 2 and c.fm1_value("direct_job") == 0:
                 break
@@ -146,7 +148,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
 
                 c.card.answer = corrupt
                 c.fm1_tap("SAVE")
-                for _ in range(700):
+                for _ in range(1500):
                     c.pump(10)
                     if corrupted and c.fm1_value("direct_job") == 0:
                         c.pump(50)
@@ -181,7 +183,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
 
                 c.card.answer = hold
                 c.fm1_tap("SAVE")
-                for _ in range(700):
+                for _ in range(1500):
                     c.pump(10)
                     if held:
                         break
@@ -258,7 +260,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
 
                 c.card.answer = hold
                 c.fm1_tap("SAVE")
-                for _ in range(700):
+                for _ in range(1500):
                     c.pump(10)
                     if held:
                         break
@@ -295,7 +297,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
 
         c.card.answer = switch
         c.fm1_tap("SAVE")
-        for _ in range(700):
+        for _ in range(1500):
             c.pump(10)
             if switched and c.fm1_value("direct_job") == 0:
                 break
@@ -322,10 +324,138 @@ class BuddyPlayKnobHub(unittest.TestCase):
         self.assertEqual(cutoffs[-1], cutoff)
         self.assertEqual(restored.card.writes, [])
 
+    def test_new_knob_archive_preserves_missing_native_base_and_flip(self):
+        c = self.rig()
+        neighbor = bytearray(project("Neighbor", [2]+[0]*7))
+        cell = pattern_offset(7, 7)+31*8
+        neighbor[cell+2] = 1
+        neighbor[cell+5] = 3
+        c.card.projects[63] = ("Neighbor", bytes(neighbor))
+        native = dict(c.card.projects)
+        original = dict(c.card.samples)
+        c.fm1_tap("SAVE")
+        for _ in range(250):
+            c.pump(100)
+            if c.card.written and c.fm1_value("direct_job")==0:
+                break
+        self.assertEqual(c.card.written, [(4, "04_CB Knobs 06-0001.wav", True)], (c.fm1_value("direct_job"),c.fm1_value("cb_band_hash"),c.card.reads,c.hub_log_text(30)))
+        self.assertEqual({k:c.card.samples[k] for k in original}, original)
+        self.assertEqual(c.card.projects, native)
+        self.assertIn((3,7,63), c.card.reads)
+        self.assertIn((5,7,4), c.card.reads)
+        self.assertFalse(c.card.session)
+        self.assertEqual(c.fm1_value("cb_band_hash"), text_hash("Knobs saved to Rhythm"))
+        self.assertEqual(c.fm1_value("bp_ready"), 2, "same-mask heartbeat resumes after long native read")
+
+    def test_knob_save_does_not_play_without_a_fresh_heartbeat(self):
+        c = self.rig()
+        frame = c.rhythm.frame
+        c.rhythm.frame = lambda: [m for m in frame() if not (m[0]==0xab and m[1] in (124,125,126))]
+        start = len(c.hub_log)
+        c.fm1_tap("SAVE")
+        c.pump(500)
+        c.fm1_key(0, 100); c.pump(30); c.fm1_key(0, 0)
+        c.pump(7000)
+        self.assertEqual(c.card.written, [(2, "02_CB Knobs 06-0001.wav", True)])
+        self.assertEqual(c.fm1_value("bp_ready"), 0, "no heartbeat after the transaction retires the route")
+        c.fm1_key(0, 100); c.pump(80); c.fm1_key(0, 0); c.pump(80)
+        self.assertFalse([m for _,way,m in c.hub_log[start:] if way=="F->R" and m[0]&0xf0==0x90 and m[2]])
+        self.assertFalse(c.card.session)
+
+    def test_second_knob_archive_checks_fresh_pcm_occupancy(self):
+        c = self.rig()
+        c.fm1_tap("SAVE"); self.finish_save(c)
+        self.assertEqual(c.fm1_value("cb_band_hash"), text_hash("Knobs saved to Rhythm"))
+        c.pump(300)  # wait for verified SAVE reply drain before a new gesture
+        old = c.card.samples[2]
+        neighbor = bytearray(project("Neighbor", [3]+[0]*7))
+        c.card.projects[63] = ("Neighbor", bytes(neighbor))
+        c.fm1_turn("K1", -5); c.pump(100)
+        answer = c.card.answer
+        pcm_lists = []
+        def intercept(msg):
+            if msg == FILES+[11,5,7,2,247]:
+                pcm_lists.append(True)
+                if len(pcm_lists)==2:
+                    c.card.samples[4] = ("04_New.wav", b"retain")
+            return answer(msg)
+        c.card.answer = intercept
+        c.fm1_tap("SAVE")
+        for _ in range(250):
+            c.pump(100)
+            if len(c.card.written)==2 and c.fm1_value("direct_job")==0:
+                break
+        self.assertEqual(c.card.written[-1], (5, "05_CB Knobs 06-0002.wav", True), c.hub_log_text(30))
+        self.assertGreaterEqual(len(pcm_lists), 2)
+        self.assertEqual(c.card.samples[2], old)
+        self.assertEqual(c.card.samples[4], ("04_New.wav", b"retain"))
+        self.assertNotIn(3,c.card.samples)
+        self.assertFalse(c.card.session)
+
+    def test_knob_allocation_refuses_unverified_pack(self):
+        for fault in ("version", "unknown-base", "unknown-flip", "missing", "crc", "directory", "pcm-directory", "full", "clock", "pack", "same-slot"):
+            with self.subTest(fault=fault):
+                c = self.rig()
+                neighbor = bytearray(project("Neighbor", [128 if fault=="unknown-base" else 2]+[0]*7))
+                cell = pattern_offset(7, 7)+31*8
+                neighbor[cell+2] = 1
+                neighbor[cell+5] = 128 if fault=="unknown-flip" else 3
+                if fault=="version": neighbor[8]=2
+                c.card.projects[63] = ("Neighbor", bytes(neighbor))
+                if fault=="missing":
+                    file = c.card.file
+                    c.card.file = lambda kind,pack,slot,file=file: None if (kind,pack,slot)==(3,7,63) else file(kind,pack,slot)
+                if fault=="crc": c.card.bad_crc.add((3,7,63))
+                if fault=="full":
+                    for slot in range(4,128):
+                        if slot not in c.card.samples:
+                            c.card.samples[slot] = (f"{slot:03}_Occupied.wav", b"retain")
+                before = dict(c.card.samples)
+                answer = c.card.answer
+                lists, pcm_lists, held, applied = [], [], [], []
+                pages = c.fm1_value("track_pages_used")
+                value = c.fm1_value("bp_focus_value")
+                def intercept(msg, c=c, fault=fault, answer=answer, lists=lists, pcm_lists=pcm_lists,
+                              held=held, applied=applied, neighbor=neighbor):
+                    if msg == FILES+[11,3,7,2,247]:
+                        lists.append(True)
+                        if fault=="directory" and len(lists)==2:
+                            c.card.projects[63] = ("Renamed", bytes(neighbor))
+                    replies = answer(msg)
+                    if msg == FILES+[11,5,7,2,247]:
+                        pcm_lists.append(True)
+                        if fault=="pcm-directory" and len(pcm_lists)==2:
+                            rows=[row for row in replies if row[7]==12]
+                            return [replies[0],rows[0],rows[0],*rows[1:]]
+                    if msg[:8]==FILES+[1] and msg[16:20]==[3,7,63,2]:
+                        if fault=="clock":
+                            held.extend(replies or [])
+                            return [[0xfa],[0xfc]]
+                        if fault=="pack": c.rhythm.pack=12
+                        if fault=="same-slot":
+                            applied.append(True)
+                            return [*(replies or []), [0xcf,5]]
+                    return replies
+                c.card.answer = intercept
+                c.fm1_tap("SAVE"); c.pump(13000)
+                if held:
+                    for reply in held: c._hub_in(reply)
+                    c.pump(500)
+                self.assertEqual(c.card.writes, [], fault)
+                self.assertEqual(c.card.samples, before)
+                self.assertFalse(c.card.session)
+                if fault not in ("pack", "same-slot"):
+                    self.assertEqual(c.fm1_value("bp_focus_value"), value)
+                    self.assertEqual(c.fm1_value("track_pages_used"), pages, fault)
+                if fault=="same-slot": self.assertTrue(applied)
+                self.assertEqual(c.fm1_value("direct_job"),0)
+                c.close()
+
     def finish_save(self,c):
-        for _ in range(700):
-            c.pump(10)
-            if c.card.written and c.fm1_value("direct_job")==0:break
+        before=len(c.card.written)
+        for _ in range(150):
+            c.pump(100)
+            if len(c.card.written)>before and c.fm1_value("direct_job")==0:break
 
     def test_knob_save_rename_ack_does_not_prove_persisted_bytes(self):
         for damage in ("content", "missing name", "bad transport CRC"):
@@ -404,7 +534,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
                 # Keep the old addressed pack file service available in the
                 # harness. A successful old-pack upload is not authorization
                 # to write if the actual active Rhythm has changed packs.
-                c.fm1_tap("SAVE");c.pump(4000)
+                c.fm1_tap("SAVE");c.pump(7000)
                 commands=[m for _,way,m in c.hub_log[start:] if way=="F->R"]
                 self.assertIn([240,0,32,41,1,99,73,247],commands)
                 self.assertFalse([m for m in commands if m[:8]==FILES+[1] and m[19]==1])
@@ -418,7 +548,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
     def test_knob_save_freezes_gesture_before_backup_fallback(self):
         c=self.rig()
         for _ in range(2):
-            c.fm1_tap("SAVE");c.pump(4000)
+            c.fm1_tap("SAVE");c.pump(7000)
         self.assertEqual(len(c.card.written),2)
         newest=c.card.written[-1][0]
         older=c.card.written[0][0]
@@ -457,7 +587,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
         self.assertEqual(c.fm1_value("bp_focus_value"),edited)
         self.assertEqual(c.fm1_value("track_pages_used"),pages)
         # A separate SAVE may publish the later edit.
-        c.fm1_tap("SAVE");c.pump(5000)
+        c.fm1_tap("SAVE");c.pump(7000)
         self.assertEqual(len(c.card.written),4)
         self.assertEqual(c.card.samples[c.card.written[-1][0]][1][54]&127,edited)
         self.assertEqual(c.fm1_value("track_pages_used"),pages)
@@ -482,7 +612,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
         data=b"RIFF"+struct.pack("<I",len(body))+body
         c=self.rig(saved=("02_CB Knobs 06-0001.wav",data),edit=False)
         pages=c.fm1_value("track_pages_used")
-        c.fm1_tap("SAVE");c.pump(5000)
+        c.fm1_tap("SAVE");c.pump(7000)
         self.assertEqual(len(c.card.written),1)
         slot,_,verified=c.card.written[-1]
         self.assertTrue(verified)
@@ -528,7 +658,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
     def test_knob_save_rechecks_pack_after_readable_backup(self):
         c=self.rig()
         for _ in range(2):
-            c.fm1_tap("SAVE");c.pump(4000)
+            c.fm1_tap("SAVE");c.pump(7000)
         self.assertEqual(len(c.card.written),2)
         before=dict(c.card.samples);reads=len(c.card.reads);writes=len(c.card.writes)
         answer=c.card.answer
@@ -541,7 +671,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
             return replies
         c.card.answer=switch
         c.fm1_turn("K1",-3);c.pump(100)
-        c.fm1_tap("SAVE");c.pump(4000)
+        c.fm1_tap("SAVE");c.pump(7000)
         self.assertTrue(switched)
         self.assertEqual(len(c.card.reads),reads+1)
         self.assertEqual(len(c.card.writes),writes)
@@ -550,7 +680,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
 
     def test_late_knob_save_settings_reply_cannot_reopen_after_cancel(self):
         settings=[240,0,32,41,1,99,73,247]
-        for stage in (1,2):
+        for stage in (1,2,3):
             for interruption in ("project", "clock", "timeout"):
                 with self.subTest(stage=stage,interruption=interruption):
                     c=self.rig()
@@ -569,7 +699,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
                     c.card.answer=delay
                     start=len(c.hub_log);before=dict(c.card.samples)
                     c.fm1_tap("SAVE")
-                    for _ in range(100):
+                    for _ in range(1000):
                         c.pump(10)
                         if held:break
                     self.assertTrue(held)
@@ -598,14 +728,14 @@ class BuddyPlayKnobHub(unittest.TestCase):
             replies=answer(msg)
             if msg[:8]==FILES+[64]:
                 opened+=1
-                if opened==2:
+                if opened==6:  # PCM, project list/read/relist, fresh PCM, write OPEN
                     held.extend(replies or [])
                     return []
             return replies
         c.card.answer=delay_open
         before=dict(c.card.samples)
         c.fm1_tap("SAVE")
-        for _ in range(100):
+        for _ in range(1000):
             c.pump(10)
             if held:break
         self.assertTrue(held)
@@ -627,7 +757,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
                                       (0xfa, False, True)))
 
     def test_short_rhythm_pulse_retires_unopened_write(self):
-        self.guard_preflight_open(2, ((0xfa, False, True),))
+        self.guard_preflight_open(6, ((0xfa, False, True),))
 
     def test_short_rhythm_pulse_preserves_already_started_write(self):
         c = self.rig()
@@ -645,7 +775,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
 
         c.card.answer = delay
         c.fm1_tap("SAVE")
-        for _ in range(50):
+        for _ in range(150):
             c.pump(80)
             if held:
                 break
@@ -692,7 +822,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
 
                 c.card.answer = delay
                 c.fm1_tap("SAVE")
-                for _ in range(25):
+                for _ in range(150):
                     c.pump(80)
                     if held:
                         break
@@ -710,7 +840,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
                 sent = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
                 if stopped:
                     self.assertTrue(any(m[:8] == prefix + [11] for m in sent))
-                    c.pump(6000)
+                    c.pump(7000)
                 else:
                     self.assertFalse(any(m[:8] in (prefix + [11], prefix + [1]) for m in sent), sent)
                     self.assertEqual(sent.count(prefix + [65, 247]), 1)
@@ -724,7 +854,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
                     if not pulse:
                         c._hub_in([0xfc]); c.pump(50)
                     c._hub_in([0xf8]); c.pump(50)
-                    c.fm1_tap("SAVE"); c.pump(4000)
+                    c.fm1_tap("SAVE"); c.pump(7000)
                 self.assertEqual(self.verify(c, before), cutoff)
                 c.close()
 
@@ -738,7 +868,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
         c = self.rig()
         prefix = [240, 0, 32, 41, 1, 99, 3]
         for _ in range(2):
-            c.fm1_tap("SAVE"); c.pump(4000)
+            c.fm1_tap("SAVE"); c.pump(7000)
         self.assertEqual(len(c.card.written), 2)
         c.fm1_turn("K1", -3); c.pump(100)
         answer = c.card.answer
@@ -757,7 +887,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
 
         c.card.answer = delay
         c.fm1_tap("SAVE")
-        for _ in range(25):
+        for _ in range(150):
             c.pump(80)
             if held:
                 break
@@ -787,7 +917,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
         if not pulse:
             c._hub_in([0xfc]); c.pump(50)
         c._hub_in([0xf8]); c.pump(50)
-        c.fm1_tap("SAVE"); c.pump(4000)
+        c.fm1_tap("SAVE"); c.pump(7000)
         self.assertEqual(len(c.card.written), 3)
         self.assertRegex(c.card.written[-1][1], r"^\d\d_CB Knobs 06-0003\.wav$")
         self.assertEqual(c.fm1_value("bp_ready"), 2)
@@ -798,7 +928,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
                 c = self.rig()
                 if stage == "backup verification":
                     for _ in range(2):
-                        c.fm1_tap("SAVE"); c.pump(3000)
+                        c.fm1_tap("SAVE"); c.pump(7000)
                     self.assertEqual(len(c.card.written), 2)
                     c.fm1_turn("K1", -3); c.pump(100)
                 before = len(c.card.written)
@@ -819,7 +949,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
 
                 c.card.answer = delay
                 c.fm1_tap("SAVE")
-                for _ in range(25):
+                for _ in range(150):
                     c.pump(80)
                     if held:
                         break
@@ -843,7 +973,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
                 c.card.answer = answer
                 for packet in held:
                     c._hub_in(packet)
-                c.pump(4000)
+                c.pump(7000)
                 self.assertEqual(len(c.card.written), before + 1, c.hub_log_text(40))
                 slot, name, valid = c.card.written[-1]
                 self.assertTrue(valid)
@@ -871,7 +1001,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
 
         c.card.answer = during_crc
         c.fm1_tap("SAVE")
-        c.pump(4000)
+        c.pump(7000)
         self.assertTrue(switched)
         self.verify(c, original,readback=False)
 
@@ -883,22 +1013,28 @@ class BuddyPlayKnobHub(unittest.TestCase):
 
     def stall_header(self, c, budget):
         answer = c.card.answer
+        stalled = []
 
         def stall(msg):
             replies = answer(msg)
             if msg[:8] == FILES + [1] and msg[19] == 1:
                 c.card.answer = answer
                 self.room(c, budget)
+                stalled.append(True)
             return replies
 
         c.card.answer = stall
+        return stalled
 
     def test_short_stall_resumes(self):
         c = self.rig()
         original = dict(c.card.samples)
-        self.stall_header(c, 0)
+        stalled=self.stall_header(c, 0)
         c.fm1_tap("SAVE")
-        c.pump(1800)
+        for _ in range(150):
+            c.pump(50)
+            if stalled:break
+        self.assertTrue(stalled)
         self.assertEqual(c.fm1_value("direct_job"), 11)
         self.room(c, -1)
         c.pump(4000)
@@ -925,10 +1061,14 @@ class BuddyPlayKnobHub(unittest.TestCase):
             deliver(data)
 
         c._hub_out = resync
-        self.stall_header(c, budget)
+        stalled=self.stall_header(c, budget)
         start = len(c.hub_log)
         c.fm1_tap("SAVE")
-        c.pump(700)
+        for _ in range(150):
+            c.pump(50)
+            if stalled:break
+        self.assertTrue(stalled)
+        c.pump(100)
         self.assertEqual(c.fm1_value("direct_job"), 11)
         self.assertGreater(c.fm1_value("track_pages_used"), pages)
         self.assertEqual(bool(c._hub_sysex), budget > 0)
@@ -945,7 +1085,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
         self.assertFalse(c.card.session)
         self.assertEqual(bool(aborted), budget > 0)
         c.fm1_tap("SAVE")
-        c.pump(4000)
+        self.finish_save(c)
         self.assertEqual(self.verify(c, original), cutoff)
         self.assertEqual(c.fm1_value("track_pages_used"), pages)
 

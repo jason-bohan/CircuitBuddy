@@ -60,7 +60,15 @@ def save_settings():
 
 
 def save_listing(rows):
-    return save_settings()+pack_listing(rows)
+    script = save_settings()+pack_listing(rows)
+    # Scripted fixtures have no saved native projects on the card. The
+    # joined hub regressions separately serve complete real native files.
+    copies = sum(bool(re.search(r"CB Knobs 05-\d{4}\.wav$", name, re.IGNORECASE)) for _, name in rows)
+    if copies < 2 and len(rows) < 128:
+        empty = frame(PREFIX+[4])+frame(PREFIX+[11,3,1,0,0])
+        script += ["wait 300", BEACON]+empty+["wait 300", BEACON]+empty
+        script += ["wait 300", BEACON]+save_settings()+pack_listing(rows)
+    return script
 
 
 def confirm_save(rows, target, generation, cutoff=55):

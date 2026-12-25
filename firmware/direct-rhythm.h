@@ -89,6 +89,7 @@ static int bp_store_read_done(void);
 static void bp_store_failed(enum direct_job job);
 static void bp_store_reply(const uint8_t *h,unsigned n);
 static void bp_store_poll(void);
+static int ks_saving(void);
 static int bp_store_clock_gate(void);
 static void bp_store_defer_read(void);
 static void bp_store_cancel_recall(void);
@@ -129,8 +130,12 @@ static int rs_reading(void);
 static unsigned rs_verify_slot(void);
 static unsigned rs_verify_size(void);
 static int rs_verify_done(void);
-enum { PRG_NONE,PRG_TAKE,PRG_PARTS };
+enum { PRG_NONE,PRG_TAKE,PRG_PARTS,PRG_KNOBS };
 static unsigned prg_owner(void);
+static int prg_start(unsigned owner,unsigned pack);
+static int prg_tick(void);
+static void prg_release(unsigned owner);
+static int prg_available(unsigned owner,unsigned slot);
 static unsigned prg_pack(void);
 static unsigned prg_slot(void);
 static void prg_directory(const uint8_t *h,unsigned n);
@@ -310,7 +315,7 @@ static void direct_fail(const char *s){
     if(job>=DR_KNOB_READ && job<=DR_KNOB_WRITE)bp_store_failed(job);
     if((job>=DR_TAKE_SETTINGS && job<=DR_TAKE_WRITE) || job==DR_TAKE_VERIFY)rs_failed();
     if(job==DR_PACK_REF_LIST || job==DR_PACK_REF_READ){
-        if(prg_owner()==PRG_PARTS)hpf_failed();else rs_failed();
+        if(prg_owner()==PRG_PARTS)hpf_failed();else if(prg_owner()==PRG_KNOBS)bp_store_failed(job);else if(prg_owner()==PRG_TAKE)rs_failed();
     }
     if(job>=DR_PART_SETTINGS && job<=DR_PART_WRITE)hpf_failed();
     if(job==DR_SWAP_SETTINGS){direct_swap_retire();direct_status(s);}
@@ -427,7 +432,8 @@ static void direct_cached(unsigned row){
 static void direct_directory(unsigned n){
     const uint8_t *h=direct.header;
     if(n<11 || n>sizeof direct.header || h[8]!=direct_type() || h[9]!=direct.pack)return;
-    unsigned strict=direct.job==DR_PART_LIST && prg_owner()==PRG_PARTS;
+    unsigned strict=(direct.job==DR_PART_LIST && prg_owner()==PRG_PARTS) ||
+        (direct.job==DR_KNOB_LIST && prg_owner()==PRG_KNOBS);
     if(strict && ((h[7]==11 && (n!=12 || direct.expected!=~0u)) ||
        (h[7]==12 && (n<=11 || h[10]>=128 || direct.expected==~0u ||
         (direct.seen[h[10]/8]&(1u<<(h[10]%8))) || direct.row_count>=direct.expected)))){
@@ -811,7 +817,7 @@ static void direct_finish_frame(unsigned n){
     }
     if(n<8 || memcmp(h,direct_prefix,7) || !direct.file_open)return;
     if(sb_job()){sb_poll();if(!sb_job())return;}
-    if(prg_job()){if(prg_owner()==PRG_PARTS)hpf_poll();else rs_poll();if(!prg_job())return;}
+    if(prg_job()){if(prg_owner()==PRG_PARTS)hpf_poll();else if(prg_owner()==PRG_KNOBS)bp_store_poll();else rs_poll();if(!prg_job())return;}
     /* Realtime can arrive in the same USB batch as a directory row or footer. */
     if(direct_wave_job() && direct_wave_blocked()){direct_wave_defer();return;}
     if(lib_playing()){
@@ -836,7 +842,7 @@ static void direct_finish_frame(unsigned n){
            any directory or read command. Write jobs were handled above. */
         if(lib_playing()){
             if(direct.job==DR_KNOB_LIST || direct.job==DR_KNOB_READ){bp_store_poll();return;}
-            if(direct.job==DR_TAKE_LIST || direct.job==DR_TAKE_VERIFY || prg_job()){if(prg_job() && prg_owner()==PRG_PARTS)hpf_poll();else rs_poll();return;}
+            if(direct.job==DR_TAKE_LIST || direct.job==DR_TAKE_VERIFY || prg_job()){if(prg_job() && prg_owner()==PRG_PARTS)hpf_poll();else if(prg_job() && prg_owner()==PRG_KNOBS)bp_store_poll();else rs_poll();return;}
             if(direct.job==DR_PART_LIST || direct.job==DR_PART_READ){hpf_poll();return;}
         }
         direct.ack=1;
@@ -1040,6 +1046,7 @@ static void direct_playing_edge(void){
     else if(direct.job==DR_KNOB_READ && !bp_ks.verify)bp_store_defer_read();
     else if(direct.job>=DR_KNOB_READ && direct.job<=DR_KNOB_WRITE)bp_store_clock_gate();
     else if(prg_job() && prg_owner()==PRG_PARTS)hpf_retire_clock_read();
+    else if(prg_job() && prg_owner()==PRG_KNOBS)bp_store_clock_gate();
     else if((direct.job>=DR_TAKE_SETTINGS && direct.job<=DR_TAKE_WRITE) ||
             direct.job==DR_TAKE_VERIFY || prg_job())rs_clock_gate();
     else if(direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE)hpf_retire_clock_read();

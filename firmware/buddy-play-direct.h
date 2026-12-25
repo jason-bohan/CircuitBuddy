@@ -305,9 +305,16 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
     if(!live || direct.bp_mask!=bp_mask || cb_page!=CB_BUDDY_PLAY){
         bp_pending=0;
         if(!bp_release(0))return;
-        direct.bp_ready=0;
-        if(direct.bp_auto==3)direct.bp_auto=0;
-        bp_mask=live?direct.bp_mask:0;
+        /* A long verified SD read can delay the selected-track heartbeat.
+         * Do not lose the prepared route solely for that gap during our
+         * explicit Knobs SAVE. No notes play until the genuine heartbeat
+         * returns; a changed mask, project, link or view still retires it. */
+        if(live || !direct.connected || !direct.known_project || !ks_saving() ||
+           direct.bp_mask!=bp_mask || cb_page!=CB_BUDDY_PLAY){
+            direct.bp_ready=0;
+            if(direct.bp_auto==3)direct.bp_auto=0;
+            bp_mask=live?direct.bp_mask:0;
+        }
     }
     if(!visible || direct.bp_ready!=2){
         bp_pending=0;
@@ -317,7 +324,7 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
        the first PRESETS turn does, so choosing tracks is enough to play. */
     unsigned find=!preset && direct.bp_auto && direct.bp_auto!=3;
     if(!live)direct.bp_auto=0;
-    if((preset || find) && live && visible && direct.job==DR_IDLE && !direct.quiet &&
+    if((preset || find) && live && visible && direct.job==DR_IDLE && !direct.quiet && !ks_saving() &&
        !(direct.bp_auto==2 && (!direct.explicit_stop || lib_playing())) &&
        !(bp_ks.retry && !bp_ks.verify)){
         /* A deliberate PRESETS retry can ask for fresh routing, but a
@@ -337,7 +344,7 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         fresh=0;
     }
     /* A knob file save or load holds the link: no notes or CCs between its SysEx. */
-    if(direct.job>=DR_KNOB_READ){bp_pending=0;return;}
+    if(direct.job>=DR_KNOB_READ || ks_saving()){bp_pending=0;return;}
     if(cb_page!=CB_BUDDY_PLAY || !visible)return;
     if(!live){
         if(direct.bp_shown){direct_status("Choose Rhythm tracks");direct.bp_shown=0;}

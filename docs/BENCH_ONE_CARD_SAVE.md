@@ -46,6 +46,16 @@ skipped. Large packs need more time for this preflight. Incomplete evidence,
 a changed project or no unreferenced slot leaves the edited parts unsaved;
 existing two-generation rotation still verifies the backup. The scan does not
 prove unsaved native RAM or unobservable concurrent card changes.
+The same protection applies to first/second Buddy Play **Knobs** archives:
+wait through the pack reference check, fresh settings and PCM listing, and
+independent readback for **Knobs saved to Rhythm**. An interrupted scan or no
+unreferenced slot leaves the edit in RAM and writes nothing. During a long
+Knobs SAVE, no new notes play; the same verified track selection resumes
+only when its heartbeat is fresh. A missing heartbeat after SAVE leaves
+the instrument unprepared. Two existing
+Knob generations still use their verified backup rotation. A joined Parts +
+Knobs SAVE currently checks each new allocation separately; shared preflight
+and whole native SAVE evidence remain independent work.
 This saves the Buddy rack, parts and
 layout (including previously verified Resample references), not the native
 Rhythm project or a new Resample WAV; save those separately. The reserved `CB Parts PP-GGGG.wav`,
