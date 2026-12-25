@@ -13,6 +13,17 @@
 
 The direct firmware has no authoritative applied-generation reply for a queued project. A high-number PC freezes new local part hits, part edits and hosted Formant controls while preserving the old in-memory notes. Already sounding sequenced notes may finish their gates; held keys may release on the original route. Stop/Start/Continue fully parks the old performance, without treating that transport event as evidence of application or committing the old Track 2 recording. A low-number applied project announcement uses the existing reset and recall path. This conservative fallback can silence new synth hits before the actual queued switch; it does not prove seamless hardware handoff or implement the simulator's future applied-generation protocol.
 
+## What the beacon proves (#1015)
+
+With Buddy Grid open, the module sends `AF 67` about once a second: the slot the Rhythm has loaded (0-63) and bit 6 = the parity of Arrhythmia's load count, sent only after two equal samples a third of a second apart ([#1048](https://github.com/jason-bohan/CircuitBuddy/issues/1048), [MIDI map](MIDI_MAP.md)). On the Renode 7474 image the slot moved only when a project loaded, not when one was queued, and the count went up by one per load, same-slot reloads included. That is the closest thing to an applied identity the stock Rhythm gives today. It is still not the authoritative applied-state reply the [manual selection gate](SONG_SELECTION.md) asks for, because:
+
+- **No pack.** The beacon names a slot, not a pack. The FM-1 pairs it with the pack from its last settings reply. Every card read starts with a fresh settings reply, so a beacon that lands before the FM-1 has seen a pack switch never makes it read the old pack's file, but for a moment `direct.pack`/`direct.project` can describe the old pack.
+- **No card identity.** After a cold boot with another card, the same slot and pack number give the same beacon. Only the file read and its CRC tell the cards apart.
+- **Pack switch on hardware is unknown.** Whether a pack load moves the stock slot and the load count is untested (one pack on the Renode card; bench row 1.56). If it moves neither, the FM-1 currently takes the unchanged beacon as a fresh applied project in the new pack, because a pack change clears the last beacon it saw. That is a guess, not evidence of a load. The linked test marks it as an expected failure until the firmware is fixed.
+- **Only while Buddy Grid is open**, and the module's RAM reads depend on host 7474's layout. With anything unexpected it sends nothing and the FM-1 waits for the Program Change, as before.
+
+[`tests/linked/test_hub_applied_project_proof.py`](../tests/linked/test_hub_applied_project_proof.py) checks the cases above on the compiled hub with the shipped Grid module, plus a load replaced within one sample pair (never named), a queued request replaced by another (only the loaded one is named) and a Program Change that stock RAM doesn't back (the beacon wins once two samples agree). The stand-in lays out stock RAM; none of it shows what a physical 7474 does. For the bench, row 1.56 should also record whether switching packs alone, with no project chosen, changes the beacon.
+
 ## What the test proves
 
 Run:
