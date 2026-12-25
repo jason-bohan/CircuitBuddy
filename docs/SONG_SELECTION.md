@@ -480,7 +480,23 @@ The title is hidden from Buddy playable sample lists. One free PCM slot
 is needed; no marker is automatically reclaimed or overwritten.
 
 This first-title route is **not** a library UUID, full revision/manifest,
-native SAVE, or proof of hardware behavior. The list/search still uses
-native directory titles; a new native SAVE with different bytes invalidates
-the old marker. Safe revision/rename, cross-pack title search, full
-publication, physical Save As, and complete restore remain separate work.
+native SAVE, or proof of hardware behavior. A new native SAVE with different
+bytes invalidates the old marker. Safe revision/rename, full publication,
+physical Save As, and complete restore remain separate work.
+
+### Browse saved titles
+
+From the Songs list, turn K2 right for **Saved titles**, K2 left for native
+directory names. EDIT filters the selected view; K3 in the editor selects
+this pack or all packs. The title view reads each pack's reserved PCM
+locators, then checks only unique, listed title candidates against their
+complete native file bytes. Missing, duplicate, invalid and stale markers
+are excluded; the pack's PCM and native directory listings are checked again
+before showing results. Duplicate titles at distinct pack/project slots
+remain separate rows. The full title is searched, even if the 48-byte list
+preview is shorter; EDIT Inspect reads the complete title again.
+Select a row and EDIT Inspect before guiding a project change or saving.
+If its title record changed since the scan, the actions stay blocked;
+SEQ rescans the list. This is a read-only, potentially slower view that
+does not select a project or establish whole-song identity. Native directory
+search remains available without reading any project or title files.
