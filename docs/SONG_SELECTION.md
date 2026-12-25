@@ -211,7 +211,12 @@ pack-select commands.
    A different CRC or invalid WAV is reported as Native PCM differs; a
    read failure retires the attempt. Native changes skip the PCM comparison
    instead of treating old references as current.
-4. Only after this sequence does the guide display Owner confirmed,
+4. After the last read, request fresh ordinary settings again while stopped.
+   The same observed pack and previously accepted project notice must still
+   match; addressed files may stay readable even if the active pack silently
+   changed. A different pack, interrupted link, clock edge or missing reply
+   retires the check instead of publishing a matching result.
+   Only after this sequence does the guide display Owner confirmed,
    Reported pack/slot match, and Saved file CRC matches or changed.
    **File name CRCs match** indicates the relevant directory check alone.
    An optional **Native PCM CRCs match** or **Native PCM differs** line

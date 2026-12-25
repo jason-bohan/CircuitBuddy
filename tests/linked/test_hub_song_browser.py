@@ -1326,6 +1326,77 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.fm1_value("songs_test_guide_stage"),0)
         self.assertLess(c.fm1_value("track_pages_used"),pages)
 
+    def test_manual_guide_final_pack_check_refuses_silent_switch(self):
+        for full in (False, True):
+            with self.subTest(full=full):
+                if full:
+                    self.c.close();self.setUp()
+                c=self.c
+                if full:
+                    files=test_hub_rack_save.HubRackSave.pack_files(7)
+                    archives={10:("CB Parts 02-0001.wav",bytearray(files[2][1])),
+                              3:("03_CB Take 01.wav",bytearray(files[3][1]))}
+                    self.guide_pcm_fixture(archives)
+                    c.fm1_turn("K3",1);c.pump(100)
+                else:
+                    self.manual_fixture()
+                self.manual_pack(12)
+                c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1800)
+                self.assertEqual(c.fm1_value("songs_test_guide_reported"),1)
+                changes=[]
+                answer=c.card.answer
+                def switch(msg, answer=answer, full=full, changes=changes, c=c):
+                    replies=answer(msg)
+                    last=(msg[:8]==FILES+[1] and msg[16:19]==[5,12,3]) if full else msg==FILES+[11,5,12,2,247]
+                    if last and not changes:
+                        changes.append(True)
+                        c.rhythm.pack=7  # previous pack still readable via addressed file service
+                    return replies
+                c.card.answer=switch
+                start=len(c.hub_log)
+                c.fm1_tap("SEL");c.pump(7000)
+                self.assertTrue(changes,c.hub_log_text(20))
+                self.assertNotEqual(c.fm1_value("songs_test_guide_stage"),5)
+                self.assertFalse(c.card.writes)
+                self.assertFalse(c.card.session)
+                self.assertFalse(any(m and m[0] in (0xcf,0xfa,0xfb,0xfc) for m in self.requests(start)))
+
+    def test_manual_guide_final_settings_must_finish_before_match(self):
+        for action in ("accept","clock","queued","timeout"):
+            with self.subTest(action=action):
+                if action!="accept":
+                    self.c.close();self.setUp()
+                c=self.c
+                self.manual_fixture();self.manual_pack(12)
+                c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1800)
+                held=[];queries=[]
+                answer=c.card.answer
+                settings=[240,0,32,41,1,99,73,247]
+                def hold(msg, settings=settings, queries=queries, held=held, c=c, answer=answer):
+                    if msg==settings:
+                        queries.append(1)
+                        if len(queries)==2:
+                            held.extend(c.rhythm.receive(msg))
+                            return []
+                    return answer(msg)
+                c.card.answer=hold
+                c.fm1_tap("SEL");c.pump(2200)
+                self.assertTrue(held,c.hub_log_text(20))
+                self.assertEqual(len(queries),2)
+                self.assertNotEqual(c.fm1_value("songs_test_guide_stage"),5)
+                if action=="clock":
+                    c._hub_in([0xfa]);c._hub_in([0xfc]);c.pump(100)
+                elif action=="queued":
+                    c._hub_in([0xcf,65]);c.pump(100)
+                elif action=="timeout":
+                    c.pump(5000)
+                c.card.answer=answer
+                for reply in held:c._hub_in(reply)
+                c.pump(500)
+                self.assertEqual(c.fm1_value("songs_test_guide_stage")==5,action=="accept")
+                self.assertFalse(c.card.writes)
+                self.assertFalse(c.card.session)
+
     def test_manual_guide_then_recall_same_named_project_in_other_pack(self):
         c = self.c
         c.card.packs = {7: "Pack A", 8: "Pack B"}
