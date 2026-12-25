@@ -132,6 +132,7 @@ static void hpf_settings_done(void);
 static void hpf_read_byte(unsigned pos,uint8_t b);
 static int hpf_read_done(void);
 static unsigned hpf_read_slot(void);
+static int hpf_read_size_valid(uint32_t size);
 static void hpf_reply(const uint8_t *h,unsigned n);
 static void hpf_poll(void);
 static int hpf_retire_clock_read(void);
@@ -826,7 +827,7 @@ static void direct_finish_frame(unsigned n){
     if(n<19 || h[16]!=direct_type() || h[17]!=direct_file_pack() || h[18]!=direct_slot())return;
     if(h[7]==1 && n==28 && !direct.started && h[19]==1){
         uint32_t size;
-        if(!direct_nibbles(h+20,&size) || ((direct.job==DR_PROJECT || direct.job==DR_SONG_PROJECT)?size!=CB_RUSE_PROJECT_SIZE:direct.job==DR_TAKE_VERIFY?size!=rs_verify_size():(size<44 || size>(direct.job==DR_KNOB_READ?8192u:direct.job==DR_PART_READ?65535u:12u*1024*1024)))){
+        if(!direct_nibbles(h+20,&size) || ((direct.job==DR_PROJECT || direct.job==DR_SONG_PROJECT)?size!=CB_RUSE_PROJECT_SIZE:direct.job==DR_TAKE_VERIFY?size!=rs_verify_size():direct.job==DR_PART_READ?!hpf_read_size_valid(size):(size<44 || size>(direct.job==DR_KNOB_READ?8192u:12u*1024*1024)))){
             direct_fail("Invalid SD file size");return;
         }
         direct.started=1;direct.declared=size;direct.received=0;direct.counter=1;direct.crc=~0u;

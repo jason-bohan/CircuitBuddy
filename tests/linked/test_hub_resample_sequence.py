@@ -3,6 +3,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -174,9 +175,9 @@ class HubResampleSequence(unittest.TestCase):
         self.assertEqual(again.fm1_value("cb_page"), 10)
         self.assertEqual(again.card.writes, [])
 
-    def save_bound_take(self):
+    def save_bound_take(self, duration=350):
         c = self.rig()
-        frames, _ = self.capture(c)
+        frames, _ = self.capture(c, duration=duration)
         c.fm1_tap("REC"); c.pump(100)
         c._hub_in([0xfa]); c.pump(50)
         c.fm1_key(5, 96); c.pump(50)
@@ -197,6 +198,121 @@ class HubResampleSequence(unittest.TestCase):
         self.assertIn("CB Parts", c.card.written[1][1])
         self.assertTrue(c.card.written[1][2])
         return c, slot, frames
+
+    def test_parts_save_checks_take_larger_than_parts_file_limit(self):
+        c, slot, _ = self.save_bound_take(duration=1000)
+        self.assertGreater(len(c.card.samples[slot][1]), 65535)
+        start = len(c.hub_log)
+        c.fm1_tap("SAVE"); c.pump(6500)
+        self.assertTrue(any(m[:8] == [0xf0, *FILE, 1] and m[18] == slot
+                            for _, way, m in c.hub_log[start:] if way == "F->R"))
+        self.assertEqual(len(c.card.written), 3)
+        self.assertTrue(c.card.written[-1][2])
+
+    def test_parts_save_checks_other_assigned_lane_even_when_not_open(self):
+        source, slot, _ = self.save_bound_take()
+        parts_slot, _, _ = source.card.written[-1]
+        files = dict(source.card.samples)
+        _, data = files[slot]
+        other_slot = next(i for i in range(128) if i not in files)
+        other = data[:-1] + bytes([data[-1] ^ 1])
+        other_name = f"{other_slot:02}_CB Take 99.wav"
+        files[other_slot] = (other_name, other)
+        parts_name, parts = files[parts_slot]
+        payload_end = 44 + struct.unpack_from("<I", parts, 40)[0]
+        refs = payload_end - 48
+        rack = refs - 88
+        parts = bytearray(parts)
+        self.assertTrue(parts[49] & 32)
+        parts[rack + 33] = 3  # Track 4 assigned Resample
+        parts[refs+8:refs+16] = bytes([other_slot+1]) + len(other).to_bytes(3, "little") + struct.pack("<I", zlib.crc32(other))
+        files[parts_slot] = (parts_name, bytes(parts))
+        c = self.rig(files); c.pump(5000)
+        self.assertEqual(c.fm1_value("track_kind4"), 3)
+        self.assertGreater(c.fm1_value("take_frames"), 0)
+        c.card.samples[other_slot] = (other_name, data)
+        c.rhythm_tap(9); c.pump(150)
+        before = dict(c.card.samples)
+        c.fm1_tap("SAVE"); c.pump(6500)
+        self.assertEqual(c.card.writes, [])
+        self.assertEqual(c.card.samples, before)
+        c.card.samples[other_slot] = (other_name, other)
+        c.fm1_tap("SAVE"); c.pump(6500)
+        self.assertEqual(len(c.card.written), 1)
+        self.assertTrue(c.card.written[-1][2])
+
+    def test_parts_save_refuses_changed_or_missing_bound_take(self):
+        for changed in (True, False):
+            with self.subTest(changed=changed):
+                c, slot, frames = self.save_bound_take()
+                name, data = c.card.samples[slot]
+                if changed:
+                    c.card.samples[slot] = (name, data[:44] + bytes(len(data)-44))
+                else:
+                    del c.card.samples[slot]
+                before = dict(c.card.samples)
+                writes = len(c.card.writes)
+                pcm = c.fm1_value("take_pcm_hash")
+                c.fm1_tap("SAVE"); c.pump(6000)
+                self.assertEqual(c.card.writes[writes:], [])
+                self.assertEqual(c.card.samples, before)
+                self.assertEqual(c.fm1_value("hub_part_notes"), 1)
+                self.assertEqual(c.fm1_value("take_frames"), frames)
+                self.assertEqual(c.fm1_value("take_pcm_hash"), pcm)
+                self.assertEqual(c.fm1_value("direct_job"), 0)
+                self.assertFalse(c.card.session)
+                # A corrected file is not an implicit retry.
+                c.card.samples[slot] = (name, data)
+                c.pump(1000)
+                self.assertEqual(len(c.card.writes), writes)
+                c.fm1_tap("SAVE"); c.pump(6000)
+                self.assertEqual(len(c.card.written), 3)
+                self.assertTrue(c.card.written[-1][2])
+                c.close()
+
+    def test_parts_save_take_read_interruption_cannot_write_after_late_footer(self):
+        prefix = [0xf0, *FILE]
+        for interrupt in ("clock", "project", "timeout", "pack"):
+            with self.subTest(interrupt=interrupt):
+                c, slot, _ = self.save_bound_take()
+                before = dict(c.card.samples)
+                writes = len(c.card.writes)
+                held = []
+                answer = c.card.answer
+
+                def delay(msg, answer=answer, slot=slot, held=held):
+                    replies = answer(msg)
+                    if msg[:8] == prefix + [1] and msg[18] == slot and not held:
+                        held.extend(r for r in replies or [] if r[:8] == prefix + [3])
+                        return [r for r in replies or [] if r[:8] != prefix + [3]]
+                    return replies
+
+                c.card.answer = delay
+                c.fm1_tap("SAVE")
+                for _ in range(80):
+                    c.pump(80)
+                    if held:
+                        break
+                self.assertTrue(held, c.hub_log_text(20))
+                c.card.answer = answer
+                if interrupt == "clock":
+                    c._hub_in([0xfa]); c._hub_in([0xfc])
+                elif interrupt == "project":
+                    c._hub_in([0xcf, 6])
+                elif interrupt == "timeout":
+                    c.pump(4500)
+                else:
+                    # The old addressed pack remains accessible. Only a
+                    # fresh settings request can discover the silent change.
+                    c.rhythm.pack = 8
+                for packet in held:
+                    c._hub_in(packet)
+                c.pump(5500)
+                self.assertEqual(c.card.writes[writes:], [])
+                self.assertEqual(c.card.samples, before)
+                self.assertEqual(c.fm1_value("direct_job"), 0)
+                self.assertFalse(c.card.session)
+                c.close()
 
     def test_saved_take_recalls_without_manual_file_browser(self):
         c, _, frames = self.save_bound_take()

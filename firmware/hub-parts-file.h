@@ -69,11 +69,11 @@
 #define HPF_REFS (6u*TAKE_REF_BYTES)
 #define HPF_FLAGS 0x3fu          /* bit 0 Fill, bit 1 kit layout, bit 2 Scan, bit 3 rack, bit 4 Bass, bit 5 takes */
 enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTINGS, HPF_SAVE_LIST,
-       HPF_VERIFY, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME,
+       HPF_VERIFY, HPF_TAKE_CHECK, HPF_WRITE_SETTINGS, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME,
        HPF_CONFIRM_SETTINGS, HPF_CONFIRM_LIST, HPF_CONFIRM_READ };
 struct hpf_state {
     uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7];
-    uint8_t load_pending, flags, pack, project, defer_notice;
+    uint8_t load_pending, flags, pack, project, defer_notice, take_check;
     uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[5], rd_flags, rd_parts, rd_bars, rd_layout[9], rd_rk, rd_rack[HPF_RACK], rd_ref_n, rd_refs[HPF_REFS]; /* rd_parts: records per section */
     uint16_t gen[2], newgen, readgen, size, pos, block_len, wire, wire_len, crc_lo, crc_hi;
     uint16_t rd_size, rd_left, rd_count;
@@ -288,9 +288,22 @@ static void hpf_list_reset(void){
         else{f->slot[0]=f->slot[1]=HPF_NONE;f->gen[0]=f->gen[1]=0;}
     }
 }
+static const uint8_t *hpf_check_ref(struct hpf_state *f){
+    struct hpf_snapshot *snap=f?hpf_snapshot(f):0;
+    return snap && f->phase==HPF_TAKE_CHECK && f->take_check<6?
+        snap->refs+f->take_check*TAKE_REF_BYTES:0;
+}
 static unsigned hpf_read_slot(void){
     struct hpf_state *f=hpf(0);
-    return f?(f->phase==HPF_CONFIRM_READ?f->target:f->slot[f->tried]):0;
+    const uint8_t *r=hpf_check_ref(f);
+    return r?r[0]-1u:f?(f->phase==HPF_CONFIRM_READ?f->target:f->slot[f->tried]):0;
+}
+static int hpf_read_size_valid(uint32_t size){
+    const uint8_t *r=hpf_check_ref(hpf(0));
+    if(!r)return size>=44 && size<=65535u;
+    unsigned expected=r[1]|(unsigned)r[2]<<8|(unsigned)r[3]<<16;
+    return r[0] && r[0]<=128 && size==expected && size>=46 &&
+        !(size&1u) && size<=44u+2u*(CB_FRAMES*320u/147u);
 }
 
 /* ---- load ---- */
@@ -357,7 +370,7 @@ static void hpf_start_read(struct hpf_state *f,unsigned which){
 /* HPF_VERIFY parses the same records without touching live notes or rack.
  * Song inspection may supply its own zeroed, leased verification state. */
 static void hpf_parse_byte(struct hpf_state *f,unsigned pos,uint8_t b){
-    if(!f || f->rd_bad || f->phase==HPF_CONFIRM_READ)return;
+    if(!f || f->rd_bad || f->phase==HPF_CONFIRM_READ || f->phase==HPF_TAKE_CHECK)return;
     if(pos>=36 && pos<40){if(b!=(uint8_t)"cbpt"[pos-36])f->rd_bad=1;return;}
     if(pos>=40 && pos<44){
         if(pos==40)f->rd_size=0;
@@ -445,8 +458,18 @@ static void hpf_unverified(void){
 static int hpf_confirm_valid(struct hpf_state *f){
     return hpf_same_project(f) && !direct.parts_parked && !lib_playing();
 }
+static void hpf_take_next(struct hpf_state *f);
 static int hpf_read_done(void){
     struct hpf_state *f=hpf(0);
+    if(f && f->phase==HPF_TAKE_CHECK){
+        const uint8_t *r=hpf_check_ref(f);
+        if(!r || !hpf_confirm_valid(f) || !hpf_read_size_valid(direct.declared) ||
+           ~direct.crc!=(r[4]|(uint32_t)r[5]<<8|(uint32_t)r[6]<<16|(uint32_t)r[7]<<24)){
+            direct_fail("Take differs - parts not saved");return 1;
+        }
+        f->take_check++;
+        hpf_take_next(f);return 1;
+    }
     if(f && f->phase==HPF_CONFIRM_READ){
         if(!hpf_confirm_valid(f) || direct.declared!=f->size ||
            direct.crc!=(f->crc_lo|(uint32_t)f->crc_hi<<16)){
@@ -628,6 +651,26 @@ static int hpf_capture_snapshot(struct hpf_state *f){
     }
     return 1;
 }
+/* The referenced WAVs are independently checked against the frozen SAVE
+   snapshot, without loading them into the working take or borrowing audio RAM.
+   Do not open the write until all referenced bytes and a new pack observation
+   agree. The directory-selected target survives direct_begin clearing seen[]. */
+static void hpf_take_next(struct hpf_state *f){
+    struct hpf_snapshot *snap=hpf_snapshot(f);
+    if(!snap || !hpf_confirm_valid(f)){
+        f->load_pending=0;f->phase=HPF_IDLE;hpf_release();
+        direct_fail("Project changed - parts not saved");return;
+    }
+    while(f->take_check<6 && !snap->refs[f->take_check*TAKE_REF_BYTES])f->take_check++;
+    if(f->take_check<6){
+        f->phase=HPF_TAKE_CHECK;
+        direct_status("Checking saved takes");
+        direct_begin(DR_PART_READ);
+    }else{
+        f->phase=HPF_WRITE_SETTINGS;
+        direct_begin(DR_PART_SETTINGS);
+    }
+}
 static void hpf_start_write(struct hpf_state *f,unsigned target){
     if(lib_playing()){hpf_stop_save();return;}
     if(!hpf_snapshot(f)){f->phase=HPF_IDLE;hpf_release();direct_status("Parts snapshot lost");return;}
@@ -635,8 +678,8 @@ static void hpf_start_write(struct hpf_state *f,unsigned target){
     f->newgen=(uint16_t)(f->slot[0]==HPF_NONE?1u:f->gen[0]%9999u+1u);
     f->size=(uint16_t)hpf_file_size(f);
     f->cur_rec=f->cur_note=f->cur_sub=0;
-    f->phase=HPF_BEGIN;
-    direct_begin(DR_PART_WRITE);
+    f->take_check=0;
+    hpf_take_next(f);
 }
 /* The listing is complete: read the newest (load), or write over the older (save). */
 static void hpf_list_done(void){
@@ -676,6 +719,11 @@ static void hpf_list_done(void){
 }
 static void hpf_settings_done(void){
     struct hpf_state *f=hpf(0);
+    if(f && f->phase==HPF_WRITE_SETTINGS){
+        if(!hpf_confirm_valid(f)){direct_fail("Project changed - parts not saved");return;}
+        f->phase=HPF_BEGIN;direct_status("Saving parts");
+        direct_begin(DR_PART_WRITE);return;
+    }
     if(f && f->phase==HPF_CONFIRM_SETTINGS){
         if(!hpf_confirm_valid(f)){hpf_unverified();return;}
         f->phase=HPF_CONFIRM_LIST;direct_begin(DR_PART_LIST);return;
@@ -828,6 +876,7 @@ static void hpf_failed(void){
         direct_status(hpf_same_project(f)?"No readable backup: parts not saved":"Project changed - parts not saved");
         f->load_pending=0;
     }
+    if(f->phase==HPF_TAKE_CHECK)direct_status("Take unverified - parts not saved");
     if(f->phase>=HPF_CONFIRM_SETTINGS)direct_status("Parts SAVE not verified");
     if(f->phase==HPF_READING){
         hp_clear();

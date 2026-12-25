@@ -34,6 +34,19 @@ acknowledged despite changed valid file bytes, missing filename and
 bad transfer CRC. This is verification of the Buddy knob artifact only,
 not an independent native SAVE acknowledgement or complete-song commit.
 
+## Runtime Buddy Parts SAVE take preflight
+
+The standalone Parts writer freezes its rack and assigned take references at
+the explicit SAVE gesture. After selecting a destination and checking any
+prior-generation backup, it reads each nonempty frozen take reference from the
+pack. Exact declared WAV length and CRC must match the reference, including
+takes too large for a Parts archive. The read does not replace or audition the
+working audio. A missing or changed take, failed transfer, transport start or
+project change refuses the Parts write; correcting the file does not retry
+automatically. Before opening the destination write, refresh active-pack
+settings again. This verifies the referenced bytes before publishing new
+Parts, not native SAVE or the entire song transaction.
+
 ## The important Previous Versions distinction
 
 The existing dock CB Parts generations do not include the native .ncs or
