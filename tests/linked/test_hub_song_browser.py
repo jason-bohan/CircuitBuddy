@@ -1822,6 +1822,41 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.fm1_value("songs_test_copy_result"), 3)
         self.assertFalse(c.card.session)
 
+    def test_native_save_as_refuses_ambiguous_knob_rows_before_writes(self):
+        from test_buddy_play_knob_file import DEFAULTS, knob_file, session_row
+        for preset in ("Blunt", "Unknown preset"):
+            with self.subTest(preset=preset):
+                self.c.close(); self.setUp()
+                c = self.c
+                self.copy_fixture()
+                a, b = DEFAULTS.copy(), DEFAULTS.copy()
+                a[0], b[0] = 55, 91
+                c.card.samples[4] = ("04_CB Knobs 06-0001.wav",
+                                     knob_file([(preset, session_row(a)), (preset, session_row(b))]))
+                before = dict(c.card.samples)
+                c.fm1_tap("SAVE"); c.pump(100); c.fm1_tap("SEL"); c.pump(8500)
+                self.assertEqual(len(c.card.writes), 0)
+                self.assertEqual(c.fm1_value("songs_test_copy_result"), 3)
+                self.assertEqual(c.card.samples, before)
+                self.assertFalse(c.card.session)
+
+    def test_native_save_as_copies_unique_or_empty_knob_rows(self):
+        from test_buddy_play_knob_file import DEFAULTS, knob_file, session_row
+        for names in ((), ("Blunt", "Unknown preset")):
+            with self.subTest(names=names):
+                self.c.close(); self.setUp()
+                c = self.c
+                self.copy_fixture()
+                data = knob_file([(preset, session_row(DEFAULTS)) for preset in names])
+                c.card.samples[4] = ("04_CB Knobs 06-0001.wav", data)
+                before = dict(c.card.samples)
+                c.fm1_tap("SAVE"); c.pump(100); c.fm1_tap("SEL"); c.pump(8500)
+                self.assertEqual(c.fm1_value("songs_test_copy_result"), 1)
+                self.assertEqual(len(c.card.written), 2)
+                self.assertEqual(c.card.samples[c.card.written[1][0]][1], data)
+                self.assertTrue(all(c.card.samples[k] == value for k,value in before.items()))
+                self.assertFalse(c.card.session)
+
     def test_native_save_as_sidecar_copy_rechecks_first_file_after_second_write(self):
         c = self.c
         self.copy_fixture()
