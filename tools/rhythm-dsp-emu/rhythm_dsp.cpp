@@ -1426,7 +1426,7 @@ int main(int argc, char** argv)
 			TWord romAcc[2] = {0, 0}; int romN[2] = {0, 0};
 			TWord c1Acc = 0; int c1N = 0;
 			TWord txSnap = 0;                        // the word the SHI shift register was loaded with at this word's start
-			bool xferFirst = false; int wpos = 0, wsize = 3; uint64_t modeWaits = 0;   // core 0: the transfer's first byte; the byte's place in its word
+			bool xferFirst = false; int wpos = 0, wsize = 3; uint64_t modeWaits = 0, replyWaits = 0, replyTimeouts = 0; double replyWaitMax = 0;   // core 0: the transfer's first byte; the byte's place in its word
 			uint64_t romSkipped = 0;
 			uint64_t loadsAtReset0 = 0;
 			uint64_t lateStrobes = 0, midStrobes = 0, msgs = 0, bytesIn = 0, resets = 0, loads0 = 0, loads1 = 0, cmdXfers = 0, xfers = 0, unselected = 0;
@@ -1661,6 +1661,21 @@ int main(int argc, char** argv)
 								tWire = std::max(tWire, t0 + w);
 							}
 							{ const TWord hm2 = (shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3; wsize = hm2 == 0 ? 1 : hm2 == 1 ? 2 : 3; }
+							// The word after a read command carries the answer: hold it until core 0's SHI handler has written HTX
+							// (HTDE clear). Taken earlier, while a long interrupt kept the handler waiting, the reply was the last
+							// word sent again: 0B:71D5 read 0 (the 00:802F answer before it), so the main chip saw slot 0 start
+							// recording, though the DSP itself answered 0x80 when the word went in.
+							if(pendingRead >= 0 && ((shi.read(SHI::HCSR) >> SHI::HCSR_HTDE) & 1))
+							{
+								++replyWaits;
+								const double t0 = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips;
+								for(int k = 0; k < readyCapUs && !stalled && ((shi.read(SHI::HCSR) >> SHI::HCSR_HTDE) & 1); ++k)
+									runUntil(tStart + static_cast<double>(dsp.getInstructionCounter()) / mips + 1);
+								const double w = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips - t0;
+								replyWaitMax = std::max(replyWaitMax, w);
+								if((shi.read(SHI::HCSR) >> SHI::HCSR_HTDE) & 1) ++replyTimeouts;
+								tWire = std::max(tWire, t0 + w);
+							}
 							const bool en = (shi.read(SHI::HCSR) >> SHI::HCSR_HEN) & 1;
 							txSnap = en ? shi.peekTx() : 0;
 						}
@@ -1688,7 +1703,7 @@ int main(int argc, char** argv)
 				else throw std::runtime_error("--serve: unknown message type " + std::to_string(hdr[0]));
 			}
 			close(cs);
-			o << "SERVE messages " << msgs << " ticks " << ticks << " ready_waits " << readyWaits << " mode_waits " << modeWaits << " ready_wait_us " << static_cast<uint64_t>(readyWaitUs) << " ready_wait_max_us " << static_cast<uint64_t>(readyWaitMax) << " ready_timeouts " << readyTimeouts << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " level_holds " << levelHolds << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
+			o << "SERVE messages " << msgs << " ticks " << ticks << " ready_waits " << readyWaits << " mode_waits " << modeWaits << " reply_waits " << replyWaits << " reply_wait_max_us " << static_cast<uint64_t>(replyWaitMax) << " reply_timeouts " << replyTimeouts << " ready_wait_us " << static_cast<uint64_t>(readyWaitUs) << " ready_wait_max_us " << static_cast<uint64_t>(readyWaitMax) << " ready_timeouts " << readyTimeouts << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " level_holds " << levelHolds << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
 			  << " unselected_bytes " << unselected << " resets " << resets << " loads core0 " << loads0 << " core1 " << loads1
 			  << " rom_entries " << serveRomEntries << " first_us " << static_cast<uint64_t>(tFirst) << " last_us " << static_cast<uint64_t>(tNow) << " link_offset_us " << static_cast<uint64_t>(linkOffset) << "\n";
 			o << "SERVE_LOADS" << loadLog << "\n";
