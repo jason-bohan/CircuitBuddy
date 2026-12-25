@@ -73,6 +73,15 @@
   <p id="status" role="status">Disconnected · Connect your FM-1 and Circuit Rhythm by USB, then choose Connect FM-1 bridge or Browse on laptop.</p>
   <button type="button" id="retryConnection" hidden>Retry connection</button>
 </div>
+<details id="bridgeSongPanel" hidden><summary>Find native Rhythm project names</summary>
+<p>Scan the connected Rhythm's native project titles while stopped. This is a read-only directory, not a verified whole-song Open.</p>
+<p><button id="bridgeSongScan" type="button" disabled>Scan saved titles</button>
+<button id="bridgeSongCancel" type="button" disabled>Cancel scan</button></p>
+<label>Search saved titles <input id="bridgeSongFilter" type="search" disabled></label>
+<p id="bridgeSongStatus" role="status">Press Stop on the Rhythm so the bridge can confirm it, then scan saved titles.</p>
+<ul id="bridgeSongList" aria-label="Saved songs" style="max-height:24rem;overflow:auto;padding-left:1rem"></ul>
+<p id="bridgeSongGuide" role="status"></p>
+</details>
 <details id="arpReturnPanel" hidden><summary>Rhythm ARP → FM-1 (pilot)</summary>
 <p>Follow the active pack and project. Enable ARP on the Rhythm’s Track 8, then choose a spare FM-1 Bass, Chord, FM or Organ slot with no phrase. Keep it out of focus while it listens. Play the Rhythm’s Track 8 pads or sequencer; the FM-1 receives the Rhythm’s MIDI output. The Rhythm’s own engine still sounds unless you leave its audio unmonitored. Stop on the Rhythm to disconnect the route.</p>
 <label>FM-1 destination <select id="arpReturnSlot"><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
