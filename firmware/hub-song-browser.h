@@ -1131,14 +1131,30 @@ static int sb_rebind(const struct sb_state *s,const struct song_native_deps *d){
     return !s->named && sb_title_ctx.state==ST_BAD && t && t->valid &&
         sb_title_ctx.history.latest<128 && memcmp(t->record.body+8,d->native_crc,4);
 }
+static int sb_title_writable(const struct song_native_deps *d){
+    return d->pack && !d->unknown_flips && sb_save_binding(d,d->project) &&
+        !cb_song_recording_busy() && sb_title_ctx.history.latest<128;
+}
+static int sb_can_rename(const struct song_native_deps *d){
+    const struct st_observer *t=sb_title(d);
+    return sb_title_ctx.state==ST_VALID && t && t->valid && sb_title_writable(d);
+}
+static int sb_unchanged_name(const struct song_name_editor *e,const struct st_observer *t){
+    return e->intent==SONG_NAME_RENAME && t && e->length==t->record.body[7] &&
+        !memcmp(e->text,t->record.body+12,e->length);
+}
 static void sb_title_begin(struct sb_state *s,struct song_native_deps *d){
-    const struct st_observer *old=sb_rebind(s,d)?sb_title(d):0;
-    if((!old && (sb_title_ctx.history.count || sb_title_ctx.history.bad)) || !d->pack || d->unknown_flips || !sb_save_binding(d,d->project) || cb_song_recording_busy()){
+    const int rename=sb_can_rename(d);
+    const struct st_observer *old=(rename || sb_rebind(s,d))?sb_title(d):0;
+    if(!sb_title_writable(d) || (!old && (sb_title_ctx.history.count || sb_title_ctx.history.bad))){
         direct_status("Title unavailable - inspect active project");return;
     }
     if((s->filter_page=hp_lease())==HP_NONE){direct_status("Track RAM full");return;}
     struct song_name_editor e={0};
-    if(song_name_begin(&e,1,SONG_NAME_SAVE,old?(const char *)old->record.body+12:"",old?old->record.body[7]:0)!=SONG_NAME_OK){sb_filter_release(s);return;}
+    const char *name=old?(const char *)old->record.body+12:"";
+    if(song_name_begin(&e,1,rename?SONG_NAME_RENAME:SONG_NAME_SAVE,name,old?old->record.body[7]:0)!=SONG_NAME_OK){
+        sb_filter_release(s);return;
+    }
     s->title_edit=1;memcpy(track_pcm[s->filter_page],&e,sizeof e);app_redraw();
 }
 static void sb_guard_begin(struct sb_state *s){
@@ -1169,11 +1185,12 @@ static void sb_title_input(struct sb_state *s,uint32_t push,int sel,int k1,int k
     else if(push&(1u<<B_SEL))song_name_insert_selected(&e,1);
     else if(push&(1u<<B_EDIT)){
         /* Copy text only. The RAM proposal carries no saved project binding. */
-        if(!e.length && song_name_valid(song_draft.text,song_draft.length,1)){
+        if((!e.length || sb_unchanged_name(&e,sb_title(d))) && song_name_valid(song_draft.text,song_draft.length,1)){
             memcpy(e.text,song_draft.text,song_draft.length+1u);
             e.cursor=e.length=song_draft.length;
         }
     }else if((push&(1u<<B_SAVE)) && song_name_valid(e.text,e.length,1)){
+        if(e.intent==SONG_NAME_RENAME && (!sb_can_rename(d) || sb_unchanged_name(&e,sb_title(d))))return;
         sb_filter_release(s);
         struct st_observer *t=sb_title(d);
         if(!sb_title_ctx.history.count){
@@ -1224,8 +1241,10 @@ static void sb_named_header(const struct sb_state *s,const char *right,uint16_t 
 static void sb_filter_frame(const struct sb_state *s){
     struct song_name_editor e;memcpy(&e,track_pcm[s->filter_page],sizeof e);
     char left[24];panel_value(left,"",(s->title_edit?SONG_NAME_MAX_BYTES:SB_QUERY_MAX)-e.length," bytes left");
-    const int rebind=s->title_edit && sb_title_ctx.history.count;
-    panel_header("SONGS",rebind?"Rebind":s->title_edit?"Title":"Search",P_MINT,left);
+    const int rename=s->title_edit && e.intent==SONG_NAME_RENAME;
+    const int rebind=s->title_edit && !rename && sb_title_ctx.history.count;
+    const int unchanged=rename && sb_unchanged_name(&e,sb_title(sb_deps(s)));
+    panel_header("SONGS",rename?"Rename":rebind?"Rebind":s->title_edit?"Title":"Search",P_MINT,left);
     if(!s->title_edit)sb_named_header(s,left,P_MINT);
     cv_begin(240,7,C_BLACK);cv_blit(0,18);song_panel_title(&e);
     cv_begin(240,32,C_BLACK);
@@ -1233,12 +1252,16 @@ static void sb_filter_frame(const struct sb_state *s){
     static const char *const banks[]={"ABC","abc","123","Symbols"};
     cv_text(232-text_w(&FONT_XS,banks[e.bank]),0,&FONT_XS,banks[e.bank],P_SKY);
     cv_text(130,0,&FONT_XS,"K2 Bank",P_GRAY);
-    if(rebind){
+    if(rebind || rename){
         const struct song_native_deps *d=sb_deps(s);
         char location[36];
-        panel_value(location,"Changed: pack ",d->pack+1u," / slot ");
+        panel_value(location,rebind?"Changed: pack ":"Pack ",d->pack+1u," / slot ");
         cb_number(d->project+1u,location+panel_len(location));
-        cv_text(8,16,&FONT_XS,location,P_WARN);
+        cv_text(8,16,&FONT_XS,location,rebind?P_WARN:P_MINT);
+        if(rename && (unchanged || !e.length) && song_draft.length){
+            const char *hint="EDIT Draft";
+            cv_text(232-text_w(&FONT_XS,hint),16,&FONT_XS,hint,P_SKY);
+        }
     }else if(s->title_edit)cv_text(8,16,&FONT_XS,
         !e.length && song_draft.length?"EDIT Use RAM draft":"Name saved native project",P_MINT);
     else{
@@ -1259,9 +1282,14 @@ static void sb_filter_frame(const struct sb_state *s){
     cv_blit(0,137);cv_begin(240,35,C_BLACK);cv_rect(8,2,224,1,P_RULE);
     cv_text(8,11,&FONT_XS,"SEQ Backspace",P_TEXT);cv_text(158,11,&FONT_XS,"HOME Cancel",P_TEXT);
     cv_blit(0,171);cv_begin(240,34,C_BLACK);
-    unsigned valid=!s->title_edit || song_name_valid(e.text,e.length,1);
+    unsigned valid=!s->title_edit || (!unchanged && song_name_valid(e.text,e.length,1));
     cv_rect(8,0,224,28,valid?P_MINT:P_STAGE);
-    const char *save=s->title_edit?(valid?(rebind?"SAVE Rebind title":"SAVE Write title"):"Enter a name"):e.length?"SAVE Apply filter":"SAVE All names";
+    const char *save=e.length?"SAVE Apply filter":"SAVE All names";
+    if(s->title_edit){
+        if(unchanged)save="Name unchanged";
+        else if(!valid)save="Enter a name";
+        else save=rename?"SAVE Rename":rebind?"SAVE Rebind title":"SAVE Write title";
+    }
     cv_text(120-text_w(&FONT_B,save)/2,4,&FONT_B,save,valid?C_BLACK:P_GRAY);cv_blit(0,206);
 }
 static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
@@ -1603,7 +1631,7 @@ static void sb_native_detail(const struct sb_state *s){
         sb_named_header(s,"Title refused",P_LILAC);
         for(unsigned i=0;i<5;i++){
             cv_begin(240,24,C_BLACK);
-            const char *msg=i==0?"Title not saved":i==1?direct.status:i==2?"No title write opened":i==4?"K4 left Name to retry":0;
+            const char *msg=i==0?"Title not saved":i==1?direct.status:i==2?"No title write opened":i==4?"EDIT Inspect to retry":0;
             if(msg)song_list_text(10,3,220,&FONT_XS,msg,i==0?P_WARN:P_TEXT);
             cv_blit(0,88+i*24);
         }
@@ -1707,9 +1735,9 @@ static void sb_native_detail(const struct sb_state *s){
     const int stale=s->named && sb_title_ctx.state!=ST_VALID;
     const char *action="SEQ Cancel";
     if(stale)action=s->phase==SB_READY?"Title changed / EDIT":"Checking title";
-    else if(sb_rebind(s,d) && sb_save_binding(d,d->project))action="K4 left Rebind";
+    else if(sb_rebind(s,d) && sb_title_writable(d))action="K4 left Rebind";
     else if(sb_title_ctx.state==ST_BAD)action="Title unverified";
-    else if(sb_title_ctx.state==ST_VALID)action="Saved title (native)";
+    else if(sb_title_ctx.state==ST_VALID)action=sb_can_rename(d)?"K4 left Rename":"Saved title (native)";
     else if(d->ready && d->check_state!=1)action=active?"K4 left Name":"K1 Row SEL Check";
     song_list_footer(action,d->ready && !stale && active?"SAVE Buddy":"Open blocked",P_WARN);
 }

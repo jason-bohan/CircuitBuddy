@@ -302,3 +302,24 @@ test("a confirmed rebind follows the exact new native file and never falls back 
     assert.equal((await scan()).titleState,"unverified");
   });
 });
+
+test("rename keeps native bytes and location, and never revives an older matching title",async()=>{
+  await withBridge(async(f,b)=>{
+    const project=named(f,3,0,8,"Old");
+    const renamed=title(3,0,"New",project);
+    renamed.write("CBN2",44);renamed[48]=2;
+    renamed.writeUInt32LE(crc32(renamed.subarray(44,120)),120);
+    f.pcm[3].push([9,"09_CB Title 01-0002.wav"]);
+    f.files.set("5:3:9",renamed);
+    f.emit(252);
+    const scan=()=>b.scan({includeBuddyTitles:true});
+    const rows=await scan();
+    assert.deepEqual(rows.filter(r=>r.pack===3&&r.project===0),[
+      {pack:3,packName:"Rings",project:0,name:"New",nativeName:"Same title",titleState:"verified"}
+    ]);
+    renamed[56]^=1;
+    const [bad]=await scan();
+    assert.equal(bad.titleState,"unverified");
+    assert.equal(bad.name,"Same title");
+  });
+});

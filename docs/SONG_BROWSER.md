@@ -129,6 +129,24 @@ a pack/project, reads PCM audio, writes or restores anything.
    only. It cannot select a destination, perform Save As or Duplicate,
    or verify a whole-song save.
 
+### Rename a saved title
+
+1. Stop the Rhythm. Open **HOME + SEQ** on the FM-1 and turn **K2 right**
+   for saved titles. Select the active project, press **SEL**, then **EDIT**
+   to inspect it. Check the pack and slot if several songs share the name.
+2. Turn **K4 left** at **Rename**. The editor starts with the verified name.
+   Use **K1** to move the cursor, **SEQ** to delete, **K2** to change banks,
+   and **SELECT** then **SEL** to add a character. To use a name you already
+   confirmed with the Rhythm keyboard, press **EDIT Draft** while the name
+   is unchanged or empty.
+3. **HOME** cancels. **SAVE Rename** writes a changed title to one free,
+   unreferenced PCM slot. An unchanged name uses no space. Wait for
+   **Song title saved**, then reopen Songs or rescan on the USB bridge.
+
+The native project, its slot and the earlier title file stay intact.
+Only the newest verified title appears in saved title search. If the native
+project bytes have changed, follow the rebind steps below instead.
+
 ### Keep the name after editing a saved pattern
 
 When the native project bytes change, its old title disappears from saved
