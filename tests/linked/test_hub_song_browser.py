@@ -83,6 +83,11 @@ class HubSongBrowser(unittest.TestCase):
     else if(!strcmp(what,"songs_test_archive_ok")){
         struct song_pcm_scan *b=sb_scan(sb_deps(sb()));*got=b && !b->active?b->archive_ok:-1;
     }
+    else if(!strcmp(what,"songs_test_takes")){
+        struct song_native_deps *d=sb_deps(sb());struct song_take_plan *t=sb_takes(d);
+        struct song_pcm_scan *b=sb_scan(d);
+        *got=b && !b->active && t ? (t->bad?65536u:0u)+256u*t->count+t->ok:-1;
+    }
     else if(!strcmp(what,"songs_test_scan_skips")){
         struct song_pcm_scan *b=sb_scan(sb_deps(sb()));*got=b && !b->active?256u*b->missing+2u*b->reserved+b->unknown:-1;
     }
@@ -817,8 +822,10 @@ class HubSongBrowser(unittest.TestCase):
         wave = bytearray.fromhex("524946462800000057415645666d7420100000000100010080bb00000077010002001000646174610400000000000000")
         samples = {7: bytearray(wave), 99: bytearray(wave)}
         entries, file = c.card.entries, c.card.file
-        archive_rows = [] if archives is None else [(slot,name) for slot,(name,_) in archives.items()]
-        c.card.entries = lambda kind, pack: sorted([(7, "Kit.wav"), (99, "Flip.wav")]+archive_rows) if (kind, pack)==(5, 12) else entries(kind, pack)
+        def rows(kind, pack):
+            archive_rows = [] if archives is None else [(slot,name) for slot,(name,_) in archives.items()]
+            return sorted([(7, "Kit.wav"), (99, "Flip.wav")]+archive_rows) if (kind, pack)==(5, 12) else entries(kind, pack)
+        c.card.entries = rows
         def fetch(kind, pack, slot):
             if (kind, pack, slot)==(3, 12, 1):
                 return bytes(native)
@@ -871,6 +878,74 @@ class HubSongBrowser(unittest.TestCase):
                 self.assertFalse(any(m and m[0] in (0xcf,0xfa,0xfb,0xfc) for m in self.requests(wire)))
                 c.fm1_tap("SEQ");c.pump(200)
                 self.assertEqual(c.fm1_value("songs_test_archive_total"),-1)
+
+    def test_guide_verifies_assigned_take_bytes(self):
+        for variant in ("unchanged", "changed", "missing", "removed", "conflict", "wrong-generation"):
+            with self.subTest(variant=variant):
+                if variant!="unchanged":
+                    self.c.close();self.setUp()
+                c=self.c
+                files=test_hub_rack_save.HubRackSave.pack_files(7)
+                parts=bytearray(files[2][1]);take=bytearray(files[3][1])
+                backup=bytearray(parts);backup[50:52]=(9999).to_bytes(2,"little")
+                archives={10:("CB Parts 02-0001.wav",parts),11:("CB Parts 02-9999.wav",backup)}
+                if variant!="missing":
+                    archives[3]=("03_CB Take 01.wav",take)
+                if variant=="conflict":
+                    # Both archives structurally valid but expect different bytes.
+                    end=44+int.from_bytes(backup[40:44],"little")
+                    backup[end-44]^=1
+                if variant=="wrong-generation":backup[50:52]=(2).to_bytes(2,"little")
+                self.guide_pcm_fixture(archives)
+                self.assertEqual(c.fm1_value("songs_test_takes"),
+                                 65536+256 if variant=="missing" else 65536+257 if variant in ("conflict","wrong-generation") else 257)
+                self.assertEqual(c.card.reads.count((5,12,3)),0 if variant=="missing" else 1)
+                c.fm1_turn("K3",1);c.pump(100)
+                self.manual_pack(12)
+                c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1800)
+                if variant=="changed":take[-2]^=1
+                if variant=="removed":del archives[3]
+                start=len(c.card.reads);wire=len(c.hub_log)
+                c.fm1_tap("SEL");c.pump(7000)
+                self.assertEqual(c.card.reads[start:].count((5,12,3)),0 if variant in ("missing","removed") else 1)
+                self.assertEqual(c.fm1_value("songs_test_takes"),
+                                 256 if variant=="changed" else 65536+256 if variant in ("missing","removed") else 65536+257 if variant in ("conflict","wrong-generation") else 257)
+                self.assertEqual(c.fm1_value("songs_test_guide_stage"),5)
+                self.assertFalse(c.card.writes)
+                self.assertFalse(any(m and m[0] in (0xcf,0xfa,0xfb,0xfc) for m in self.requests(wire)))
+                self.assertEqual(c.fm1_value("take_playing"),0)
+
+    def test_guide_take_checksum_cancel_retires_partial_result(self):
+        c=self.c
+        files=test_hub_rack_save.HubRackSave.pack_files(7)
+        self.guide_pcm_fixture({10:("CB Parts 02-0001.wav",files[2][1]),3:files[3]})
+        self.assertEqual(c.fm1_value("songs_test_takes"),257)
+        c.fm1_turn("K3",1);c.pump(100)
+        self.manual_pack(12)
+        c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1800)
+        answer=c.card.answer;held=[]
+        def delay(msg):
+            replies=answer(msg)
+            if msg[:8]==FILES+[1] and msg[16:19]==[5,12,3]:
+                held[:]=replies[-1:]
+                return replies[:-1]
+            return replies
+        c.card.answer=delay
+        c.fm1_tap("SEL")
+        # Wait for the actual take request, not a guessed delay that can
+        # let the missing footer's own deadline retire the guide first.
+        for _ in range(70):
+            if held:break
+            c.pump(100)
+        self.assertTrue(held)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),7)
+        self.assertEqual(c.fm1_value("songs_test_takes"),-1)
+        c.fm1_turn("K3",-1);c.pump(100)
+        c._hub_in(held[0]);c.pump(500)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),0)
+        self.assertEqual(c.fm1_value("songs_test_takes"),-1)
+        self.assertFalse(c.card.session)
+        self.assertFalse(c.card.writes)
 
     def test_guide_archive_checksum_cancel_retires_partial_result(self):
         c=self.c
