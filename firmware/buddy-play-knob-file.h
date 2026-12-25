@@ -228,8 +228,18 @@ static int bp_store_read_done(void){
         if(!ks_same_project() || lib_playing() || bp_ks.bad || bp_ks.readgen!=bp_ks.newgen ||
            bp_ks.out_len!=direct.declared || bp_ks.crc!=direct.crc ||
            bp_ks.size!=8u+KS_ROW*bp_ks.rows){ks_unverified();return 1;}
+        /* DR_KNOB_LIST also serves settings-only queries, but its opener
+           resets directory candidates. The final query is not a new list:
+           retain the verified generation and its backup for the next SAVE. */
+        uint8_t slot0=bp_ks.slot[0],slot1=bp_ks.slot[1];
+        uint16_t gen0=bp_ks.gen[0],gen1=bp_ks.gen[1];
         bp_ks.phase=KS_FINAL_SETTINGS;
-        direct_begin(DR_KNOB_LIST);return 1;
+        direct_begin(DR_KNOB_LIST);
+        if(direct.job==DR_KNOB_LIST && bp_ks.phase==KS_FINAL_SETTINGS){
+            bp_ks.slot[0]=slot0;bp_ks.slot[1]=slot1;
+            bp_ks.gen[0]=gen0;bp_ks.gen[1]=gen1;
+        }
+        return 1;
     }
     if(bp_ks.bad || bp_ks.size!=8u+KS_ROW*bp_ks.rows || 44u+bp_ks.size>direct.declared ||
        bp_ks.readgen!=bp_ks.gen[bp_ks.tried])return 0;

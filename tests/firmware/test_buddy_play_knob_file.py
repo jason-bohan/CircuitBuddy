@@ -64,7 +64,7 @@ def save_listing(rows):
 
 
 def confirm_save(rows, target, generation, cutoff=55):
-    """Fresh settings, directory and exact byte read after rename ACK."""
+    """Fresh settings, directory, exact byte read and final active-pack response."""
     new_name=f"{target:02}_CB Knobs 05-{generation:04}.wav"
     refreshed=[(slot,name) for slot,name in rows if slot!=target]+[(target,new_name)]
     expected=DEFAULTS.copy()
@@ -73,7 +73,9 @@ def confirm_save(rows, target, generation, cutoff=55):
             + frame(PREFIX[:6]+[9,0,1,2,3,4,10,6,7,*([0]*10),1])
             + ["wait 60"]+pack_listing(refreshed)+["wait 60", "expect direct_job 9"]
             + read_reply(target,knob_file([("Ember Bass",session_row(expected))],gen=generation))
-            + ["wait 80","expect direct_job 0",f"expect knob_slot0 {target}",f"expect knob_gen0 {generation}"])
+            + ["wait 80", "expect direct_job 10"]
+            + save_settings()
+            + ["expect direct_job 0",f"expect knob_slot0 {target}",f"expect knob_gen0 {generation}"])
 
 
 def sent_messages(midi):

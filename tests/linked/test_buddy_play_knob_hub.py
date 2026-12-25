@@ -136,6 +136,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
         self.finish_save(c)
         cutoff = self.verify(c, original)
         self.assertEqual(c.fm1_value("cb_band_hash"),text_hash("Knobs saved to Rhythm"))
+        self.assertEqual((c.fm1_value("knob_slot0"), c.fm1_value("knob_gen0")), (2, 1))
         self.assertLess(cutoff, 127)
         restored = self.rig(saved=c.card.samples[2], edit=False)
         self.assertIn((5, 7, 2), restored.card.reads)
