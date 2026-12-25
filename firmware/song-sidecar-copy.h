@@ -1,0 +1,305 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * Same-pack Buddy Save As copy, entered only after the separate native guide.
+ * No native writes or implied applied-song proof. Source PCM is immutable:
+ * retain both validated archives in leased pages before opening a write.
+ * A/B may share the exact verified take WAVs in this pack. */
+enum { SC_OFF, SC_ARM, SC_SETTINGS, SC_LIST, SC_SOURCE, SC_TAKE,
+       SC_PREWRITE_SETTINGS, SC_PREWRITE_LIST, SC_OPEN_SETTINGS, SC_WRITE,
+       SC_VERIFY_SETTINGS, SC_VERIFY_LIST, SC_READBACK, SC_FINAL,
+       SC_DONE, SC_REFUSED, SC_PARTIAL };
+#define SC_PAGE_BYTES (TRACK_BLOCK*2u-2u)
+struct sc_file {
+    uint16_t head,tail,size,gen;
+    uint8_t source,target;
+    uint32_t crc;
+};
+static struct {
+    uint8_t stage,pack,source,dest,which,take,bad,cancelled,confirmed,started,sealing;
+    uint8_t src_id[2],src_count[2],dst_id[2],dst_count[2];
+    uint16_t src_gen[2],dst_gen[2],cursor;
+    struct sc_file file[2];
+    uint8_t refs[HPF_REFS];
+} sc;
+static int sc_active(void){return sc.stage>=SC_SETTINGS && sc.stage<=SC_FINAL;}
+static int sc_armed(void){return sc.stage==SC_ARM;}
+static int sc_binding(void){
+    return direct.connected && direct.have_pack && direct.pack==sc.pack &&
+        direct.known_project && direct.project==sc.dest && !direct.parts_parked &&
+        direct.explicit_stop && !lib_playing();
+}
+static void sc_status(unsigned stage,const char *msg){
+    sc.stage=(uint8_t)stage;direct_status(msg);cb_dirty=1;
+}
+static uint16_t sc_next(unsigned page){return (uint16_t)track_pcm[page][0];}
+static void sc_clear_pages(void){
+    for(unsigned i=0;i<2;i++){
+        uint16_t p=sc.file[i].head;
+        while(p!=HP_NONE){uint16_t next=sc_next(p);hp_give(p);p=next;}
+        sc.file[i].head=sc.file[i].tail=HP_NONE;
+    }
+}
+static void sc_reset(void){
+    if(sc_active())sc_clear_pages();
+    sc.stage=SC_OFF;
+}
+static void sc_finish(unsigned stage,const char *msg){
+    struct hpf_state *f=hpf(0);
+    if(direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE)direct_end();
+    direct.quiet=plat_ms()+250;
+    sc_clear_pages();
+    if(f){f->phase=HPF_IDLE;hpf_release();}
+    sc_status(stage,msg);
+}
+static void sc_fail(void){
+    sc_finish(sc.started?SC_PARTIAL:SC_REFUSED,sc.confirmed==2?
+        "Buddy pair not verified":sc.confirmed?"Parts copied; knobs unverified":
+        sc.started?"Buddy copy unverified":"Buddy copy refused");
+}
+static void sc_cancel(void){
+    if(!sc_active()){if(sc.stage==SC_ARM)sc_status(SC_REFUSED,"Buddy copy cancelled");return;}
+    struct hpf_state *f=hpf(0);
+    if(sc.stage==SC_WRITE && f && f->phase>=HPF_HEADER && f->phase<=HPF_NAME){
+        sc.cancelled=1;return;       /* drain an already-open destination */
+    }
+    sc_fail();
+}
+static void sc_arm(unsigned pack,unsigned a,unsigned b){
+    if(sc_active())return;
+    memset(&sc,0,sizeof sc);sc.pack=(uint8_t)pack;sc.source=(uint8_t)a;sc.dest=(uint8_t)b;
+    for(unsigned i=0;i<2;i++)sc.file[i].head=sc.file[i].tail=HP_NONE;
+    if(!pack || a>=64 || b>=64 || a==b || !sc_binding()){sc_status(SC_REFUSED,"Confirm native destination first");return;}
+    sc_status(SC_ARM,"Copy saved Buddy files?");
+}
+static void sc_begin(void){
+    if(sc.stage!=SC_ARM)return;
+    if(!sc_binding()){sc_status(SC_REFUSED,"Rhythm project changed");return;}
+    if(direct.job!=DR_IDLE || direct.quiet || direct.close_pending || hpf_busy() ||
+       ks_saving() || rs_busy()){sc_status(SC_ARM,"Rhythm busy - SEL retry");return;}
+    struct hpf_state *f=hpf(1);
+    if(!f){sc_status(SC_REFUSED,"Track RAM full");return;}
+    f->phase=HPF_SAVE_SETTINGS;f->pack=sc.pack;f->project=sc.dest;
+    sc_status(SC_SETTINGS,"Checking Buddy copy pack");direct_begin(DR_PART_SETTINGS);
+}
+static void sc_list_reset(void){
+    for(unsigned i=0;i<2;i++){
+        sc.src_id[i]=sc.dst_id[i]=255;
+        sc.src_count[i]=sc.dst_count[i]=0;
+        sc.src_gen[i]=sc.dst_gen[i]=0;
+    }
+    sc.bad=0;
+}
+static int sc_ci(const uint8_t *s,const char *literal,unsigned n){
+    for(unsigned i=0;i<n;i++)if((s[i]|32u)!=((uint8_t)literal[i]|32u))return 0;
+    return 1;
+}
+static int sc_digit(uint8_t c){return c>='0' && c<='9';}
+static void sc_name(unsigned id,const uint8_t *s,unsigned len){
+    while(len && !s[len-1])len--;
+    unsigned i=0,prefix=0;
+    while(i<len && sc_digit(s[i])){if(i<4)prefix=prefix*10u+s[i]-'0';i++;}
+    unsigned prefix_bad=0;
+    if(i && i<len && s[i]=='_'){
+        prefix_bad=i>3 || prefix!=id;
+        s+=i+1;len-=i+1;
+    }
+    if(len<11)return;
+    unsigned kind=sc_ci(s,"CB Parts ",9)?0:sc_ci(s,"CB Knobs ",9)?1:2;
+    if(kind>1 || !sc_digit(s[9]) || !sc_digit(s[10]))return;
+    unsigned project=(s[9]-'0')*10u+s[10]-'0';
+    if(project!=sc.source+1u && project!=sc.dest+1u)return;
+    if(prefix_bad || len!=20 || s[11]!='-' || !sc_ci(s+16,".wav",4)){sc.bad=1;return;}
+    unsigned gen=0;
+    for(i=12;i<16;i++){if(!sc_digit(s[i])){sc.bad=1;return;}gen=gen*10u+s[i]-'0';}
+    if(!gen){sc.bad=1;return;}
+    if(project==sc.dest+1u){
+        if(++sc.dst_count[kind]>1)sc.bad=1;
+        sc.dst_id[kind]=(uint8_t)id;sc.dst_gen[kind]=(uint16_t)gen;return;
+    }
+    if(++sc.src_count[kind]>2 || sc.src_gen[kind]==gen){sc.bad=1;return;}
+    if(sc.src_id[kind]==255 || hpf_newer(gen,sc.src_gen[kind])){
+        sc.src_id[kind]=(uint8_t)id;sc.src_gen[kind]=(uint16_t)gen;
+    }
+}
+static int sc_list_valid(unsigned committed){
+    if(sc.bad || !sc_binding())return 0;
+    for(unsigned i=0;i<2;i++){
+        if(!sc.src_count[i] || sc.src_id[i]!=sc.file[i].source || sc.src_gen[i]!=sc.file[i].gen)return 0;
+        unsigned t=sc.file[i].target,seen=direct.seen[t/8]&(1u<<(t%8));
+        if(i<committed){
+            if(!seen || sc.dst_count[i]!=1 || sc.dst_id[i]!=t || sc.dst_gen[i]!=sc.file[i].gen)return 0;
+        }else if(seen || sc.dst_count[i])return 0;
+    }
+    return 1;
+}
+static void sc_start_source(unsigned i){
+    struct hpf_state *f=hpf(0);
+    sc.which=(uint8_t)i;sc.bad=0;f->phase=HPF_VERIFY;
+    f->rd_rec=f->rd_hdr=f->rd_bad=f->rd_nb=f->rd_flags=f->rd_parts=f->rd_rk=f->rd_ref_n=0;
+    f->rd_size=f->rd_left=0;f->readgen=0;
+    sc_status(SC_SOURCE,i?"Reading source knobs":"Reading source parts");
+    direct_begin(DR_PART_READ);
+}
+static void sc_start_write(void){
+    struct hpf_state *f=hpf(0);
+    f->target=sc.file[sc.which].target;f->newgen=sc.file[sc.which].gen;
+    f->size=sc.file[sc.which].size;f->phase=HPF_BEGIN;
+    sc_status(SC_WRITE,sc.which?"Copying Buddy knobs":"Copying Buddy parts");
+    direct_begin(DR_PART_WRITE);
+}
+static void sc_list_done(void){
+    if(sc.stage==SC_LIST){
+        if(sc.bad || !sc_binding() || !sc.src_count[0] || !sc.src_count[1] || sc.dst_count[0] || sc.dst_count[1]){sc_fail();return;}
+        unsigned slot=0;
+        for(unsigned i=0;i<2;i++){
+            while(slot<128 && (direct.seen[slot/8]&(1u<<(slot%8))))slot++;
+            if(slot==128){sc_fail();return;}
+            sc.file[i].target=(uint8_t)slot++;sc.file[i].source=sc.src_id[i];sc.file[i].gen=sc.src_gen[i];
+        }
+        sc_start_source(0);return;
+    }
+    if(sc.stage==SC_PREWRITE_LIST){
+        if(!sc_list_valid(sc.confirmed)){sc_fail();return;}
+        sc.stage=SC_OPEN_SETTINGS;direct_begin(DR_PART_SETTINGS);return;
+    }
+    if(sc.stage==SC_VERIFY_LIST){
+        if(!sc_list_valid(sc.sealing?2u:sc.confirmed+1u)){sc_fail();return;}
+        sc.bad=0;
+        sc_status(SC_READBACK,"Verifying copied bytes");
+        direct_begin(DR_PART_READ);return;
+    }
+    sc_fail();
+}
+static void sc_take_next(void);
+static void sc_settings_done(void){
+    if(!sc_binding() || sc.cancelled){sc_fail();return;}
+    switch(sc.stage){
+    case SC_SETTINGS:sc.stage=SC_LIST;direct_begin(DR_PART_LIST);return;
+    case SC_PREWRITE_SETTINGS:sc.stage=SC_PREWRITE_LIST;direct_begin(DR_PART_LIST);return;
+    case SC_OPEN_SETTINGS:sc_start_write();return;
+    case SC_VERIFY_SETTINGS:sc.stage=SC_VERIFY_LIST;direct_begin(DR_PART_LIST);return;
+    case SC_FINAL:
+        if(sc.sealing){
+            if(sc.which==1){sc_finish(SC_DONE,"Buddy parts + knobs copied");return;}
+            sc.which=1;sc.stage=SC_VERIFY_SETTINGS;direct_begin(DR_PART_SETTINGS);return;
+        }
+        sc.confirmed++;
+        if(sc.confirmed==2){
+            /* Once both writes are complete, recheck the shared take PCM
+               and both destination files as one stored pair. */
+            sc.sealing=1;sc.take=0;sc_take_next();return;
+        }
+        sc.which=1;sc.stage=SC_PREWRITE_SETTINGS;direct_begin(DR_PART_SETTINGS);return;
+    default:sc_fail();return;
+    }
+}
+static unsigned sc_read_slot(void){
+    if(sc.stage==SC_SOURCE)return sc.file[sc.which].source;
+    if(sc.stage==SC_TAKE)return sc.refs[sc.take*TAKE_REF_BYTES]-1u;
+    return sc.file[sc.which].target;
+}
+static uint32_t sc_ref_size(void){
+    const uint8_t *r=sc.refs+sc.take*TAKE_REF_BYTES;
+    return r[1]|(uint32_t)r[2]<<8|(uint32_t)r[3]<<16;
+}
+static int sc_read_size_valid(uint32_t n){
+    if(sc.stage==SC_SOURCE)return n>=52 && n<=(sc.which?8192u:65535u);
+    if(sc.stage==SC_TAKE)return n==sc_ref_size();
+    return sc.stage==SC_READBACK && n==sc.file[sc.which].size;
+}
+static int sc_append(struct sc_file *v,unsigned pos,uint8_t b){
+    if(!(pos%SC_PAGE_BYTES)){
+        uint16_t p=hp_lease();
+        if(p==HP_NONE)return 0;
+        track_pcm[p][0]=(int16_t)HP_NONE;
+        if(v->tail!=HP_NONE)track_pcm[v->tail][0]=(int16_t)p;else v->head=p;
+        v->tail=p;
+    }
+    ((uint8_t *)track_pcm[v->tail])[2+pos%SC_PAGE_BYTES]=b;
+    return 1;
+}
+static uint8_t sc_at(const struct sc_file *v,unsigned pos){
+    uint16_t p=v->head;
+    while(pos>=SC_PAGE_BYTES && p!=HP_NONE){pos-=SC_PAGE_BYTES;p=sc_next(p);}
+    return p==HP_NONE?0:((uint8_t *)track_pcm[p])[pos+2u];
+}
+static uint32_t sc_u32(const struct sc_file *v,unsigned pos){
+    uint32_t n=0;for(unsigned i=0;i<4;i++)n|=(uint32_t)sc_at(v,pos+i)<<(i*8u);return n;
+}
+static uint8_t sc_stream_byte(unsigned pos){
+    if(!pos)sc.cursor=sc.file[sc.which].head;
+    else if(!(pos%SC_PAGE_BYTES))sc.cursor=sc_next(sc.cursor);
+    return ((uint8_t *)track_pcm[sc.cursor])[2+pos%SC_PAGE_BYTES];
+}
+static void sc_read_byte(unsigned pos,uint8_t b){
+    if(sc.bad)return;
+    if(sc.stage==SC_SOURCE){
+        if(!sc_append(&sc.file[sc.which],pos,b)){sc.bad=1;return;}
+        if(!sc.which)hpf_parse_byte(hpf(0),pos,b);
+    }else if(sc.stage==SC_READBACK && b!=sc_stream_byte(pos))sc.bad=1;
+}
+static int sc_word(const struct sc_file *v,unsigned pos,const char *literal,unsigned n){
+    for(unsigned i=0;i<n;i++)if(sc_at(v,pos+i)!=(uint8_t)literal[i])return 0;
+    return 1;
+}
+static int sc_valid_file(struct sc_file *v){
+    if(!sc_word(v,0,"RIFF",4) || sc_u32(v,4)!=v->size-8u ||
+       !sc_word(v,8,"WAVEfmt ",8) || sc_u32(v,16)!=16 ||
+       !sc_word(v,36,sc.which?"cbks":"cbpt",4))return 0;
+    for(unsigned i=0;i<sizeof hpf_fmt;i++)if(sc_at(v,20+i)!=hpf_fmt[i])return 0;
+    uint32_t p=sc_u32(v,40);
+    if(p<8 || p>v->size-52u)return 0;
+    unsigned data=44u+p+(p&1u);
+    if(data+8u>v->size || !sc_word(v,data,"data",4) || sc_u32(v,data+4)!=v->size-data-8u ||
+       sc_u32(v,data+4)!=2u*HPF_FRAMES)return 0;
+    if(!sc.which)return hpf_archive_valid(hpf(0),v->size,v->gen);
+    return sc_word(v,44,"CBK1",4) && sc_at(v,48)==1 && p==8u+19u*sc_at(v,49) &&
+        sc_at(v,49)<=BP_NAMES && (sc_at(v,50)|((unsigned)sc_at(v,51)<<8))==v->gen;
+}
+static void sc_take_next(void){
+    while(sc.take<6 && !sc.refs[sc.take*TAKE_REF_BYTES])sc.take++;
+    if(sc.take==6){
+        sc.which=0;sc.stage=sc.sealing?SC_VERIFY_SETTINGS:SC_PREWRITE_SETTINGS;direct_begin(DR_PART_SETTINGS);return;
+    }
+    unsigned id=sc.refs[sc.take*TAKE_REF_BYTES]-1u;
+    if(id==sc.file[0].source || id==sc.file[1].source || id==sc.file[0].target || id==sc.file[1].target){sc_fail();return;}
+    sc_status(SC_TAKE,"Checking shared take bytes");direct_begin(DR_PART_READ);
+}
+static int sc_read_done(void){
+    if(sc.bad || !sc_binding() || sc.cancelled){sc_fail();return 1;}
+    if(sc.stage==SC_SOURCE){
+        struct sc_file *v=&sc.file[sc.which];
+        v->size=(uint16_t)direct.declared;v->crc=~direct.crc;
+        if(!sc_valid_file(v)){sc_fail();return 1;}
+        if(!sc.which){
+            struct hpf_state *f=hpf(0);
+            if(f->rd_flags&HPF_TAKES)memcpy(sc.refs,f->rd_refs,sizeof sc.refs);
+            sc_start_source(1);return 1;
+        }
+        sc.take=0;sc_take_next();return 1;
+    }
+    if(sc.stage==SC_TAKE){
+        const uint8_t *r=sc.refs+sc.take*TAKE_REF_BYTES;
+        uint32_t crc=r[4]|(uint32_t)r[5]<<8|(uint32_t)r[6]<<16|(uint32_t)r[7]<<24;
+        if(direct.declared!=sc_ref_size() || ~direct.crc!=crc){sc_fail();return 1;}
+        sc.take++;sc_take_next();return 1;
+    }
+    if(sc.stage==SC_READBACK && direct.declared==sc.file[sc.which].size && ~direct.crc==sc.file[sc.which].crc){
+        sc.stage=SC_FINAL;direct_begin(DR_PART_SETTINGS);return 1;
+    }
+    sc_fail();return 1;
+}
+static void sc_named(void){
+    if(sc.cancelled || !sc_binding()){sc_fail();return;}
+    sc.stage=SC_VERIFY_SETTINGS;direct_begin(DR_PART_SETTINGS);
+}
+
+static int sc_copy_knobs(void){return sc_active() && sc.which==1;}
+static void sc_started_write(void){sc.started=1;}
+static int sc_poll_guard(void){
+    if(direct.job<DR_PART_SETTINGS || direct.job>DR_PART_WRITE){sc_fail();return 1;}
+    if(!sc_binding()){
+        sc_cancel();
+        if(!sc_active())return 1;
+    }
+    return 0;
+}

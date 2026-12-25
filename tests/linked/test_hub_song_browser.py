@@ -56,6 +56,7 @@ class HubSongBrowser(unittest.TestCase):
     else if(!strcmp(what,"songs_test_guide_page")){
         struct song_native_deps *d=sb_deps(sb());*got=sb_guide(d)?sb_guide_project_page(d->project):-1;
     }
+    else if(!strcmp(what,"songs_test_copy_result"))*got=sc.stage==SC_DONE?1:sc.stage==SC_PARTIAL?2:sc.stage==SC_REFUSED?3:0;
     else if(!strcmp(what,"songs_test_guide_stage")){
         struct sb_manual_guide *g=sb_guide(sb_deps(sb()));*got=g?g->stage:0;
     }
@@ -1167,6 +1168,204 @@ class HubSongBrowser(unittest.TestCase):
         self.assertIn((3,7,1),c.card.reads)
         self.assertFalse(c.card.writes)
         self.assertFalse(any(m and m[0] in (0xcf,0xfa,0xfb,0xfc) for m in self.requests(start)))
+        self.assertFalse(c.card.session)
+
+    def copy_fixture(self):
+        from hub_walkthrough import BP_CARD
+        from rhythm_card import wav
+        from test_buddy_play_knob_file import DEFAULTS, knob_file, session_row
+        c = self.c
+        c.card.accept_writes = True
+        c.card.samples.update(test_hub_rack_save.HubRackSave.pack_files(7))
+        knobs = DEFAULTS.copy(); knobs[0] = 55
+        c.card.samples[4] = ("04_CB Knobs 06-0001.wav", knob_file([("Blunt", session_row(knobs))]))
+        sample = next(s for s in BP_CARD["samples"] if s["id"] == 80)
+        c.card.samples[80] = (sample["name"], wav(sample["pcm"], sample["rate"]))
+        rows, files = self.save_guide_fixture()
+        new = bytearray(files[5])
+        new[pattern_offset(0, 0)+3*8+2] = 1
+        rows[1] = "Saved B"; files[1] = new
+        c.rhythm.apply_project(1); c._hub_in([0xcf,1]); c.pump(1200)
+        c.fm1_tap("SEL"); c.pump(4500)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 19)
+        self.assertFalse(c.card.writes)
+        return rows, files
+
+    def test_native_save_as_sidecars_copy_explicitly_and_verify(self):
+        c = self.c
+        _, files = self.copy_fixture()
+        original = dict(c.card.samples)
+        native = {k: bytes(v) for k,v in files.items()}
+        c.fm1_tap("SAVE"); c.pump(200)
+        self.assertFalse(c.card.writes, "separate confirmation before copying")
+        c._hub_in([0xaf,75,1]);c.pump(100)  # ordinary Grid SAVE cannot bypass confirmation
+        self.assertFalse(c.card.writes)
+        c.fm1_tap("SEL"); c.pump(8500)
+        self.assertEqual(c.fm1_value("songs_test_copy_result"), 1)
+        self.assertEqual(len(c.card.written), 2, c.hub_log_text(40))
+        slots = [slot for slot,name,ok in c.card.written]
+        self.assertEqual([name for slot,name,ok in c.card.written],
+                         [f"{slots[0]:02}_CB Parts 02-0001.wav", f"{slots[1]:02}_CB Knobs 02-0001.wav"])
+        self.assertTrue(all(ok for _,_,ok in c.card.written))
+        self.assertEqual(c.card.samples[slots[0]][1], original[2][1])
+        self.assertEqual(c.card.samples[slots[1]][1], original[4][1])
+        self.assertTrue(all(c.card.samples[k] == v for k,v in original.items()))
+        self.assertEqual({k:bytes(v) for k,v in files.items()}, native)
+        self.assertTrue(all((5,7,slot) in c.card.reads for slot in slots+[3]))
+        self.assertFalse(c.card.session)
+        # Actual B recall on a fresh FM-1: not simply a byte comparison.
+        from hub_walkthrough import BLUNT
+        from rhythm_standin import RhythmStandin
+        fresh = Chain(self.host, {}, card=CARD, hub=True)
+        self.addCleanup(fresh.close)
+        fresh.card.samples = dict(c.card.samples)
+        fresh.card.projects = {k: ("Saved B" if k == 1 else "Source",bytes(v)) for k,v in files.items()}
+        fresh.pump(1500); fresh.rhythm.apply_project(1); fresh._hub_in([0xcf,1]); fresh.pump(100)
+        test_hub_rack_save.HubRackSave.focus_resample(fresh)
+        self.assertEqual(fresh.fm1_value("hub_part_notes"), 2)
+        self.assertEqual(fresh.fm1_value("take_frames"), 221)
+        self.assertIn((5,7,slots[0]),fresh.card.reads)
+        self.assertIn((5,7,3),fresh.card.reads)
+        fresh.rhythm = RhythmStandin(image=BLUNT.read_bytes(), pack=7)
+        for i in (3,4,5):
+            fresh.rhythm_tap(i)
+        fresh.pump(3000)
+        self.assertEqual(fresh.fm1_value("bp_ready"), 2)
+        self.assertEqual(fresh.fm1_value("bp_focus_value"), 55)
+        self.assertIn((5,7,slots[1]),fresh.card.reads)
+        self.assertFalse(fresh.card.writes)
+
+    def test_native_save_as_sidecar_copy_refuses_before_writes(self):
+        for fault in ("destination", "bad take", "ambiguous source", "full card", "ram"):
+            with self.subTest(fault=fault):
+                self.c.close(); self.setUp()
+                c = self.c
+                self.copy_fixture()
+                if fault == "destination":
+                    c.card.samples[5] = ("05_CB Parts 02-0001.wav", c.card.samples[2][1])
+                elif fault == "bad take":
+                    name, raw = c.card.samples[3]
+                    c.card.samples[3] = name, raw[:-1] + bytes([raw[-1] ^ 1])
+                elif fault == "ambiguous source":
+                    c.card.samples[5] = ("05_CB Parts 06-0001.wav", c.card.samples[2][1])
+                elif fault == "full card":
+                    for slot in range(5,128):
+                        c.card.samples[slot] = (f"{slot:02}_User.wav", c.card.samples[0][1])
+                elif fault == "ram":
+                    c.fm1_value("songs_test_fill_pool")
+                before = dict(c.card.samples)
+                c.fm1_tap("SAVE"); c.pump(200)
+                c.fm1_tap("SEL"); c.pump(5000)
+                self.assertEqual(c.card.writes, [], (fault,c.hub_log_text(25)))
+                self.assertEqual(c.card.samples, before)
+                self.assertFalse(c.card.session)
+
+    def test_native_save_as_sidecar_copy_rechecks_first_file_after_second_write(self):
+        c = self.c
+        self.copy_fixture()
+        before = dict(c.card.samples)
+        answer = c.card.answer
+        changed = []
+
+        def corrupt(msg):
+            replies = answer(msg)
+            if msg[:8] == FILES + [7] and len(c.card.written) == 2 and not changed:
+                slot = c.card.written[0][0]
+                name, raw = c.card.samples[slot]
+                c.card.samples[slot] = name, raw[:-1] + bytes([raw[-1] ^ 1])
+                changed.append(slot)
+            return replies
+
+        c.card.answer = corrupt
+        c.fm1_tap("SAVE"); c.pump(200); c.fm1_tap("SEL")
+        for _ in range(1000):
+            c.pump(10)
+            if changed and c.fm1_value("direct_job") == 0:
+                break
+        self.assertTrue(changed)
+        self.assertEqual(len(c.card.written), 2)
+        self.assertEqual(c.fm1_value("songs_test_copy_result"), 2)
+        self.assertTrue(all(c.card.samples[k] == value for k,value in before.items()))
+        self.assertFalse(c.card.session)
+
+    def test_native_save_as_sidecar_copy_cancels_on_clock_or_silent_pack_switch(self):
+        for fault in ("clock", "pack"):
+            with self.subTest(fault=fault):
+                self.c.close();self.setUp()
+                c=self.c
+                self.copy_fixture()
+                before=dict(c.card.samples)
+                answer=c.card.answer
+                intercepted=[]
+
+                def fault_at_read(msg, c=c, answer=answer, intercepted=intercepted, fault=fault):
+                    replies=answer(msg)
+                    if msg[:8]==FILES+[1] and msg[16:20]==[5,7,2,2] and not intercepted:
+                        intercepted.append(True)
+                        if fault=="clock":
+                            return [[0xfa],[0xfc],*replies]
+                        c.rhythm.pack=12
+                    return replies
+
+                c.card.answer=fault_at_read
+                c.fm1_tap("SAVE");c.pump(100);c.fm1_tap("SEL");c.pump(5000)
+                self.assertTrue(intercepted)
+                self.assertFalse(c.card.writes)
+                self.assertEqual(c.card.samples,before)
+                self.assertFalse(c.card.session)
+
+    def test_native_save_as_sidecar_copy_checks_pack_again_after_prewrite_list(self):
+        c=self.c
+        self.copy_fixture()
+        before=dict(c.card.samples)
+        answer=c.card.answer
+        changed=[]
+
+        def change(msg):
+            replies=answer(msg)
+            if msg[:8]==FILES+[11] and (5,7,3) in c.card.reads and not changed and not c.card.written:
+                changed.append(True)
+                c.rhythm.pack=12
+            return replies
+
+        c.card.answer=change
+        c.fm1_tap("SAVE");c.pump(100);c.fm1_tap("SEL");c.pump(5000)
+        self.assertTrue(changed)
+        self.assertFalse(c.card.writes)
+        self.assertEqual(c.card.samples,before)
+        self.assertFalse(c.card.session)
+
+    def test_native_save_as_sidecar_copy_retires_pending_second_after_clock(self):
+        c=self.c
+        self.copy_fixture()
+        before=dict(c.card.samples)
+        answer=c.card.answer
+        held=[]
+        readback=[]
+
+        def defer(msg):
+            replies=answer(msg)
+            if c.card.written and msg[:8]==FILES+[1] and msg[16:20]==[5,7,c.card.written[0][0],2]:
+                readback.append(True)
+            if readback and msg==[240,0,32,41,1,99,73,247] and not held:
+                held.extend(c.rhythm.receive(msg) if replies is None else replies)
+                return []
+            return replies
+
+        c.card.answer=defer
+        c.fm1_tap("SAVE");c.pump(100);c.fm1_tap("SEL")
+        for _ in range(700):
+            c.pump(10)
+            if held:
+                break
+        self.assertTrue(held)
+        self.assertEqual(len(c.card.written),1)
+        c._hub_in([0xfa]);c._hub_in([0xfc]);c.pump(50)
+        for reply in held:c._hub_in(reply)
+        c.pump(1500)
+        self.assertEqual(len(c.card.written),1)
+        self.assertNotEqual(c.fm1_value("songs_test_copy_result"),1)
+        self.assertTrue(all(c.card.samples[k]==v for k,v in before.items()))
         self.assertFalse(c.card.session)
 
     def test_native_save_as_guide_refuses_wrong_native_bytes_or_directory(self):

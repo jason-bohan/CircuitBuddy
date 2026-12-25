@@ -13,7 +13,7 @@
 enum { SB_WAIT=1, SB_READING, SB_READY, SB_FAILED, SB_CLOSING, SB_QUERY_MAX=24 };
 struct sb_state {
     uint8_t phase,kind,pack,rows,expected,last,error;
-    uint8_t detail:1,all:1,draft_all:1,verify:1,joined:1;
+    uint8_t detail:1,all:1,draft_all:1,verify:1,joined:1,copy:1;
     uint8_t packs[4],seen[4],id[4];
     uint16_t page,cursor,total,wait_at,filter_page,label_page,deps_page;
     char name[4][49],query[SB_QUERY_MAX+1];
@@ -106,6 +106,7 @@ static void sb_context_changed(void){
     struct sb_state *s=sb();
     if(!s)return;
     if(s->joined)bs_join_stop_pending();
+    if(s->copy)sc_cancel();
     sb_filter_release(s);sb_label_release(s);sb_deps_release(s);sb_end_read();
     s->rows=s->total=s->detail=0;s->phase=SB_CLOSING;
     app_redraw();
@@ -202,7 +203,7 @@ static enum direct_job sb_save_job(struct sb_manual_guide *g){
 static void sb_poll(void){
     struct sb_state *s=sb();
     if(!s || s->phase==SB_CLOSING)return;
-    if(s->joined)return; /* actual writers own transport and verification */
+    if(s->joined || s->copy)return; /* actual writers own transport and verification */
     if(s->phase==SB_FAILED){
         /* The USB edge retires the read before the LED receives FA/FB.
          * Refresh only the refusal guidance as transport evidence settles;
@@ -367,6 +368,9 @@ static void sb_save_begin(struct sb_state *s,struct song_native_deps *d){
 }
 static void sb_guide_input(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g,uint32_t push,int k3){
     if(k3<0){sb_context_changed();return;}
+    if(g->stage==SG_SAVE_MATCH && (push&(1u<<B_SAVE))){
+        s->copy=1;sc_arm(d->pack,d->project,g->save.target);app_redraw();return;
+    }
     if(!(push&(1u<<B_SEL)))return;
     if(sb_save_mode(g)){
         unsigned arm=g->stage==SG_SAVE_ARM;
@@ -807,12 +811,13 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
     if(s->filter_page!=HP_NONE){sb_filter_input(s,push,sel,k1,k2,k3);return 1;}
     if(push&(1u<<B_HOME)){sb_context_changed();return 1;}
     if(push&(1u<<B_SEQ)){
-        if(s->joined){sb_context_changed();return 1;}
+        if(s->joined || s->copy){sb_context_changed();return 1;}
         if(s->detail && sb_guide(sb_deps(s)))sb_context_changed();
         else if(s->detail){sb_end_read();sb_deps_release(s);s->detail=0;s->phase=SB_READY;app_redraw();}
         else sb_context_changed();
         return 1;
     }
+    if(s->copy){if(push&(1u<<B_SEL))sc_begin();return 1;}
     if(s->joined)return 1;
     if(s->phase==SB_FAILED){
         if(push&(1u<<B_SEL)){sb_queue(s,2,s->pack,0,0);sb_poll();}
@@ -1038,7 +1043,8 @@ static void sb_save_detail(const struct sb_state *s,const struct song_native_dep
             if(i==1)msg="Expected step toggled";
             if(i==2)msg="Other step masks CRC match";
             if(i==3)msg="Source file CRC unchanged";
-            if(i==4)msg="Cold / whole song unverified";
+            if(i==4)msg="SAVE: separate Buddy copy";
+            footer="SAVE Buddy copy";
         }else if(g->stage==SG_SAVE_REFUSED){
             if(i==0){msg="Native save not verified";ink=P_WARN;}
             if(i==1)msg=v->reason==1?"Wrong pack or project":v->reason==2?"Project directory differs":v->reason==3?"Source file changed":v->reason==4?"Expected mask check differs":"No empty project slot";
@@ -1108,6 +1114,18 @@ static void sb_native_detail(const struct sb_state *s){
     song_detail_draw(&row,0,0,0,0);sb_named_header(s,"SEQ  Back",P_LILAC);
     const struct song_native_deps *d=sb_deps(s);
     if(!d){song_list_footer(s->error==8?"Track RAM full":"EDIT Inspect","Open blocked",P_WARN);return;}
+    if(s->copy){
+        sb_named_header(s,"Buddy copy",P_LILAC);
+        char route[32];panel_value(route,"Source ",sc.source+1u," to ");cb_number(sc.dest+1u,route+panel_len(route));
+        for(unsigned i=0;i<5;i++){
+            cv_begin(240,24,C_BLACK);
+            const char *msg=i==0?route:i==1?direct.status:i==2?"Never overwrites source files":
+                i==3?"Same-pack take refs shared":i==4?(sc.stage==SC_ARM?"SEL Confirm copy":"SEQ Exit / stop pending"):0;
+            if(msg)song_list_text(10,3,220,&FONT_XS,msg,sc.stage==SC_DONE?P_MINT:P_TEXT);
+            cv_blit(0,88+i*24);
+        }
+        song_list_footer(sc.stage==SC_ARM?"SEL Copy":"SEQ Exit","Native separate",P_WARN);return;
+    }
     if(sb_guide(d)){sb_guide_detail(s,d,sb_guide(d));return;}
     if(s->joined){
         sb_named_header(s,"Buddy SAVE",P_LILAC);

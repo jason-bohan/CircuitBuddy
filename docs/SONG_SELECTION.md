@@ -433,3 +433,25 @@ and the second unverified; the panel reports that partial result and does not
 retry automatically. SEQ exits and stops the remaining not-yet-started Knobs
 operation; an already-started writer drains under its existing guards.
 Physical hardware acceptance is still pending.
+
+### Copy verified Buddy files after native Save As
+
+After the read-only native Save As guide reports that destination bytes were
+checked and the original native file was unchanged, press **SAVE** to enter
+the separate Buddy copy confirmation. Confirm the displayed source and target
+with SEL. This does not issue a native SAVE. It independently lists both
+project sidecars, rejects missing or ambiguous source generations, refuses
+any existing destination sidecar, leases RAM for both exact source files,
+and independently verifies any Parts-referenced take WAVs before writing.
+Both copied files get names scoped to the already-selected new project,
+in free PCM slots; their source file bytes, generations and unrelated card
+files are preserved. The pair and shared take dependencies are rechecked
+after both writes. Take references in the same pack are shared, not
+independent new take files. Reload the destination to recall its copied data.
+
+SEQ closes the view and cancels pending work. Already-started destination
+writes drain under the existing writer rules, and a mismatch, timeout or
+clock edge stops subsequent writes. A partial or unverified copy is not
+a complete song; it is never automatically retried. Back up disposable
+media before a physical check. Simulator/hub evidence is separate from
+native SAVE and physical powered-dock acceptance.
