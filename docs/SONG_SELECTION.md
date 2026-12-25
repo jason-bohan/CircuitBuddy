@@ -296,4 +296,39 @@ reopening. Confirm native playback/edit, saved parts/rack/CRC-bound takes
 and Buddy Play knobs separately; keep full named Open and manifest commit
 blocked until all required receipts and applied evidence exist. Do not
 perform this procedure on a user's working card or from an agent.
+For independent **file evidence**, take four ordinary local copies of the
+complete `Sessions` directory of that same disposable SD pack: before
+the edit, after arming and canceling the native Save, after saving to
+empty B, and after the cold off-target/reselect check. Do not use four
+aliases or hard links to the same files. Never use the actual card path
+with the checker. Choose a single in-range step to toggle (e.g. Track 1,
+Pattern 1, Step 4 from empty to hit; for an existing hit use `--expect off`).
+Do not change other step masks. Record as-found Clock Rx (pad 31), Clock
+Tx (pad 32), Program Change Tx (pad 30), Tempo Sync if observable, actual
+installed builds, topology, and owner's observed native gesture.
+
+With the four copied folders, the read-only bench tool reports whether
+the native file evidence meets the positive/negative controls:
+
+```sh
+python tools/native_save_proof.py --before "/local/before/Sessions" --cancelled "/local/cancelled/Sessions" --saved "/local/saved/Sessions" --cold "/local/cold/Sessions" --source 6 --destination 7 --track 1 --pattern 1 --step 4 --expect on
+```
+
+Source and destination are one-based project slots (file prefixes
+`05_` and `06_` in this example). All supplied `.ncs` files must have
+unique valid numeric slots and complete RUSE v1 headers. The checker
+requires the canceled copy to match the baseline byte-for-byte, the
+saved copy to add only B while preserving every existing native file,
+the selected hit mask to toggle in the expected direction (no other
+step's low-six hit bits change), and the cold copy to match the saved
+inventory and bytes. A changed or unknown slot, wrong edit, refusal or
+incomplete/aliased copies exit unsuccessfully; it writes nothing.
+
+`native-save-copy-check-passed` is only `copied-native-bytes-only`: it
+cannot attest that the owner performed the gestures, that the snapshots
+are independently acquired at those times, that B actually loaded in
+RAM, or that audio, non-hit parameters, sidecars and Grid FX are restored.
+Record physical observations separately. It is not a live SAVE receipt
+or a whole song publication gate.
+
 See [Novation's native project Save procedure](https://userguides.novationmusic.com/hc/en-gb/articles/26207088302482-Managing-your-data-on-the-Circuit-Rhythm) and [loading after power-on](https://userguides.novationmusic.com/hc/en-gb/articles/25494352325138-Circuit-Rhythm-Learning-the-basics).
