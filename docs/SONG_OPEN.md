@@ -80,13 +80,13 @@ Each project keeps its two newest Parts saves on the card (`CB Parts PP-GGGG`). 
 4. Press **SEL** again. The FM-1 recalls the older save: rack, parts, kit layout, then its CRC-checked takes. The last line is **Previous version opened**, or **Previous opened - N takes need WAV**.
 
 - With only one save, it says **No previous version - nothing changed** and reads nothing.
-- With two saves of the same generation (or not clearly ordered), neither is provably older: it says **Saves not ordered - nothing changed** and reads nothing. Order across 9999 → 0001 is kept.
+- With two saves of the same generation, saves not clearly ordered, or more than two parts files for the project (SAVE keeps two), no single save is provably the previous one: it says **Saves not ordered - nothing changed** and reads nothing. Order across 9999 → 0001 is kept.
 - If the older save can't be read, it says **Previous version unreadable**. It never loads the newest instead. The parts in RAM are cleared, as for any unreadable parts file, so SAVE the newest first if you want to keep your edits.
 - Only on a clean result: What differs has no Open previous.
 - Buddy Play knobs aren't changed. The knob file keeps its own two generations, which aren't paired with the Parts saves, so loading an older pair could mix two revisions.
 - Nothing is written. The next SAVE works as usual: it keeps the newest save as the backup and writes over the older one. The card then holds the save you went back from, plus your new save, which starts from the older one.
 
-[`test_song_open_previous.py`](../tests/linked/test_song_open_previous.py) gives pack B a second, newer save (Track 4's depth 77 against 91). Open reads generation 2. Previous reads generation 1 and its take, and restores depth 91 and 8 notes. EDIT twice goes back to the newest. Pack A, with one save, reads nothing. Two saves both of generation 1 read nothing either, and 9999 → 0001 still reads 9999 as the older. A cut-short older save says unreadable and never reads generation 2.
+[`test_song_open_previous.py`](../tests/linked/test_song_open_previous.py) gives pack B a second, newer save (Track 4's depth 77 against 91). Open reads generation 2. Previous reads generation 1 and its take, and restores depth 91 and 8 notes. EDIT twice goes back to the newest. Pack A, with one save, reads nothing. Two saves both of generation 1, or a third parts file, read nothing either, and 9999 → 0001 still reads 9999 as the older. A cut-short older save says unreadable and never reads generation 2.
 
 ## Bench
 

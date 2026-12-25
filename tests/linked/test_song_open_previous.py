@@ -110,6 +110,19 @@ class SongOpenPrevious(song_open.HubSongOpen):
         self.assertEqual(c.fm1_value("songs_open_status"), text_hash("Saves not ordered - nothing changed"))
         self.assertFalse(c.card.writes)
 
+    def test_a_third_parts_file_is_ambiguous(self):
+        # Pacdot's case on #1201: generation 2 plus two different generation 1 files.
+        c = self.c
+        files = self.start()
+        name, wav = files[8][2]
+        files[8][6] = ("06_CB Parts 06-0001.wav", newer_generation(wav, 1, 66))
+        self.guide_to_match(8)
+        before = len(c.card.reads)
+        self.open(previous=True)
+        self.assertFalse([r for r in c.card.reads[before:] if r[2] in (2, 4, 6)], "no parts file read")
+        self.assertEqual(c.fm1_value("songs_open_status"), text_hash("Saves not ordered - nothing changed"))
+        self.assertFalse(c.card.writes)
+
     def test_generations_across_the_wrap_keep_their_order(self):
         # 9999 then 0001: 0001 is the newer save, so Previous reads 9999.
         c = self.c
