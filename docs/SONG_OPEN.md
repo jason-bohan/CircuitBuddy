@@ -58,6 +58,13 @@ Up to four lines show, then **+N more**. The last line suggests the fix: **Resto
 
     python -B -m unittest discover -s tests/linked -p test_hub_song_open.py
 
+## Warm reopen (SM8, #1017)
+
+[`test_song_manager_warm_reopen.py`](../tests/linked/test_song_manager_warm_reopen.py) keeps the FM-1 powered between steps (the cold cases are in `test_song_manager_cold_reopen.py`):
+
+- **Warm A → B → A with a changed take:** A's take changes on the card while B is open. Back on A, A's rack and parts return, the take stays empty (B's take never stands in), and the last line is **Song opened - 1 take needs WAV**.
+- **Open after an interrupted SAVE, no power cycle:** B is open with an unsaved note, and the SAVE's data stream is cut. The FM-1 never says saved and keeps the note; the card lists only B's previous generation. The owner's same-slot reload on the Rhythm (seen here through its Program Change) drops the unsaved note, as any project reload does, and Open brings back B's previous revision. Open writes nothing.
+
 ## Bench
 
 Bench row 1.57 in [BENCH_SESSION.md](BENCH_SESSION.md).
