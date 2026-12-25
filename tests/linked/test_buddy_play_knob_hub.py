@@ -140,6 +140,131 @@ class BuddyPlayKnobHub(unittest.TestCase):
                 self.assertFalse(c.card.session)
                 c.close()
 
+    def test_knob_save_refuses_silent_active_pack_change_before_lane_write(self):
+        for when in ("before save", "after listing"):
+            with self.subTest(when=when):
+                c=self.rig()
+                before=dict(c.card.samples)
+                start=len(c.hub_log)
+                if when=="before save":
+                    c.rhythm.pack=8
+                answer=c.card.answer
+                def switch(msg,answer=answer,c=c,when=when):
+                    replies=answer(msg)
+                    if when=="after listing" and msg[:8]==FILES+[11]:
+                        c.rhythm.pack=8
+                    return replies
+                c.card.answer=switch
+                # Keep the old addressed pack file service available in the
+                # harness. A successful old-pack upload is not authorization
+                # to write if the actual active Rhythm has changed packs.
+                c.fm1_tap("SAVE");c.pump(4000)
+                commands=[m for _,way,m in c.hub_log[start:] if way=="F->R"]
+                self.assertIn([240,0,32,41,1,99,73,247],commands)
+                self.assertFalse([m for m in commands if m[:8]==FILES+[1] and m[19]==1])
+                if when=="before save":
+                    self.assertFalse([m for m in commands if m[:8]==FILES+[64]])
+                self.assertEqual(c.card.writes,[])
+                self.assertEqual(c.card.samples,before)
+                self.assertFalse(c.card.session)
+                c.close()
+
+    def test_knob_save_rechecks_pack_after_readable_backup(self):
+        c=self.rig()
+        for _ in range(2):
+            c.fm1_tap("SAVE");c.pump(4000)
+        self.assertEqual(len(c.card.written),2)
+        before=dict(c.card.samples);reads=len(c.card.reads);writes=len(c.card.writes)
+        answer=c.card.answer
+        switched=[]
+        def switch(msg):
+            replies=answer(msg)
+            if msg[:8]==FILES+[1] and msg[19]==2 and not switched:
+                switched.append(True)
+                c.rhythm.pack=8
+            return replies
+        c.card.answer=switch
+        c.fm1_turn("K1",-3);c.pump(100)
+        c.fm1_tap("SAVE");c.pump(4000)
+        self.assertTrue(switched)
+        self.assertEqual(len(c.card.reads),reads+1)
+        self.assertEqual(len(c.card.writes),writes)
+        self.assertEqual(c.card.samples,before)
+        self.assertFalse(c.card.session)
+
+    def test_late_knob_save_settings_reply_cannot_reopen_after_cancel(self):
+        settings=[240,0,32,41,1,99,73,247]
+        for stage in (1,2):
+            for interruption in ("project", "clock", "timeout"):
+                with self.subTest(stage=stage,interruption=interruption):
+                    c=self.rig()
+                    answer=c.card.answer
+                    seen=0
+                    held=[]
+                    def delay(msg,answer=answer,c=c,stage=stage,held=held):
+                        nonlocal seen
+                        result=answer(msg)
+                        if msg==settings:
+                            seen+=1
+                            if seen==stage:
+                                held.extend(c.rhythm.receive(msg) if result is None else result)
+                                return []
+                        return result
+                    c.card.answer=delay
+                    start=len(c.hub_log);before=dict(c.card.samples)
+                    c.fm1_tap("SAVE")
+                    for _ in range(100):
+                        c.pump(10)
+                        if held:break
+                    self.assertTrue(held)
+                    self.assertEqual(c.fm1_value("direct_job"),10)
+                    if interruption=="project":c._hub_in([0xcf,6])
+                    elif interruption=="clock":c._hub_in([0xf8])
+                    c.pump(4400 if interruption=="timeout" else 60)
+                    self.assertEqual(c.fm1_value("direct_job"),0)
+                    for reply in held:c._hub_in(reply)
+                    if interruption=="clock":c._hub_in([0xfc])
+                    c.pump(500)
+                    commands=[m for _,way,m in c.hub_log[start:] if way=="F->R"]
+                    self.assertFalse([m for m in commands if m[:8]==FILES+[1] and m[19]==1])
+                    self.assertEqual(c.card.writes,[])
+                    self.assertEqual(c.card.samples,before)
+                    self.assertFalse(c.card.session)
+                    c.close()
+
+    def test_project_change_after_write_open_before_header_never_writes(self):
+        c=self.rig()
+        answer=c.card.answer
+        opened=0
+        held=[]
+        def delay_open(msg):
+            nonlocal opened
+            replies=answer(msg)
+            if msg[:8]==FILES+[64]:
+                opened+=1
+                if opened==2:
+                    held.extend(replies or [])
+                    return []
+            return replies
+        c.card.answer=delay_open
+        before=dict(c.card.samples)
+        c.fm1_tap("SAVE")
+        for _ in range(100):
+            c.pump(10)
+            if held:break
+        self.assertTrue(held)
+        self.assertEqual(c.fm1_value("direct_job"),11)
+        start=len(c.hub_log)
+        c._hub_in([0xcf,6]);c.pump(20)
+        for reply in held:c._hub_in(reply)
+        c.pump(1000)
+        sent=[m for _,way,m in c.hub_log[start:] if way=="F->R"]
+        self.assertFalse([m for m in sent if m[:8]==FILES+[1] and m[19]==1])
+        self.assertEqual(c.card.writes,[])
+        self.assertEqual(c.card.samples,before)
+        self.assertFalse(c.card.session)
+        self.assertEqual(c.fm1_value("direct_job"),0)
+
     def test_external_clock_before_preflight_open_ack_sends_no_list(self):
         self.guard_preflight_open(1, ((0xfa, False, False), (0xfb, False, False),
                                       (0xf8, False, False), (0xf8, True, False),
