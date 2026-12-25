@@ -12,7 +12,7 @@ enum direct_job { DR_IDLE,DR_SETTINGS,DR_PROJECTS,DR_PROJECT,DR_NAMES,DR_WAVE,DR
                   DR_LIB_PACKS,DR_LIB_FILES,DR_LIB_READ,DR_SWAP_SETTINGS, /* hub-library.h */
                   DR_TAKE_VERIFY,                              /* resample-card-save.h */
                   DR_SONG_PACKS,DR_SONG_PROJECTS,DR_SONG_PROJECT,DR_SONG_PCM,DR_SONG_PCM_READ,DR_SONG_GUIDE_SETTINGS,  /* hub-song-browser.h */
-                  DR_TAKE_REF_LIST,DR_TAKE_REF_READ };           /* new Take pack guard */
+                  DR_PACK_REF_LIST,DR_PACK_REF_READ };           /* shared pack reference guard */
 enum { PARTS_PARKED=1, PARTS_QUEUED=2 };
 static struct {
     /* USB host enum and boolean flags fit bytes; keep the guaranteed audio pool spare. */
@@ -129,11 +129,14 @@ static int rs_reading(void);
 static unsigned rs_verify_slot(void);
 static unsigned rs_verify_size(void);
 static int rs_verify_done(void);
-static unsigned rs_guard_slot(void);
-static void rs_guard_directory(const uint8_t *h,unsigned n);
-static void rs_guard_byte(unsigned pos,uint8_t b);
-static int rs_guard_native_done(void);
-static int rs_guard_job(void){return direct.job==DR_TAKE_REF_LIST || direct.job==DR_TAKE_REF_READ;}
+enum { PRG_NONE,PRG_TAKE,PRG_PARTS };
+static unsigned prg_owner(void);
+static unsigned prg_pack(void);
+static unsigned prg_slot(void);
+static void prg_directory(const uint8_t *h,unsigned n);
+static void prg_byte(unsigned pos,uint8_t b);
+static int prg_native_done(void);
+static int prg_job(void){return direct.job==DR_PACK_REF_LIST || direct.job==DR_PACK_REF_READ;}
 static void hpf_name(unsigned id,const uint8_t *s,unsigned len);   /* hub-parts-file.h */
 static void hpf_list_reset(void);
 static void hpf_list_done(void);
@@ -305,7 +308,10 @@ static void direct_fail(const char *s){
     direct_end();direct_status(s);cb_dirty=1;
     direct.quiet=plat_ms()+250;
     if(job>=DR_KNOB_READ && job<=DR_KNOB_WRITE)bp_store_failed(job);
-    if((job>=DR_TAKE_SETTINGS && job<=DR_TAKE_WRITE) || job==DR_TAKE_VERIFY || job==DR_TAKE_REF_LIST || job==DR_TAKE_REF_READ)rs_failed();
+    if((job>=DR_TAKE_SETTINGS && job<=DR_TAKE_WRITE) || job==DR_TAKE_VERIFY)rs_failed();
+    if(job==DR_PACK_REF_LIST || job==DR_PACK_REF_READ){
+        if(prg_owner()==PRG_PARTS)hpf_failed();else rs_failed();
+    }
     if(job>=DR_PART_SETTINGS && job<=DR_PART_WRITE)hpf_failed();
     if(job==DR_SWAP_SETTINGS){direct_swap_retire();direct_status(s);}
     else if(job>=DR_LIB_PACKS && job<=DR_LIB_READ)lib_failed(s);
@@ -320,7 +326,7 @@ static void direct_begin(enum direct_job job){
     direct_end();
     if(direct.close_pending){
         /* Parts owns a leased SAVE snapshot even before the next job opens. */
-        if((job>=DR_PART_SETTINGS && job<=DR_PART_WRITE) || (job==DR_KNOB_LIST && bp_store_settings_pending()) || job==DR_SONG_PACKS || job==DR_SONG_PROJECTS || job==DR_SONG_PROJECT || job==DR_SONG_PCM || job==DR_SONG_PCM_READ || job==DR_SONG_GUIDE_SETTINGS || job==DR_TAKE_REF_LIST || job==DR_TAKE_REF_READ)direct.job=job;
+        if((job>=DR_PART_SETTINGS && job<=DR_PART_WRITE) || (job==DR_KNOB_LIST && bp_store_settings_pending()) || job==DR_SONG_PACKS || job==DR_SONG_PROJECTS || job==DR_SONG_PROJECT || job==DR_SONG_PCM || job==DR_SONG_PCM_READ || job==DR_SONG_GUIDE_SETTINGS || job==DR_PACK_REF_LIST || job==DR_PACK_REF_READ)direct.job=job;
         direct_fail("USB busy - tap again");return;
     }
     if(job==DR_NAMES && direct_sample_unknown(direct.row)){
@@ -342,10 +348,10 @@ static void direct_begin(enum direct_job job){
         if(!direct.file_open)direct_fail("USB busy - tap again");
     }
 }
-static unsigned direct_type(void){return direct.job==DR_PROJECTS || direct.job==DR_PROJECT || direct.job==DR_SONG_PROJECTS || direct.job==DR_SONG_PROJECT || rs_guard_job()?3:direct.job==DR_LIB_PACKS || direct.job==DR_SONG_PACKS?2:5;}
+static unsigned direct_type(void){return direct.job==DR_PROJECTS || direct.job==DR_PROJECT || direct.job==DR_SONG_PROJECTS || direct.job==DR_SONG_PROJECT || prg_job()?3:direct.job==DR_LIB_PACKS || direct.job==DR_SONG_PACKS?2:5;}
 /* The pack a job reads: the Rhythm's loaded pack, or the one the FM-1's Packs browser opened. */
-static unsigned direct_file_pack(void){return sb_job()?sb_pack():lib_job()?lib_pack():direct.pack;}
-static unsigned direct_slot(void){return direct.job==DR_TAKE_REF_READ?rs_guard_slot():(direct.job==DR_SONG_PROJECT || direct.job==DR_SONG_PCM_READ)?sb_slot():direct.job==DR_PROJECT?direct.project:direct.job==DR_KNOB_READ?bp_ks.slot[bp_ks.tried]:direct.job==DR_PART_READ?hpf_read_slot():direct.job==DR_LIB_READ?lib_slot():direct.job==DR_TAKE_VERIFY?rs_verify_slot():direct.slot[direct.row];}
+static unsigned direct_file_pack(void){return sb_job()?sb_pack():lib_job()?lib_pack():prg_job()?prg_pack():direct.pack;}
+static unsigned direct_slot(void){return direct.job==DR_PACK_REF_READ?prg_slot():(direct.job==DR_SONG_PROJECT || direct.job==DR_SONG_PCM_READ)?sb_slot():direct.job==DR_PROJECT?direct.project:direct.job==DR_KNOB_READ?bp_ks.slot[bp_ks.tried]:direct.job==DR_PART_READ?hpf_read_slot():direct.job==DR_LIB_READ?lib_slot():direct.job==DR_TAKE_VERIFY?rs_verify_slot():direct.slot[direct.row];}
 static int direct_nibbles(const uint8_t *p,uint32_t *value){
     uint32_t n=0;
     for(unsigned i=0;i<8;i++){if(p[i]>15)return 0;n=(n<<4)|p[i];}
@@ -367,7 +373,7 @@ static void direct_data(uint8_t b){
             if(rel==CB_RUSE_TRACK8_TUNE_REL)direct.tune8=b&127;            /* Track 8's Tune (0x28d20 + 41 * 7): Formant's Vowel */
         }
     }else if(direct.job==DR_SONG_PROJECT)sb_native_byte(pos,b);
-    else if(direct.job==DR_TAKE_REF_READ)rs_guard_byte(pos,b);
+    else if(direct.job==DR_PACK_REF_READ)prg_byte(pos,b);
     else if(direct.job==DR_SONG_PCM_READ)sb_pcm_read_byte(pos,b);
     else if(direct.job==DR_KNOB_READ)bp_store_read_byte(pos,b);
     else if(direct.job==DR_PART_READ)hpf_read_byte(pos,b);
@@ -421,6 +427,12 @@ static void direct_cached(unsigned row){
 static void direct_directory(unsigned n){
     const uint8_t *h=direct.header;
     if(n<11 || n>sizeof direct.header || h[8]!=direct_type() || h[9]!=direct.pack)return;
+    unsigned strict=direct.job==DR_PART_LIST && prg_owner()==PRG_PARTS;
+    if(strict && ((h[7]==11 && (n!=12 || direct.expected!=~0u)) ||
+       (h[7]==12 && (n<=11 || h[10]>=128 || direct.expected==~0u ||
+        (direct.seen[h[10]/8]&(1u<<(h[10]%8))) || direct.row_count>=direct.expected)))){
+        direct_fail("Invalid PCM directory");return;
+    }
     if(h[7]==11 && n==12){
         direct.expected=h[10]+128u*h[11];
         if(direct.expected>(direct.job==DR_PROJECTS?64u:128u)){direct_fail("Invalid SD directory");return;}
@@ -795,7 +807,7 @@ static void direct_finish_frame(unsigned n){
     }
     if(n<8 || memcmp(h,direct_prefix,7) || !direct.file_open)return;
     if(sb_job()){sb_poll();if(!sb_job())return;}
-    if(rs_guard_job()){rs_poll();if(!rs_guard_job())return;}
+    if(prg_job()){if(prg_owner()==PRG_PARTS)hpf_poll();else rs_poll();if(!prg_job())return;}
     /* Realtime can arrive in the same USB batch as a directory row or footer. */
     if(direct_wave_job() && direct_wave_blocked()){direct_wave_defer();return;}
     if(lib_playing()){
@@ -805,7 +817,7 @@ static void direct_finish_frame(unsigned n){
         /* The first SAVE's open ACK or final directory row can follow
            external Start in this same drain, before rs_poll gets to cancel.
            Never send another listing command or publish its stale chooser. */
-        if((direct.job==DR_TAKE_LIST && rs_reading()) || rs_guard_job()){
+        if((direct.job==DR_TAKE_LIST && rs_reading()) || (prg_job() && prg_owner()==PRG_TAKE)){
             direct_fail("Stop the Rhythm to save a take");return;
         }
     }
@@ -820,26 +832,26 @@ static void direct_finish_frame(unsigned n){
            any directory or read command. Write jobs were handled above. */
         if(lib_playing()){
             if(direct.job==DR_KNOB_LIST || direct.job==DR_KNOB_READ){bp_store_poll();return;}
-            if(direct.job==DR_TAKE_LIST || direct.job==DR_TAKE_VERIFY || rs_guard_job()){rs_poll();return;}
+            if(direct.job==DR_TAKE_LIST || direct.job==DR_TAKE_VERIFY || prg_job()){if(prg_job() && prg_owner()==PRG_PARTS)hpf_poll();else rs_poll();return;}
             if(direct.job==DR_PART_LIST || direct.job==DR_PART_READ){hpf_poll();return;}
         }
         direct.ack=1;
         uint8_t kind=direct_type();
         uint8_t dir[]={11,kind,(uint8_t)direct_file_pack(),2};
         uint8_t file[]={1,0,0,0,0,0,0,0,0,kind,(uint8_t)direct_file_pack(),(uint8_t)direct_slot(),2};
-        int ok=(direct.job==DR_LIB_PACKS || direct.job==DR_SONG_PACKS)?direct_send(dir,2,0):(direct.job==DR_LIB_FILES || direct.job==DR_SONG_PROJECTS || direct.job==DR_SONG_PCM || direct.job==DR_TAKE_REF_LIST)?direct_send(dir,sizeof dir,0):direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_PLAY_NAMES || direct.job==DR_KIT_NAMES || direct.job==DR_KNOB_LIST || direct.job==DR_TAKE_LIST || direct.job==DR_PART_LIST?direct_send(dir,sizeof dir,0):direct_send(file,sizeof file,0);
+        int ok=(direct.job==DR_LIB_PACKS || direct.job==DR_SONG_PACKS)?direct_send(dir,2,0):(direct.job==DR_LIB_FILES || direct.job==DR_SONG_PROJECTS || direct.job==DR_SONG_PCM || direct.job==DR_PACK_REF_LIST)?direct_send(dir,sizeof dir,0):direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_PLAY_NAMES || direct.job==DR_KIT_NAMES || direct.job==DR_KNOB_LIST || direct.job==DR_TAKE_LIST || direct.job==DR_PART_LIST?direct_send(dir,sizeof dir,0):direct_send(file,sizeof file,0);
         if(!ok)direct_fail("USB busy - tap again");
         return;
     }
     if(!direct.ack)return;
-    if(direct.job==DR_TAKE_REF_LIST){rs_guard_directory(h,n);return;}
+    if(direct.job==DR_PACK_REF_LIST){prg_directory(h,n);return;}
     if(sb_job() && direct.job!=DR_SONG_PROJECT && direct.job!=DR_SONG_PCM_READ){sb_directory(h,n);return;}
     if(direct.job==DR_LIB_PACKS || direct.job==DR_LIB_FILES){lib_directory(h,n);return;}
     if(direct.job==DR_PROJECTS || direct.job==DR_NAMES || direct.job==DR_PLAY_NAMES || direct.job==DR_KIT_NAMES || direct.job==DR_KNOB_LIST || direct.job==DR_TAKE_LIST || direct.job==DR_PART_LIST){direct_directory(n);return;}
     if(n<19 || h[16]!=direct_type() || h[17]!=direct_file_pack() || h[18]!=direct_slot())return;
     if(h[7]==1 && n==28 && !direct.started && h[19]==1){
         uint32_t size;
-        if(!direct_nibbles(h+20,&size) || ((direct.job==DR_PROJECT || direct.job==DR_SONG_PROJECT || direct.job==DR_TAKE_REF_READ)?size!=CB_RUSE_PROJECT_SIZE:direct.job==DR_TAKE_VERIFY?size!=rs_verify_size():direct.job==DR_PART_READ?!hpf_read_size_valid(size):(size<44 || size>(direct.job==DR_KNOB_READ?8192u:12u*1024*1024)))){
+        if(!direct_nibbles(h+20,&size) || ((direct.job==DR_PROJECT || direct.job==DR_SONG_PROJECT || direct.job==DR_PACK_REF_READ)?size!=CB_RUSE_PROJECT_SIZE:direct.job==DR_TAKE_VERIFY?size!=rs_verify_size():direct.job==DR_PART_READ?!hpf_read_size_valid(size):(size<44 || size>(direct.job==DR_KNOB_READ?8192u:12u*1024*1024)))){
             direct_fail("Invalid SD file size");return;
         }
         direct.started=1;direct.declared=size;direct.received=0;direct.counter=1;direct.crc=~0u;
@@ -866,8 +878,8 @@ static void direct_finish_frame(unsigned n){
                 for(unsigned i=0;i<8;i++)if(direct.live_mask&(1u<<i))direct.slot[i]=direct.live_slot[i];
                 direct.have_map=1;
                 if(!hub_formant_mapped())direct_begin(direct.kit_loading?DR_KIT_NAMES:DR_NAMES);
-            }else if(direct.job==DR_TAKE_REF_READ){
-                if(!rs_guard_native_done()){direct_fail("Pack project references unverified");return;}
+            }else if(direct.job==DR_PACK_REF_READ){
+                if(!prg_native_done()){direct_fail("Pack project references unverified");return;}
             }else if(direct.job==DR_SONG_PROJECT){
                 if(!sb_native_done()){direct_fail("Unsupported saved project");return;}
             }else if(direct.job==DR_SONG_PCM_READ){
@@ -1023,8 +1035,9 @@ static void direct_playing_edge(void){
     if(direct.job==DR_PLAY_NAMES)direct_play_defer();
     else if(direct.job==DR_KNOB_READ && !bp_ks.verify)bp_store_defer_read();
     else if(direct.job>=DR_KNOB_READ && direct.job<=DR_KNOB_WRITE)bp_store_clock_gate();
+    else if(prg_job() && prg_owner()==PRG_PARTS)hpf_retire_clock_read();
     else if((direct.job>=DR_TAKE_SETTINGS && direct.job<=DR_TAKE_WRITE) ||
-            direct.job==DR_TAKE_VERIFY || rs_guard_job())rs_clock_gate();
+            direct.job==DR_TAKE_VERIFY || prg_job())rs_clock_gate();
     else if(direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE)hpf_retire_clock_read();
     else if(direct.job==DR_IDLE){
         /* A confirmed SAVE can be queued while old replies drain.
