@@ -1,6 +1,7 @@
 // Native directory names are location hints, not verified Song Manager revisions.
 // The USB Bridge never loads or saves a project from this catalogue.
-import {rhythmDirectory,rhythmProjects} from "./rhythm-sample.js";
+import {rhythmDirectory,rhythmProjects,fetchRhythmProject,fetchRhythmSample} from "./rhythm-sample.js";
+import {songTitleLocator,decodeSongTitleRecord,SONG_TITLE_BYTES,NATIVE_PROJECT_BYTES} from "./song-title-record.js";
 const online=pair=>pair?.input?.state==="connected"&&pair?.output?.state==="connected";
 const stoppedError=playing=>Error(playing?"Rhythm reports playing. Press Stop before scanning native project names.":"No Stop observed on this connection. Press Stop on the Rhythm before scanning native project names.");
 
@@ -31,7 +32,7 @@ export function bridgeSongInventory({access,canScan=()=>true,onInvalidated=()=>{
     }
   }
   function cancel(){invalidate("Song scan cancelled.");}
-  async function scan(){
+  async function scan({includeBuddyTitles=false,onProgress=()=>{}}={}){
     const pair=link,interval=stop,ticket=++epoch;
     if(!online(pair)||!interval)throw stoppedError(playing);
     const permit=()=>ticket===epoch&&pair===link&&online(pair)&&stop===interval&&canScan();
@@ -41,10 +42,38 @@ export function bridgeSongInventory({access,canScan=()=>true,onInvalidated=()=>{
     const packs=await rhythmDirectory(access,undefined,options);
     check();
     const songs=[];
-    for(const pack of packs){
+    for(const [index,pack] of packs.entries()){
+      check();
+      if(includeBuddyTitles)onProgress(index+1,packs.length);
       const projects=await rhythmProjects(access,pack.id,options);
       check();
-      for(const project of projects)songs.push({pack:pack.id,packName:pack.name,project:project.id,name:project.name});
+      if(!includeBuddyTitles){
+        for(const project of projects)songs.push({pack:pack.id,packName:pack.name,project:project.id,name:project.name});
+        continue;
+      }
+      const pcm=await rhythmDirectory(access,pack.id,options);
+      check();
+      const locators=pcm.map(songTitleLocator).filter(Boolean);
+      for(const project of projects){
+        const candidates=locators.filter(title=>title.project===project.id);
+        const row={pack:pack.id,packName:pack.name,project:project.id,name:project.name,nativeName:project.name,
+          titleState:candidates.length?"unverified":"native"};
+        if(candidates.length===1&&candidates[0].valid){
+          const marker=await fetchRhythmSample(access,pack.id,candidates[0].slot,{...options,allowShortFile:true,maximumSize:SONG_TITLE_BYTES});
+          check();
+          const native=await fetchRhythmProject(access,pack.id,project.id,{...options,maximumSize:NATIVE_PROJECT_BYTES});
+          check();
+          const title=decodeSongTitleRecord(marker,native,pack.id,project.id);
+          if(title!==null){row.name=title;row.titleState="verified";}
+        }
+        songs.push(row);
+      }
+      // Match both inventories after observing the bytes. An unseen same-name
+      // in-place edit is not a directory change; this is not an atomic snapshot.
+      const pcmAgain=await rhythmDirectory(access,pack.id,options);check();
+      const projectsAgain=await rhythmProjects(access,pack.id,options);check();
+      if(JSON.stringify(pcmAgain)!==JSON.stringify(pcm)||JSON.stringify(projectsAgain)!==JSON.stringify(projects))
+        throw Error("Rhythm project or sample directory changed. Scan again.");
     }
     // A different pack directory at the end invalidates the entire result.
     // Same-name in-place native content edits cannot be detected by this list.
@@ -59,20 +88,23 @@ export function bridgeSongInventory({access,canScan=()=>true,onInvalidated=()=>{
 export function bindBridgeSongSearch(root){
   const scan=root.querySelector("#bridgeSongScan"),cancel=root.querySelector("#bridgeSongCancel");
   const search=root.querySelector("#bridgeSongFilter"),list=root.querySelector("#bridgeSongList");
+  const buddy=root.querySelector("#bridgeSongBuddyTitles");
   const status=root.querySelector("#bridgeSongStatus"),guide=root.querySelector("#bridgeSongGuide");
   let api=null,connected=false,serial=0,rows=[];
   const label=row=>`Pack ${row.pack+1} · ${row.packName} · Project ${row.project+1}`;
   function render(){
     const query=search.value.trim().normalize("NFC").toLowerCase();
-    const found=rows.filter(row=>(row.name+" "+label(row)).normalize("NFC").toLowerCase().includes(query));
+    const found=rows.filter(row=>(row.name+" "+(row.nativeName??"")+" "+label(row)).normalize("NFC").toLowerCase().includes(query));
     list.replaceChildren();
     guide.textContent="";
     for(const row of found){
       const button=document.createElement("button");
       button.type="button";
-      button.textContent=row.name+" · "+label(row);
+      button.textContent=row.name+" · "+label(row)+(row.titleState==="unverified"?" · Buddy title unverified":"");
       button.onclick=()=>{
-        guide.textContent=`On the Rhythm, select ${label(row)} (Projects page ${Math.floor(row.project/32)+1}, pad ${row.project%32+1}). This is a saved title only; project contents and Buddy files are not verified or loaded.`;
+        const evidence=row.titleState==="verified"?" Buddy title matched the saved native file during the scan.":
+          row.titleState==="unverified"?" Buddy title could not be verified; showing native name.":"";
+        guide.textContent=`On the Rhythm, select ${label(row)} (Projects page ${Math.floor(row.project/32)+1}, pad ${row.project%32+1}). This is a saved title only; project contents and Buddy files are not verified or loaded.`+evidence;
       };
       const entry=document.createElement("li");
       entry.append(button);
@@ -99,11 +131,13 @@ export function bindBridgeSongSearch(root){
   }
   scan.onclick=async()=>{
     if(!api||!connected)return;
-    invalidate("Reading saved title directories…");
+    invalidate(buddy.checked?"Checking Buddy titles and native files…":"Reading saved title directories…");
     const id=serial;
     scan.disabled=true;cancel.disabled=false;
     try{
-      const result=await api.scan();
+      const result=await api.scan({includeBuddyTitles:buddy.checked,onProgress:(done,total)=>{
+        if(id===serial)status.textContent=`Checking Buddy titles · pack ${done} of ${total}…`;
+      }});
       if(id!==serial||!connected||!root.open)return;
       rows=result;
       search.disabled=false;
@@ -112,6 +146,7 @@ export function bindBridgeSongSearch(root){
     finally{if(id===serial){scan.disabled=!connected;cancel.disabled=true;}}
   };
   cancel.onclick=()=>{api?.cancel();invalidate("Song scan cancelled.");};
+  buddy.onchange=()=>{api?.cancel();invalidate("Title search mode changed. Scan again after Stop.");};
   root.addEventListener("toggle",()=>{if(!root.open){api?.cancel();invalidate();}});
   search.oninput=render;
   return {link,invalidate,setApi(value){api=value;invalidate();}};

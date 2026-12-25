@@ -78,14 +78,18 @@ const unpack = bytes => {
   return Uint8Array.from(out);
 };
 
-export const fetchRhythmProject = (access,pack,slot) => withRhythm(()=>readSample(access,pack,slot,3));
-export const fetchRhythmSample = (access, pack, slot, {allowShortFile=false}={}) =>
-  withRhythm(()=>readSample(access,pack,slot,5,allowShortFile?0:44));
-async function readSample(access, pack, slot, type=5, minimumSize=44) {
+export const fetchRhythmProject = (access,pack,slot,options) => withRhythm(()=>readSample(access,pack,slot,3,44,options));
+export const fetchRhythmSample = (access, pack, slot, {allowShortFile=false,...options}={}) =>
+  withRhythm(()=>readSample(access,pack,slot,5,allowShortFile?0:44,options));
+async function readSample(access, pack, slot, type=5, minimumSize=44,
+    {pair,permit=()=>true,maximumSize=12*1024*1024}={}) {
   if (!Number.isInteger(pack) || pack < 0 || pack > 31 ||
       !Number.isInteger(slot) || slot < 0 || slot > 127) throw Error("Choose a valid pack and slot.");
-  const {input,send}=await rhythmPorts(access);
-  let receive, timer;
+  const guard=()=>{if(!permit())throw Error("Rhythm file read interrupted. Stop and scan again.");};
+  guard();
+  const {input,send}=await rhythmPorts(access,pair);
+  guard();
+  let receive, timer,session=false;
   try {
     return await new Promise((resolve, reject) => {
       const chunks = [];
@@ -95,6 +99,7 @@ async function readSample(access, pack, slot, type=5, minimumSize=44) {
         timer = setTimeout(() => reject(Error("The Rhythm stopped responding. Check the pack and slot, then retry.")), 3500);
       }
       receive = ({data}) => {
+        if(!permit()){reject(Error("Rhythm file read interrupted. Stop and scan again."));return;}
         if (!prefix.every((b,i) => data[i] === b) || data.at(-1) !== 0xf7) return;
         const kind = data[7];
         if (kind === 4 && !acknowledged) {
@@ -105,7 +110,7 @@ async function readSample(access, pack, slot, type=5, minimumSize=44) {
         if (!acknowledged || data[16] !== type || data[17] !== pack || data[18] !== slot) return;
         if (kind === 1 && !started) {
           declared=nibbles(data.slice(20,-1));
-          if(data.length!==29 || data[19]!==1 || !(declared>=minimumSize && declared<=12*1024*1024)){
+          if(data.length!==29 || data[19]!==1 || !(declared>=minimumSize && declared<=Math.min(maximumSize,12*1024*1024))){
             reject(Error("Invalid sample size from the Rhythm."));return;
           }
           started = true; watchdog(); return;
@@ -133,13 +138,13 @@ async function readSample(access, pack, slot, type=5, minimumSize=44) {
         resolve(wav);
       };
       input.addEventListener("midimessage", receive);
-      watchdog();
+      watchdog();guard();session=true;
       send([0x40]);
     });
   } finally {
     clearTimeout(timer);
     input.removeEventListener("midimessage", receive);
-    send([0x41]);
+    if(session)send([0x41]);
   }
 }
 
