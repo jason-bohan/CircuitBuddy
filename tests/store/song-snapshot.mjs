@@ -8,6 +8,7 @@ import {crc32} from "node:zlib";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {SONG_FEATURES} from "../../web/song-manifest.js";
+import {deriveSongDependencyDraft} from "../../web/song-file-evidence.js";
 import {encodeSongManifest} from "../../web/song-publication.js";
 import {observeRetainedSong} from "../../tools/song_snapshot.mjs";
 import {verifyRetainedSongSnapshot} from "../../web/song-save-transaction.js";
@@ -320,5 +321,123 @@ test("v1 retained byte receipt does not become a Grid FX compatibility certifica
     assert.match(receipt.stdout,/offline-copy-not-live/);
     assert.doesNotMatch(receipt.stdout,/exact-bank-byte-match/);
     assert.deepEqual(readdirSync(f.dest).sort(),["archive.json","dep-000","dep-001"]);
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+
+function draftIdentity(f){
+  const {songId,revision,name,binding}=f.manifest;
+  const path=join(f.root,"draft-identity.json");
+  writeFileSync(path,JSON.stringify({songId,revision,name,binding}));
+  return path;
+}
+function draftSidecar(kind,generation,take){
+  const part=kind==="cbpt";
+  const body=Buffer.alloc(part?8+14*3+88+48:27);
+  body.write(part?"CBP1":"CBK1");body[4]=part?2:1;body[5]=part?40:1;
+  body.writeUInt16LE(generation,6);
+  if(part){
+    for(let i=0;i<14;i++)body[8+i*3]=1;
+    const rack=8+14*3;body[rack+11]=2;body[rack+22]=3;
+    const refs=rack+88;body[refs]=12+1;body.writeUIntLE(take.length,refs+1,3);
+    body.writeUInt32LE(crc32(take),refs+4);
+  }else{
+    body.writeUInt16LE(1234,8);body[25]=128;
+  }
+  const end=44+body.length+(body.length&1),wave=Buffer.alloc(end+4808);
+  wave.write("RIFF");wave.writeUInt32LE(wave.length-8,4);wave.write("WAVEfmt ",8);
+  wave.writeUInt32LE(16,16);wave.writeUInt16LE(1,20);wave.writeUInt16LE(1,22);
+  wave.writeUInt32LE(48000,24);wave.writeUInt32LE(96000,28);
+  wave.writeUInt16LE(2,32);wave.writeUInt16LE(16,34);
+  wave.write(kind,36);wave.writeUInt32LE(body.length,40);body.copy(wave,44);
+  wave.write("data",end);wave.writeUInt32LE(4800,end+4);
+  return wave;
+}
+function draftFixture(){
+  const f=fixture(),pcm=join(f.pack,"PCM"),identity=draftIdentity(f);
+  const native=Buffer.from(f.native),at=0x2e4+7*0x5140+7*0xa28+31*8;
+  native[at+2]=32;native[at+5]=99;writeFileSync(f.nativePath,native);
+  writeFileSync(join(pcm,"99_Flip.wav"),f.sample);
+  writeFileSync(join(pcm,"12_CB Take 01.wav"),f.sample);
+  writeFileSync(join(pcm,"10_CB Parts 06-9999.wav"),draftSidecar("cbpt",9999,f.sample));
+  writeFileSync(join(pcm,"11_CB Parts 06-0001.wav"),draftSidecar("cbpt",1,f.sample));
+  writeFileSync(join(pcm,"15_CB Knobs 06-0003.wav"),draftSidecar("cbks",3));
+  writeFileSync(join(pcm,"16_CB Parts 07-0002.wav"),draftSidecar("cbpt",2,f.sample));
+  return {...f,pcm,identity};
+}
+test("draft-copy derives exact native, flipped sample, wrapping Parts and knob archive and take bytes",()=>{
+  const f=draftFixture();try{
+    const before=readdirSync(f.pcm).map(name=>[name,readFileSync(join(f.pcm,name))]);
+    const r=run("draft-copy",f.pack,f.identity);
+    assert.equal(r.status,0,r.stderr);
+    const report=JSON.parse(r.stdout),m=report.manifest;
+    assert.equal(report.state,"dependency-draft");
+    assert.equal(report.scope,"offline-copy-not-live");
+    assert.equal(report.stage,"unpublished");
+    assert.deepEqual(m.binding,f.manifest.binding);
+    assert.deepEqual(m.files.map(x=>x.locator.name).sort(),[
+      "04_Sample.wav","05_Test.ncs","11_CB Parts 06-0001.wav","12_CB Take 01.wav","15_CB Knobs 06-0003.wav","99_Flip.wav"
+    ].sort());
+    assert.ok(report.files.every(x=>x.state==="verified"));
+    assert.equal(m.features.fx.state,"unsupported");
+    assert.equal(m.features.arrangement.state,"unsupported");
+    assert.ok(m.features.samples.files.length===2);
+    assert.equal(m.features.takes.files.length,2);
+    assert.equal(m.files.find(x=>x.kind==="cbpt").generation,1);
+    assert.deepEqual(readdirSync(f.pcm).map(name=>[name,readFileSync(join(f.pcm,name))]),before);
+    assert.equal(existsSync(f.dest),false);
+    writeFileSync(f.expected,encodeSongManifest(m));
+    assert.notEqual(retain(f).status,0,"draft is not a complete retained song");
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+test("draft-copy refuses missing flip, corrupt newest archive, tied generation and changed take",()=>{
+  for(const change of [
+    f=>unlinkSync(join(f.pcm,"99_Flip.wav")),
+    f=>writeFileSync(join(f.pcm,"11_CB Parts 06-0001.wav"),draftSidecar("cbpt",2,f.sample)),
+    f=>writeFileSync(join(f.pcm,"17_CB Parts 06-0001.wav"),draftSidecar("cbpt",1,f.sample)),
+    f=>{const take=Buffer.from(f.sample);take[44]^=1;writeFileSync(join(f.pcm,"12_CB Take 01.wav"),take);},
+    f=>writeFileSync(join(f.pcm,"04_Duplicate.wav"),f.sample),
+  ]){
+    const f=draftFixture();try{
+      change(f);const r=run("draft-copy",f.pack,f.identity);
+      assert.notEqual(r.status,0);assert.equal(r.stdout,"");assert.equal(existsSync(f.dest),false);
+    }finally{rmSync(f.root,{recursive:true,force:true});}
+  }
+});
+test("draft-copy deduplicates a take also referenced by native PCM and does not assume absence",()=>{
+  const f=draftFixture();try{
+    const native=readFileSync(f.nativePath);native[0x28cec]=12;writeFileSync(f.nativePath,native);
+    unlinkSync(join(f.pcm,"15_CB Knobs 06-0003.wav"));
+    const r=run("draft-copy",f.pack,f.identity);
+    assert.equal(r.status,0,r.stderr);
+    const {manifest:m}=JSON.parse(r.stdout);
+    assert.equal(m.files.filter(x=>x.locator.space==="pcm"&&x.locator.slot===12).length,1);
+    const take=m.files.find(x=>x.kind==="take");
+    assert.ok(m.features.samples.files.includes(take.id));
+    assert.ok(m.features.takes.files.includes(take.id));
+    assert.equal(m.features.buddyPlayKnobs.state,"unsupported");
+    assert.ok(Object.values(m.features).every(x=>x.state!=="absent"));
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+
+test("draft refuses a source changed between initial discovery and independent reread",async()=>{
+  const f=fixture();try{
+    const {songId,revision,name,binding}=f.manifest;
+    const identity={songId,revision,name,binding},inventory=f.manifest.files.map(file=>file.locator);
+    let reads=0;
+    await assert.rejects(deriveSongDependencyDraft(identity,{binding,inventory,stillCurrent:()=>true,
+      readFile:locator=>{
+        if(locator.space==="project")return f.native;
+        const bytes=Buffer.from(f.sample);
+        if(++reads===2)bytes[44]^=1;
+        return bytes;
+      }}),/dependency draft failed readback/);
+    assert.equal(reads,2);
+    let current=true;
+    await assert.rejects(deriveSongDependencyDraft(identity,{binding,inventory,stillCurrent:()=>current,
+      readFile:locator=>{
+        if(locator.space==="project")return f.native;
+        current=false;
+        return f.sample;
+      }}),/changed copied file/);
   }finally{rmSync(f.root,{recursive:true,force:true});}
 });

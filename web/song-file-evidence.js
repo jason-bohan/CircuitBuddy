@@ -2,7 +2,7 @@
 // binding, independently listed locators, bounded byte reads and a live lease.
 // This module does not declare semantic feature coverage, publication or applied
 // project identity, and performs no device or filesystem actions itself.
-import {validateSongManifest} from "./song-manifest.js";
+import {SONG_FEATURES,validateSongManifest} from "./song-manifest.js";
 import {decodeStandaloneParts} from "./standalone-parts.js";
 
 const MAX_BYTES=16*1024*1024;
@@ -136,6 +136,81 @@ const newerGeneration=(a,b)=>{
   const delta=(a+9999-b)%9999;
   return delta>0&&delta<5000;
 };
+
+// Derive file identities, not semantic coverage, from an independently
+// inventoried local copy. The caller explicitly supplies the proposed
+// identity; nothing here establishes a durable card/pack/song identity.
+export async function deriveSongDependencyDraft(identity,source){
+  if(!identity||Object.keys(identity).length!==4||
+    !["songId","revision","name","binding"].every(key=>Object.hasOwn(identity,key)))
+    fail("Expected proposed song identity and binding only");
+  const features=Object.fromEntries(SONG_FEATURES.map(key=>[key,{state:"unsupported",files:[]}]));
+  features.project={state:"missing",files:[]};
+  const manifest=validateSongManifest({version:1,route:"dock",...identity,files:[],features});
+  if(!sameBinding(manifest.binding,source?.binding)||!source?.stillCurrent?.()||
+    !Array.isArray(source.inventory)||!source.inventory.every(locatorOk)||
+    typeof source.readFile!=="function")fail("Copied-pack inventory or proposed binding unverified");
+  const inventory=structuredClone(source.inventory);
+  const frozen={...source,inventory};
+  const add=async(kind,space,slot,generation)=>{
+    if(!source.stillCurrent())fail("Copied-pack inventory changed");
+    const rows=inventory.filter(row=>row.space===space&&row.slot===slot);
+    if(rows.length!==1)fail("Missing or ambiguous "+space+" slot "+slot);
+    const row=rows[0],raw=await source.readFile(row,MAX_BYTES);
+    if(!(raw instanceof Uint8Array)||!raw.length||raw.length>MAX_BYTES||!source.stillCurrent())
+      fail("Invalid or changed copied file: "+row.name);
+    const bytes=Uint8Array.from(raw),format=readFormat(kind,bytes);
+    if(generation!==format.generation)fail("Archive generation/name mismatch: "+row.name);
+    const file={id:kind+"-"+slot,kind,locator:row,size:bytes.length,
+      checksum:await digest(bytes,"sha256"),...(generation===undefined?{}:{generation})};
+    manifest.files.push(file);
+    return {file,format};
+  };
+  const native=await add("ncs","project",manifest.binding.projectSlot);
+  manifest.features.project={state:"present",files:[native.file.id]};
+  const candidates=inventory.map(row=>currentSidecar(row,manifest.binding.projectSlot)).filter(Boolean);
+  const newest=kind=>{
+    const list=candidates.filter(c=>c.kind===kind);
+    if(!list.length)return null;
+    const winners=list.filter(a=>list.every(b=>a===b||newerGeneration(a.generation,b.generation)));
+    if(winners.length!==1)fail("Ambiguous newest "+kind+" generation");
+    return winners[0];
+  };
+  const parts=newest("cbpt"),knobs=newest("cbks");
+  let part=null;
+  if(parts){
+    part=await add("cbpt","pcm",parts.row.slot,parts.generation);
+    // The file is identified, but the draft cannot certify rack assignment
+    // semantics (or any live module capability).
+    manifest.features.engineAssignments={state:"missing",files:[part.file.id]};
+  }
+  if(knobs){
+    const knob=await add("cbks","pcm",knobs.row.slot,knobs.generation);
+    manifest.features.buddyPlayKnobs={state:"missing",files:[knob.file.id]};
+  }
+  const audio=new Map(),takeRefs=part?.format.refs?.filter(Boolean)??[];
+  for(const ref of takeRefs){
+    if(!audio.has(ref.slot))audio.set(ref.slot,await add("take","pcm",ref.slot));
+    const take=audio.get(ref.slot);
+    if(take.file.size!==ref.size||take.format.crc!==ref.crc32)
+      fail("Assigned take reference differs at slot "+ref.slot);
+  }
+  if(takeRefs.length)manifest.features.takes={state:"present",files:[part.file.id,...Array.from(audio.values(),x=>x.file.id)]};
+  const refs=[...new Set([...native.format.sampleSlots,...native.format.sampleFlips.map(x=>x.slot)])];
+  for(const slot of refs){
+    if(!integer(slot,0,127))fail("Unsupported native PCM slot "+slot);
+    if(!audio.has(slot))audio.set(slot,await add("sample","pcm",slot));
+  }
+  manifest.features.samples={state:"present",files:refs.map(slot=>audio.get(slot).file.id)};
+  const checked=validateSongManifest(manifest);
+  // Use the normal observer on fresh reads. Recheck every byte, generation,
+  // both kinds of references, and the caller's inventory lease.
+  const evidence=await observeSongFiles(checked,frozen);
+  if(evidence.state!=="observed"||evidence.files.some(file=>file.state!=="verified"))
+    fail("Copied dependency draft failed readback: "+JSON.stringify(evidence.diagnostics));
+  return {version:1,scope:"offline-copy-not-live",state:"dependency-draft",stage:"unpublished",
+    manifest:checked,files:evidence.files,baseAssignments:evidence.baseAssignments,sampleFlips:evidence.sampleFlips};
+}
 
 
 export async function observeSongFiles(value,source){

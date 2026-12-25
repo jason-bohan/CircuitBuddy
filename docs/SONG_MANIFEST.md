@@ -89,3 +89,33 @@ node --test tests/store/song-manifest.mjs
 ```
 
 They cover duplicate display names with separate IDs, rename, wrong library/changed card, reused native project bytes, staged/torn publication, conflicting revision/location claims, missing/corrupt/unsupported dependencies, explicit feature absence/coverage, archive filename/generation identity and distinct routes. These are logical contract tests, not physical save/selection proof. Existing [copied pack verification](BENCH_ONE_CARD_SAVE.md#inspect-a-copied-buddy-archive-offline) checks named Parts and exact take bytes, not this full manifest or which song is live. SM3/SM4 can use the bounded name rule without modifying storage. SM5/SM6/SM7 must implement durable publication, actual evidence and verified selection before calling Save/Open complete; SM8 handles integrated and owner tests. No format migration or device writes are part of SM2.
+
+### Prepare a draft from actual copied files
+
+For an owner-selected **local copy** of a Rhythm pack (never the live card),
+the draft command eliminates manually transcribing file names and checksums:
+
+```sh
+node tools/song_snapshot.mjs draft-copy /path/to/copied-pack proposed-identity.json
+```
+
+The identity JSON contains only the proposed song ID, revision, display name
+and binding (the same shape described above). These are owner input, not
+discovered card identity. The command prints an unpublished dependency draft
+to stdout. It reads the exact native RUSE v1 slot, gathers all eight base
+assignments and active stored Sample Flips across all patterns, picks the
+unique newest listed Parts and Knobs generation for this project (including
+9999-to-1 wrap), resolves every CRC-bound take, deduplicates PCM slots, and
+independently rereads the files through the normal dependency observer.
+Missing audio, duplicate slots, tied/ambiguous generations, corrupt newest
+sidecars, mismatched take references and changed inventories refuse the draft.
+It does not guess a fallback to an older archive.
+
+The output's verified file entries mean **file bytes only**. The draft's
+project/sample/take dependencies are observed; semantic coverage of rack
+assignments and knob behavior is not established (marked missing if a
+corresponding file was identified). Unproven features remain unsupported,
+not absent. In particular, this cannot certify pack engine, Grid FX bank,
+live module, applied project, or native SAVE coverage. The manifest is not
+a whole-song publication and is deliberately rejected by the complete
+retention tool. It writes neither the selected copy nor the physical card.
