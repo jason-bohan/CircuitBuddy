@@ -15,9 +15,25 @@ Now, when the result is a full match, the footer says **SEL Open**.
 - the recorded parts (Verse and Fill) and the kit layout,
 - then the Resample takes the parts file names, each checked against its saved size and CRC.
 
-The FM-1 shows **Opening song**, then **Song opened**, **Song opened - no parts** or **Song opened - no Buddy parts** (no `CB Parts` file in that project). A failure keeps the recall's own message (for example **Parts file unreadable**).
+The FM-1 shows **Opening song**, then **Opening song - checking takes** while the takes the parts file names are read and checked, then **Song opened**, **Song opened - no parts** or **Song opened - no Buddy parts** (no `CB Parts` file in that project). **Song opened** never shows before every take has passed its size and CRC check (an early cue was found by the cold-reopen rehearsal, PR 1168). A take that fails its check stays empty and the last line is **Song opened - 1 take needs WAV**. A parts failure keeps the recall's own message (for example **Parts file unreadable**).
 
-A full match means every line on the result screen agrees: **Owner confirmed**, **Reported pack / slot match**, **Saved file CRC matches** and, if the optional K2 All scan ran, every native PCM, archive and take CRC matches. **Saved file CRC changed**, **Song file names differ**, any differing PCM, archive or take, or a reference that wasn't checked keeps **Open blocked**.
+A full match means every line on the result screen agrees: **Owner confirmed**, **Reported pack / slot match**, **Saved file CRC matches** and, if the optional K2 All scan ran, every native PCM, archive and take CRC matches. **Saved file CRC changed**, **Song file names differ**, any differing PCM, archive or take, or a reference that wasn't checked leads to **What differs** below instead.
+
+## What differs
+
+When the result isn't a full match, the footer says **SEL What differs** instead. SEL (or EDIT) replaces the result lines with a list of what didn't match, from the guide's own recheck:
+
+- **Saved project file changed** (the native project's CRC changed since Inspect),
+- **Sample / archive names changed** (a referenced sample or a Parts/Knobs archive was renamed, moved, added or removed; the directory check can't say which),
+- **PCM N changed** for each native sample slot whose bytes differ (the same raw slot numbers as Inspect),
+- **Archive slot N changed** for each Parts/Knobs archive whose bytes differ,
+- **Takes differ: N**, or **Take references unchecked** when a take couldn't be checked.
+
+Up to four lines show, then **+N more**. The last line suggests the fix: **Restore from backup, re-inspect**. EDIT goes back to the result. Nothing is repaired or written.
+
+**Open anyway** (Jason's choice, 2026-12-25): SEL on the list opens the song as above even though something differs, and ends with **Song opened - N items differ**. It is the same recall with the same guards, so a take whose size or CRC changed still comes back empty instead of playing other audio, and a changed Rhythm sample is the Rhythm's own file (Open can only report it). If the guide's project is no longer current (a new applied notice, playback, a pack change), SEL says **Project changed - inspect again** and the footer shows **Open blocked**.
+
+![What differs, listing two changed samples](song-open-differs.png)
 
 ## What it doesn't do
 
@@ -36,6 +52,9 @@ A full match means every line on the result screen agrees: **Owner confirmed**, 
 - Leaving the guide with HOME keeps the old deferred recall: nothing is read until a Buddy track comes to the front.
 - A new applied notice after the match: SEL reads nothing of B.
 - Start right after SEL: nothing loads while playing; after Stop the Open finishes.
+- Song opened waits for the take: with the take's read held back, the parts are already restored and the line says **Opening song - checking takes**; once the read lands it says **Song opened**. A take changed on the card (no K2 All scan) ends with **Song opened - 1 take needs WAV**.
+- What differs: two samples changed between selection and recheck are listed as PCM 7 and PCM 99, and the first SEL only shows the list; a changed saved project is named; a clean match lists nothing.
+- Open anyway: with a complete K2 All scan, pack B's take changes after the owner's selection; the list says **Takes differ: 1**; the second SEL restores B's rack and parts, and the changed take stays empty. No Program Change, transport or write.
 
     python -B -m unittest discover -s tests/linked -p test_hub_song_open.py
 

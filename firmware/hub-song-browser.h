@@ -597,6 +597,7 @@ static void sb_save_begin(struct sb_state *s,struct song_native_deps *d){
 static void sb_guide_input(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g,uint32_t push,int k3){
     if(k3<0){sb_context_changed();return;}
     if((push&(1u<<B_SEL)) && so_open_from_guide(s,d,g))return;
+    if(so_diff_input(d,g,push))return;
     if(g->stage==SG_SAVE_MATCH && (push&(1u<<B_SAVE))){
         s->copy=1;sc_arm(d->pack,d->project,g->save.target);app_redraw();return;
     }
@@ -1470,6 +1471,7 @@ static void sb_guide_detail(const struct sb_state *s,const struct song_native_de
     }
     cv_text(230-text_w(&FONT_XS,right),1,&FONT_XS,right,P_WARN);cv_blit(0,68);
     if(s->phase==SB_READY && (g->stage==SG_PACK || g->stage==SG_PROJECT)){sb_guide_physical(d,g);return;}
+    if(s->phase==SB_READY && so_diff_draw((struct song_native_deps *)d,g))return;   /* song-open.h: What differs */
     const char *footer="SEL Check pack";
     const struct song_pcm_scan *scan=sb_scan(d);
     for(unsigned i=0;i<5;i++){
@@ -1507,8 +1509,7 @@ static void sb_guide_detail(const struct sb_state *s,const struct song_native_de
         if(msg)cv_text(12,3,&FONT_XS,msg,ink);
         cv_blit(0,88+i*24);
     }
-    if(s->phase==SB_READY && so_guide_can_open((struct song_native_deps *)d,g))song_list_footer(footer,"SEL Open",P_MINT);
-    else song_list_footer(footer,"Open blocked",P_WARN);
+    so_guide_footer(s,(struct song_native_deps *)d,g,footer);   /* song-open.h */
 }
 static void sb_native_detail(const struct sb_state *s){
     struct song_list_row row;sb_native_row(s,&row);
