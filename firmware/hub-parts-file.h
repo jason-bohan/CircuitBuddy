@@ -89,6 +89,8 @@ static uint16_t hpf_page = HP_NONE;
 static int so_open_wants_recall(void);   /* song-open.h */
 static void so_open_poll(void);
 static void so_open_loaded(unsigned parts);
+static int so_open_wants_previous(void);
+static void so_open_no_previous(void);
 /* The same direct file service also carries an explicitly staged Save As
    copy. Keep its independent state and buffer implementation below. */
 static int sc_active(void);
@@ -739,6 +741,10 @@ static void hpf_list_done(void){
         }
         if(lib_playing()){hpf_pause_recall(f);return;}
         direct.quiet=plat_ms()+250;
+        if(so_open_wants_previous()){   /* Songs Open previous: the older generation, never the newest */
+            if(f->slot[1]==HPF_NONE){f->phase=HPF_IDLE;so_open_no_previous();hpf_release();return;}
+            f->tried=1;f->load_pending=2;return;
+        }
         if(f->slot[0]==HPF_NONE){f->phase=HPF_IDLE;so_open_loaded(2);hpf_release();return;}   /* nothing saved yet */
         f->tried=0;f->load_pending=2;               /* read from hpf_poll */
         return;
@@ -990,7 +996,7 @@ static void hpf_failed(void){
     if(f->phase==HPF_READING){
         hp_clear();
         if(!f->tried && f->slot[1]!=HPF_NONE && direct.known_project){f->tried=1;f->load_pending=2;return;}
-        direct_status("Parts file unreadable");
+        direct_status(so_open_wants_previous()?"Previous version unreadable":"Parts file unreadable");
     }
     f->phase=HPF_IDLE;hpf_release();
 }
