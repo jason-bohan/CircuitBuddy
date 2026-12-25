@@ -16,7 +16,7 @@
  * If no recall is waiting, the parts in RAM already belong to this
  * project (or are the player's own edits), and Open keeps them. */
 
-static struct { uint8_t pending, pack, project; } so_open;
+static struct { uint8_t pending, pack, project, diff, differs, parts; } so_open;   /* pending: 1 parts, 2 takes; diff: the What differs view; differs: items an Open anyway accepted */
 
 /* Everything the guide's result screen shows must be a match: the native
  * CRC and, when the optional scan ran, every PCM, archive and take. */
@@ -36,9 +36,16 @@ static int so_guide_current(const struct song_native_deps *d,const struct sb_man
 static int so_guide_can_open(struct song_native_deps *d,const struct sb_manual_guide *g){
     return so_guide_clean(d,g) && so_guide_current(d,g);
 }
-/* SEL on a clean guide result. Returns 1 when the press was taken. */
+static unsigned so_diff_count(struct song_native_deps *d,const struct sb_manual_guide *g);
+/* SEL on a clean guide result, or on the What differs list (Open anyway,
+ * Jason's choice 2026-12-25). Returns 1 when the press was taken. */
 static int so_open_from_guide(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g){
-    if(!so_guide_clean(d,g))return 0;
+    unsigned differs=0;
+    if(!so_guide_clean(d,g)){
+        differs=so_diff_count(d,g);
+        if(!differs)return 0;
+        if(!so_open.diff){so_open.diff=1;app_redraw();return 1;}   /* first SEL shows the list */
+    }
     if(!so_guide_current(d,g)){direct_status("Project changed - inspect again");return 1;}
     if(direct.job!=DR_IDLE || direct.kit_pending || direct.wanted || hpf_busy() || ks_saving() || rs_busy()){
         g->busy=1;app_redraw();return 1;
@@ -47,30 +54,135 @@ static int so_open_from_guide(struct sb_state *s,struct song_native_deps *d,stru
     struct hpf_state *f=hpf(0);
     const int waiting=f && (f->load_pending || (f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING));
     sb_context_changed();          /* leaves Songs; releases the guide's pages */
-    if(!waiting){direct_status("Song open - parts kept");return 1;}
-    so_open.pending=1;so_open.pack=(uint8_t)pack;so_open.project=(uint8_t)project;
+    so_open.diff=0;
+    if(!waiting){direct_status(differs?"Song open - parts kept, differs":"Song open - parts kept");return 1;}
+    so_open.pending=1;so_open.pack=(uint8_t)pack;so_open.project=(uint8_t)project;so_open.differs=(uint8_t)(differs>255?255:differs);
     direct_status("Opening song");
     return 1;
 }
 /* hpf_poll: may the waiting recall start without a track in front? */
 static int so_open_wants_recall(void){
-    if(!so_open.pending)return 0;
+    if(so_open.pending!=1)return 0;
     if(!direct.connected || !direct.known_project || direct.parts_parked ||
        direct.pack!=so_open.pack || direct.project!=so_open.project){
         so_open.pending=0;direct_status("Project changed - song not opened");return 0;
     }
     return 1;
 }
-/* The recall's own result. Its failures keep their own message. */
-static void so_open_loaded(unsigned parts){
-    if(!so_open.pending)return;
-    so_open.pending=0;
-    direct_status(parts==2?"Song opened - no Buddy parts":parts?"Song opened":"Song opened - no parts");
+/* Takes the parts file named that are still waiting for their CRC-checked
+ * read (hub-library.h), and takes whose read was refused. */
+static unsigned so_takes_waiting(void){
+    unsigned n=0;
+    for(unsigned i=0;i<6;i++){const uint8_t *r=track_clips[i].ref;
+        if(track_kind[i]==3 && r[0] && !track_clips[i].frames && (r[3]&TAKE_REF_PENDING))n++;}
+    return n;
 }
-/* Each frame from hpf_poll: once no recall is waiting the Open is over. */
+static unsigned so_takes_missing(void){
+    unsigned n=0;
+    for(unsigned i=0;i<6;i++){const uint8_t *r=track_clips[i].ref;
+        if(track_kind[i]==3 && r[0] && !track_clips[i].frames && !(r[3]&TAKE_REF_PENDING))n++;}
+    return n;
+}
+/* The final line, once the parts and every take have been checked. */
+static void so_open_finish(void){
+    static char line[32];
+    unsigned missing=so_takes_missing();
+    so_open.pending=0;
+    if(missing){panel_value(line,"Song opened - ",missing,missing==1?" take needs WAV":" takes need WAV");direct_status(line);}
+    else if(so_open.differs){panel_value(line,"Song opened - ",so_open.differs,so_open.differs==1?" item differs":" items differ");direct_status(line);}
+    else direct_status(so_open.parts==2?"Song opened - no Buddy parts":so_open.parts?"Song opened":"Song opened - no parts");
+    so_open.differs=0;
+}
+/* The parts file was read (or there was none). Song opened waits for
+ * the takes it names to pass their own size and CRC check (#1016: an
+ * early cue was reported from the SM8 rehearsal). */
+static void so_open_loaded(unsigned parts){
+    if(so_open.pending!=1)return;
+    so_open.parts=(uint8_t)parts;
+    if(so_takes_waiting()){so_open.pending=2;direct_status("Opening song - checking takes");return;}
+    so_open_finish();
+}
+/* Each frame from hpf_poll: once no recall is waiting the Open is over;
+ * after the parts, once no take is waiting. */
 static void so_open_poll(void){
     if(!so_open.pending)return;
+    if(so_open.pending==2){
+        if(!direct.connected || !direct.known_project || direct.pack!=so_open.pack || direct.project!=so_open.project){
+            so_open.pending=0;so_open.differs=0;return;   /* the take recall reports its own cancel */
+        }
+        if(!so_takes_waiting())so_open_finish();
+        return;
+    }
     struct hpf_state *f=hpf(0);
     if(f && (f->load_pending || (f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING)))return;
-    so_open.pending=0;
+    so_open.pending=0;so_open.differs=0;
+}
+/* ---- What differs (slice 2) ----
+ * A guide result that isn't clean lists what didn't match, from the
+ * guide's own second pass: a changed saved project, a changed sample or
+ * archive name list, each native PCM or Parts/Knobs archive slot whose
+ * bytes differ, and takes that differ or weren't checked. Nothing is
+ * repaired here: the fix is the owner's (restore the file from a backup,
+ * then inspect again). SEL on the list is Open anyway: the same recall,
+ * whose own checks still leave a changed take empty, and a status that
+ * says how many items differed. */
+static int so_guide_result(const struct sb_manual_guide *g){
+    return g && (g->stage==SG_MATCH || g->stage==SG_CHANGED || g->stage==SG_NAMES_CHANGED);
+}
+/* Item i of what differs into out (32 bytes); returns the item count. */
+static void so_copy(char *out,const char *text){while((*out++=*text++)!=0){}}
+static unsigned so_diff_item(struct song_native_deps *d,const struct sb_manual_guide *g,unsigned want,char *out){
+    unsigned n=0;
+    out[0]=0;
+    if(g->stage==SG_CHANGED){if(want==n)so_copy(out,"Saved project file changed");return 1;}
+    if(g->stage==SG_NAMES_CHANGED){if(want==n)so_copy(out,"Sample / archive names changed");return 1;}
+    const struct song_pcm_scan *scan=sb_scan(d);
+    if(!scan)return 0;
+    for(unsigned slot=0;slot<128;slot++)if(sps_has(scan->bad,slot)){
+        if(want==n)panel_value(out,sps_has(scan->archives,slot)?"Archive slot ":"PCM ",slot," changed");
+        n++;
+    }
+    const struct song_take_plan *t=sb_takes(d);
+    if(d->take_error || (t && (t->bad || t->next!=t->count))){
+        if(want==n)so_copy(out,"Take references unchecked");
+        n++;
+    }else if(t && t->ok!=t->count){
+        if(want==n)panel_value(out,"Takes differ: ",t->count-t->ok,"");
+        n++;
+    }
+    return n;
+}
+static unsigned so_diff_count(struct song_native_deps *d,const struct sb_manual_guide *g){
+    char scratch[32];
+    return so_guide_result(g) && !so_guide_clean(d,g)?so_diff_item(d,g,255,scratch):0;
+}
+/* EDIT on a result with differences toggles the list. */
+static int so_diff_input(struct song_native_deps *d,const struct sb_manual_guide *g,uint32_t push){
+    if(!(push&(1u<<B_EDIT)) || !so_diff_count(d,g))return 0;
+    so_open.diff=!so_open.diff;app_redraw();return 1;
+}
+/* The guide's result rows, replaced while the list is open. */
+static int so_diff_draw(struct song_native_deps *d,const struct sb_manual_guide *g){
+    unsigned count=so_diff_count(d,g);
+    if(!count){so_open.diff=0;return 0;}
+    if(!so_open.diff)return 0;
+    for(unsigned i=0;i<5;i++){
+        char line[32];const char *msg=line;uint16_t ink=P_WARN;
+        line[0]=0;
+        if(i<4 && (i<count))so_diff_item(d,g,i,line);
+        else if(i==4 && count>4)panel_value(line,"+",count-4," more");
+        else if(count<=4 && i==count){msg="Restore from backup, re-inspect";ink=P_TEXT;}
+        cv_begin(240,24,C_BLACK);
+        if(msg[0])cv_text(12,3,&FONT_XS,msg,ink);
+        cv_blit(0,88+i*24);
+    }
+    if(so_guide_current(d,g))song_list_footer("EDIT Back","SEL Open anyway",P_WARN);
+    else song_list_footer("EDIT Back","Open blocked",P_WARN);
+    return 1;
+}
+/* The result screen's footer: Open, the list, or blocked. */
+static void so_guide_footer(const struct sb_state *s,struct song_native_deps *d,const struct sb_manual_guide *g,const char *left){
+    if(s->phase==SB_READY && so_guide_can_open(d,g))song_list_footer(left,"SEL Open",P_MINT);
+    else if(s->phase==SB_READY && so_diff_count(d,g))song_list_footer(left,"SEL What differs",P_WARN);
+    else song_list_footer(left,"Open blocked",P_WARN);
 }
