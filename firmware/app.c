@@ -2213,6 +2213,17 @@ int app_expect(const char *what,int *got){
     if(!strcmp(what,"song_cursor")){*got=song_edit.cursor;return 1;}
     if(!strcmp(what,"song_intent")){*got=song_draft.intent;return 1;}
     if(!strcmp(what,"song_copy")){*got=song_draft.new_id;return 1;}
+    if(!strcmp(what,"song_draft_length")){*got=song_draft.length;return 1;}
+    if(!strncmp(what,"song_byte_",10)){
+        unsigned at=0;
+        if(!what[10])return 0;
+        for(const char *p=what+10;*p;p++){
+            if(*p<'0' || *p>'9')return 0;
+            at=at*10u+(*p-'0');
+            if(at>=song_draft.length)return 0;
+        }
+        *got=(uint8_t)song_draft.text[at];return 1;
+    }
     if(!strcmp(what,"song_draft_hash")){
         uint32_t hash=0;
         for(unsigned i=0;i<song_draft.length;i++)hash=hash*31u+(uint8_t)song_draft.text[i];

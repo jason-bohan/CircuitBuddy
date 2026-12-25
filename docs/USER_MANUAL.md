@@ -187,6 +187,10 @@ If you hear the drums but the synth is silent, check the FM-1 on its own headpho
 
 
 
+**Name a song on the powered hub.** With [matching Buddy Grid and FM-1 builds](SONG_NAME_KEYBOARD_PANEL.md), hold HOME and tap SAVE on the FM-1. Hold Mixer and tap Save in Buddy Grid. Wait for **CR LIVE** before typing. Use the pads or turn SELECT and press SEL. K1 moves the caret, K2 switches banks and SEQ deletes. K3 picks the action. HOME cancels the FM-1 edit.
+
+Release every pad and tap Save **once on the Rhythm while typing** to return to playing. This separate step is needed even after HOME. Press SAVE on the FM-1 to confirm the draft. **Name ready - RAM only** means the title disappears at power-off. The song has not been saved to the card.
+
 **The planned CircuitBuddy Save screen** shows the song name, Rhythm pack and project slot together. The song also remembers your FM-1 synth patch, sequence, arrangement and sample playback regions.
 
 

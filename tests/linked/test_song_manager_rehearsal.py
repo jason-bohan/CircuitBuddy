@@ -3,7 +3,6 @@
 Native project bytes are explicit synthetic RUSE fixtures, not live native
 SAVE acknowledgements. All file writes go to a temporary rehearsal folder.
 """
-import os
 import subprocess
 import sys
 import tempfile
@@ -16,25 +15,7 @@ from chain import Chain, build_serve_host
 from hub_walkthrough import CARD
 from rhythm_card import project
 
-ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = Path(__file__).with_name("song-manager-rehearsal-harness.mjs")
-TITLE = r'''
-#include <stdio.h>
-#include <assert.h>
-#include "song-name-editor.h"
-int main(void) {
-    struct song_name_editor edit={0};
-    struct song_name_proposal out;
-    assert(song_name_begin(&edit,1,SONG_NAME_SAVE_AS,"Song ",5)==SONG_NAME_OK);
-    assert(song_name_browse(&edit,1,-1)==SONG_NAME_OK);
-    assert(song_name_insert_selected(&edit,1)==SONG_NAME_OK);
-    assert(song_name_insert(&edit,1,'1')==SONG_NAME_OK);
-    assert(song_name_confirm(&edit,1)==SONG_NAME_OK);
-    assert(song_name_take(&edit,1,&out)==SONG_NAME_OK && out.new_id);
-    puts(out.text);
-    return 0;
-}
-'''
 
 
 class SongManagerRehearsal(unittest.TestCase):
@@ -102,17 +83,56 @@ class SongManagerRehearsal(unittest.TestCase):
         self.assertEqual(card.card.writes, [])
         return card.fm1_value("take_frames"), card.fm1_value("take_pcm_hash")
 
+    def name_on_hub(self):
+        # Keep naming isolated from the rigs that opt in to simulated writes.
+        c = Chain(self.host, {}, card=CARD, hub=True)
+        self.addCleanup(c.close)
+        c.pump(1800)
+        c.fm1_buttons("HOME")
+        c.pump(40)
+        c.fm1_buttons("HOME", "SAVE")
+        c.pump(40)
+        c.fm1_buttons()
+        c.pump(100)
+        self.assertEqual(c.fm1_value("song_open"), 1)
+        c.fm1_turn("K3", 2)  # Save As
+        c.rhythm_press(14)
+        c.rhythm_tap(25)
+        c.rhythm_press(14, False)
+        c.pump(140)
+        self.assertEqual(c.fm1_value("song_grid"), 1)
+
+        def type_pad(pad):
+            c.rhythm_pad(pad)
+            c.pump(40)
+            self.assertEqual(c.fm1_value("song_pad"), pad + 1)
+            c.rhythm_pad(pad, 0)
+            c.pump(40)
+            self.assertEqual(c.fm1_value("song_pad"), 0)
+
+        for pad in (9, 26, 24, 21, 12, 30, 26):  # S, Shift, o n g, Space, Shift
+            type_pad(pad)
+        c.fm1_turn("SELECT", -1)  # wrap A to Z
+        c.fm1_tap("SEL")
+        type_pad(27)  # 123
+        type_pad(0)   # 1
+        c.rhythm_tap(25)
+        c.pump(100)
+        self.assertEqual(c.fm1_value("song_grid"), 0)
+        self.assertEqual(c.fm1_value("song_open"), 1)
+        c.fm1_tap("SAVE")
+        self.assertEqual(c.fm1_value("song_open"), 0)
+        self.assertEqual(c.fm1_value("song_intent"), 2)
+        self.assertEqual(c.fm1_value("song_copy"), 1)
+        self.assertEqual(c.card.writes, [])
+        self.assertFalse(c.rhythm.notes)
+        length = c.fm1_value("song_draft_length")
+        return bytes(c.fm1_value(f"song_byte_{i}") for i in range(length)).decode("utf-8")
+
     def test_linked_song_contract_and_cold_rebuild(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            name_c = root / "title.c"
-            name_binary = root / "title"
-            name_c.write_text(TITLE)
-            build = subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
-                                    "-I", str(ROOT / "firmware"), str(name_c), "-o", str(name_binary)],
-                                   capture_output=True, text=True, check=False)
-            self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
-            title = subprocess.check_output([str(name_binary)], text=True).strip()
+            title = self.name_on_hub()
             self.assertEqual(title, "Song Z1")
 
             a, take_a, frames_a = self.save_bound_take()
