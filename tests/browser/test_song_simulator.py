@@ -2581,3 +2581,94 @@ AudioRig.prototype.setRhythmSends = function(lane, sends) {
                 self.assertEqual(call(url)["pattern"], saved)
                 ctx.close()
             browser.close()
+
+
+class BridgeSongSearchTest(unittest.TestCase):
+    @unittest.skipUnless(os.getenv("CB_BROWSER_RHYTHM_GESTURE_TEST"), "Opt-in Chromium song library")
+    def test_read_only_native_titles_on_usb_bridge(self):
+        from functools import partial
+        from http.server import ThreadingHTTPServer
+
+        from playwright.sync_api import expect, sync_playwright
+        from test_rhythm_mixer_mute_audio import QuietServer
+
+        midi = r"""
+        (() => {
+          const port=name=>Object.assign(new EventTarget(),{name,state:"connected",open:async()=>{}});
+          const fi=port("CircuitBuddy FM-1"),fo=port(fi.name),ri=port("Circuit Rhythm"),ro=port(ri.name);
+          const access=Object.assign(new EventTarget(),{inputs:[fi,ri],outputs:[fo,ro]});
+          const prefix=[240,0,32,41,1,99,3];
+          const emit=(...data)=>ri.dispatchEvent(new MessageEvent("midimessage",{data:Uint8Array.from(data)}));
+          const reply=(...data)=>emit(...prefix,...data,247);
+          const name=text=>Array.from(text,c=>c.charCodeAt(0));
+          const fixture=window.songRig={wire:[],emit,hold:false,release:null,
+            connect(ready){ro.state=ready?"connected":"disconnected";access.dispatchEvent(new Event("statechange"));}};
+          fo.send=()=>{};
+          ro.send=data=>{
+            fixture.wire.push(Array.from(data));
+            if(data[6]===73){emit(240,0,32,41,1,99,9,...Array(18).fill(0),3,247);return;}
+            if(!prefix.every((v,i)=>data[i]===v))return;
+            if(data[7]===64)reply(4);
+            if(data[7]===11){
+              const send=()=>{
+                if(data[8]===2){reply(11,2,2);reply(12,2,3,...name("Rings"));reply(12,2,7,...name("Tape"));}
+                else{const p=data[9];reply(11,3,p,1,0);reply(12,3,p,p===3?0:63,...name("Same title"));}
+              };
+              if(data[8]===3&&fixture.hold){fixture.hold=false;fixture.release=send;}else send();
+            }
+          };
+          navigator.requestMIDIAccess=async()=>access;
+        })();
+        """
+        web = Path(__file__).resolve().parents[2] / "web"
+        handler = partial(QuietServer, directory=str(web))
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None
+                ) as browser:
+                    page = browser.new_page(viewport={"width": 410, "height": 780})
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.add_init_script(midi)
+                    page.goto(f"http://127.0.0.1:{server.server_port}/rhythm-samples.html?track-two=off")
+                    page.get_by_role("button", name="Connect FM-1 bridge").click()
+                    page.get_by_text("Find saved songs by name", exact=True).click()
+                    scan = page.get_by_role("button", name="Scan saved titles")
+                    status = page.locator("#bridgeSongStatus")
+                    search = page.get_by_role("searchbox", name="Search saved titles")
+                    rows = page.locator("#bridgeSongList button")
+                    scan.click()
+                    expect(status).to_contain_text("Stop the Rhythm")
+                    self.assertEqual(page.evaluate("songRig.wire.filter(d=>d[6]===3)"), [])
+                    page.evaluate("songRig.emit(252)")
+                    scan.click()
+                    expect(rows).to_have_count(2)
+                    expect(rows).to_contain_text(["Same title · Pack 4", "Same title · Pack 8"])
+                    search.fill("Tape")
+                    expect(rows).to_have_count(1)
+                    rows.first.click()
+                    expect(page.locator("#bridgeSongGuide")).to_contain_text("Projects page 2, pad 32")
+                    expect(page.locator("#bridgeSongGuide")).to_contain_text("not verified or loaded")
+                    self.assertEqual(
+                        page.evaluate("songRig.wire.filter(d=>d[6]===3).map(d=>d[7])"),
+                        [64, 11, 65] * 4,
+                    )
+                    page.evaluate("songRig.hold=true")
+                    scan.click()
+                    page.wait_for_function("Boolean(songRig.release)")
+                    page.evaluate("songRig.emit(250); songRig.emit(252); songRig.release(); songRig.release=null")
+                    expect(rows).to_have_count(0)
+                    expect(search).to_be_disabled()
+                    expect(page.locator("#bridgeSongGuide")).to_be_empty()
+                    scan.click()
+                    expect(rows).to_have_count(2)
+                    page.evaluate("songRig.connect(false)")
+                    expect(page.locator("#bridgeSongPanel")).to_be_hidden()
+                    expect(rows).to_have_count(0)
+                    self.assertEqual(errors, [])
+            finally:
+                server.shutdown()
+                thread.join(timeout=2)

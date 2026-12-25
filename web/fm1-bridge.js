@@ -1,6 +1,7 @@
 import {CB_SYSEX_HEADER, cbSysex, encode7bit21, encodeAsciiLabel} from "./sysex.js";
 import {isBuddyStateName} from "./rhythm-state-names.js";
 import {rhythmPacksBridge} from "./rhythm-packs-bridge.js";
+import {bridgeSongInventory} from "./bridge-song-inventory.js";
 import {hostedArpPanel} from "./hosted-arp-panel.js";
 import {splitKeyboard} from "./split-keyboard.js";
 import {formantLive} from "./formant-live.js";
@@ -75,7 +76,7 @@ export async function* samplePackets(wav, preview=false, region=null, overviewOn
   for(let i=0;i<pcm.length;i++)samples[i]=Math.round(Math.max(-1,Math.min(32767/32768,pcm[i]))*32768);
   for(const chunk of packPcm16Chunks(samples))yield [34,chunk];
 }
-export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass,onTrackTwoPlayback,onHostedArpReturn,onHostedArpRoute,onTransport,onLink,onProjectChange,trackTwoPicker=false}={}) {
+export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKit=()=>{}, onRecorder=()=>{}, {lengthMode,onMode,onTrackTwoBass,onTrackTwoPlayback,onHostedArpReturn,onHostedArpRoute,onTransport,onLink,onProjectChange,onSongInventory,onSongInventoryInvalidated,trackTwoPicker=false}={}) {
   const access=await navigator.requestMIDIAccess({sysex:true});
   const fm=ports=>[...ports.values()].find(p=>/CircuitBuddy FM-1/i.test(p.name)&&p.state==="connected");
   const input=fm(access.inputs),output=fm(access.outputs);
@@ -149,6 +150,8 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     source:()=>formant.arpSource(),focus:()=>formant.arpFocus(),
     target:i=>slots.arpReturnTarget(i),onReturn:onHostedArpRoute,
   });
+  const songInventory=bridgeSongInventory({access,canScan:()=>live && !archiveJob && !restoreJobs,
+    onInvalidated:onSongInventoryInvalidated});
   const packs=rhythmPacksBridge({
     send:m=>{
       if(live && input.state==="connected" && output.state==="connected"){
@@ -542,13 +545,14 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     if(hadRhythm){if(output.state==="connected")keyboard.close();recorder.invalidate();}
     kit.resetKitPort();
     rhythm?.removeEventListener("midimessage",rhythmListener);
-    rhythm=next;rhythmOutput=pairedOutput;packs.attach(rhythm,rhythmOutput);directory=directoryPages(pack=>rhythmDirectory(access,pack));
+    rhythm=next;rhythmOutput=pairedOutput;packs.attach(rhythm,rhythmOutput);songInventory.attach(rhythm,rhythmOutput);directory=directoryPages(pack=>rhythmDirectory(access,pack));
     const current=()=>live && generation===rhythmGeneration;
     const source=rhythm;
     rhythmListener=event=>{
       if(!current() || event.currentTarget!==source || source.state!=="connected" ||
          rhythmOutput?.state!=="connected" || input.state!=="connected" || output.state!=="connected")return;
       packs.observe(source,event.data);
+      songInventory.observe(source,event.data);
       const d=event.data;
       if(d.length===1 && (d[0]===250 || d[0]===251)){
         if(!rhythmPlaying){rhythmPlaying=true;onTransport?.(transportState());}
@@ -746,6 +750,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     onTrackTwoBass(Object.freeze({probe,arm,note,clear,generation}));
   }
   onHostedArpReturn?.(Object.freeze({enable:hostedArp.enable,disable:hostedArp.disable}));
+  onSongInventory?.(Object.freeze({scan:songInventory.scan,cancel:songInventory.cancel}));
   globalThis.__cbDump=()=>({
     fm1:{in:input.state,out:output.state,trackProtocol,mixerOpen,mixerTypes,nativeMask,pendingMixerSlot,ack:!!ack,latest},
     rhythm:{in:rhythm?.state??null,out:rhythmOutput?.state??null,binding:kit.binding(),kit:kit.debugState?.(),transport:transportState()},
@@ -753,7 +758,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
   });
   return ()=>{
     if(globalThis.__cbDump)delete globalThis.__cbDump;
-    hostedArp.attach(null,null);packs.attach(null,null);
+    hostedArp.attach(null,null);packs.attach(null,null);songInventory.attach(null,null);
     retirePicker();
     trackTwoBass?.close();
     live=false;syncRhythmSends();mixerView.close();if(output.state==="connected")output.send(cbSysex(107,5,0,0));if(output.state==="connected")keyboard.close();slots.stop();recorder.stop();if(output.state==="connected"){output.send([0xbe,123,0]);output.send([0xbc,123,0]);}

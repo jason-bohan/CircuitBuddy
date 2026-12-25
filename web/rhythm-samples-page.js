@@ -4,12 +4,14 @@ import {copyRhythmSample,copyStem} from "./pack-copy.js";
 import {lineInputEdge} from "./jacquard-take.js";
 import {filePhraseWave} from "./take-save.js";
 import {connectBridge} from "./fm1-bridge.js";
+import {bindBridgeSongSearch} from "./bridge-song-inventory.js";
 import {drawDisplay} from "./display.js";
 import {menus} from "./menus.js";
 import {mountDrumKit} from "./drum-panel.js";
 const form=document.querySelector("form"), result=document.querySelector("#result");
 const status=document.querySelector("#status"), audio=document.querySelector("audio"), save=document.querySelector("#save");
 const connectionBadge=document.querySelector("#connectionBadge"), retryConnection=document.querySelector("#retryConnection");
+const bridgeSongSearch=bindBridgeSongSearch(document.querySelector("#bridgeSongPanel"));
 const bridgeLinkWarning=document.querySelector("#bridgeLinkWarning");
 const linkWarnings={
   "fm1-disconnected":"FM-1 disconnected. Reconnect USB. If this message stays up, disconnect and reconnect the bridge.",
@@ -26,6 +28,7 @@ function showBridgeLink(state){
 }
 function updateBridgeLink(state){
   showBridgeLink(state);
+  bridgeSongSearch.link(state==="connected");
   if(state!==kitLinkState){
     kitLinkState=state;
     if(state==="connected"){if(kitPanel.open)void loadKitPacks();}
@@ -342,7 +345,7 @@ function showScan(scan){
   drawDisplay(liveScan.querySelector("svg"),{page:"engines",menuIndex:0,scan},menus.engines);
 }
 bridge.onclick=async()=>{
-  if(disconnect){arpArmAttempt++;arpReturnPanel.hidden=true;arpReturn=null;stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;updateBridgeLink(null);kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;setConnectionState("disconnected","Bridge disconnected. Reconnect FM-1 or Circuit Rhythm by USB and choose Connect FM-1 bridge to retry.");syncStatusBar();return;}
+  if(disconnect){arpArmAttempt++;arpReturnPanel.hidden=true;arpReturn=null;stopLine();phrasePanel.hidden=true;recorder=null;disconnect();disconnect=null;bridgeSongSearch.setApi(null);updateBridgeLink(null);kit=null;kitPanel.hidden=true;kitPanel.open=false;liveScan.hidden=true;takeForm.hidden=true;offered=null;bridge.textContent="Connect FM-1 bridge";browse.disabled=false;setConnectionState("disconnected","Bridge disconnected. Reconnect FM-1 or Circuit Rhythm by USB and choose Connect FM-1 bridge to retry.");syncStatusBar();return;}
   bridge.disabled=true;browse.disabled=true;form.hidden=true;result.hidden=true;audio.pause();
   setConnectionState("waiting",describeBridgeWaiting("bridge"));
   try{disconnect=await connectBridge(s=>{status.textContent=s;syncStatusBar();},showScan,offerTake,k=>{kit=k;kitPanel.hidden=false;syncStatusBar();},r=>{recorder=r;phrasePanel.hidden=false;syncStatusBar();},
@@ -351,6 +354,8 @@ bridge.onclick=async()=>{
       onHostedArpRoute:showArpRoute,
       onTransport:updateKitTransport,
       onProjectChange:invalidateProjectChoice,
+      onSongInventory:api=>bridgeSongSearch.setApi(api),
+      onSongInventoryInvalidated:reason=>bridgeSongSearch.invalidate(reason),
       onLink:state=>{updateBridgeLink(state);syncStatusBar();},
       lengthMode:()=>document.querySelector("#takeLength").value,onMode:value=>{document.querySelector("#recordMode").value=value;syncStatusBar();}});bridge.textContent="Disconnect bridge";setConnectionState("connected",status.textContent);syncStatusBar();}
   catch(e){updateBridgeLink(null);const info=classifyConnectionError(e,{target:"bridge",portNames:await connectedPortNames()});setConnectionState(info.state,info.message,{retryAction:info.retryable?"bridge":null});browse.disabled=false;}finally{bridge.disabled=false;}

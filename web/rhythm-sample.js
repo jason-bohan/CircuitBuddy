@@ -17,7 +17,7 @@ async function rhythmPorts(access, pair) {
 }
 const withRhythm = operation => navigator.locks.request("circuitbuddy-rhythm-files", operation);
 export const rhythmDirectory = (access, pack, options) => withRhythm(()=>readDirectory(access, pack, undefined, options));
-export const rhythmProjects = (access, pack) => withRhythm(()=>readDirectory(access, pack, 3));
+export const rhythmProjects = (access, pack, options) => withRhythm(()=>readDirectory(access, pack, 3, options));
 async function readDirectory(access, pack, type = pack===undefined ? 2 : 5, {pair,permit=()=>true,strict=false}={}) {
   const guard=()=>{if(!permit())throw Error("Stop the Rhythm before refreshing packs.");};
   guard();
