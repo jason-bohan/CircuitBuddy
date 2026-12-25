@@ -358,6 +358,14 @@ parameters, card identity, a cold restart, Buddy sidecars or a saved whole
 song. Keep the copied-directory positive and negative controls below for
 full independent acceptance.
 
+### Duplicate a song (FM-1, same guide)
+
+The Rhythm has no single-project Duplicate; Novation documents Duplicate for whole packs. A project is copied by saving it, unedited, into another slot. On the guide's first screen (**Native Save As check**), press **EDIT** to switch to **Native Duplicate check**; EDIT again goes back. SEL begins as before and the guide finds the first clean empty destination. Then, instead of the step edit, it says **Keep the source unedited**: from native Projects, arm SAVE **once** and tap the shown page/pad, only if it's still empty.
+
+After the destination notice, SEL re-reads the source and destination. Duplicate passes only when the destination is newly listed, the source is unchanged, and the destination's **whole file** has the same CRC32 as the source (**Exact copy of the source**, **Whole file CRC matches**). An edit anywhere, including the Save As step, refuses with **Not an exact copy**. From the passed result, **SAVE Buddy copy** gives the copy its own Parts and Knobs files under the guards below, then the title editor (**K4 left Name** on the copy, which is now the applied project) gives it its own name. A copy needs a different title from the source. Like Save As, nothing here sends a native SAVE, Program Change or transport, and the CRC proves file bytes only, not that the owner's gesture or a cold load happened.
+
+Test: [`test_song_native_duplicate.py`](../tests/linked/test_song_native_duplicate.py) covers an exact copy (verified, no write, no Program Change), the Save As step edit and a sample-slot byte change (both **Not an exact copy**, and SAVE copies nothing), EDIT back to Save As, and the Buddy copy giving the duplicate its own `CB Parts 02` and `CB Knobs 02` with the source's files kept.
+
 ### Owner-only native SAVE positive control (pending)
 
 For #1014/#1017, use a backed-up disposable card, stopped Rhythm, browser

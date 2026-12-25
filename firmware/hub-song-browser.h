@@ -481,7 +481,12 @@ static int sb_save_native_done(struct sb_state *s,struct song_native_deps *d,str
         return 1;
     }
     if(g->stage!=SG_SAVE_POST_DEST)return 0;
-    if(!!v->mask==!!v->old_mask || memcmp(v->mask_crc,v->baseline_masks,4)){
+    if(v->duplicate){
+        /* Duplicate: the whole destination file is the source's, byte for byte (CRC32 of all
+           of it), and the source was just re-read unchanged. No step edit is asked for. */
+        if(direct_le32(d->native_crc)!=~direct.crc || !!v->mask!=!!v->old_mask ||
+           memcmp(v->mask_crc,v->baseline_masks,4)){sb_save_refuse(s,g,8);return 1;}
+    }else if(!!v->mask==!!v->old_mask || memcmp(v->mask_crc,v->baseline_masks,4)){
         sb_save_refuse(s,g,4);return 1;
     }
     for(unsigned i=0;i<4;i++)g->dest_crc[i]=(uint8_t)(~direct.crc>>(8*i));
@@ -619,6 +624,7 @@ static void sb_guide_input(struct sb_state *s,struct song_native_deps *d,struct 
     if(g->stage==SG_SAVE_MATCH && (push&(1u<<B_SAVE))){
         s->copy=1;sc_arm(d->pack,d->project,g->save.target);app_redraw();return;
     }
+    if((push&(1u<<B_EDIT)) && g->stage==SG_SAVE_ARM){g->save.duplicate=!g->save.duplicate;app_redraw();return;}
     if(!(push&(1u<<B_SEL)))return;
     if(sb_save_mode(g)){
         unsigned arm=g->stage==SG_SAVE_ARM;
@@ -1525,7 +1531,7 @@ static void sb_guide_physical(const struct song_native_deps *d,const struct sb_m
 static void sb_save_detail(const struct sb_state *s,const struct song_native_deps *d,const struct sb_manual_guide *g){
     const struct song_native_save_check *v=&g->save;
     sb_named_header(s,"SEQ Exit",P_LILAC);
-    cv_begin(240,20,P_STAGE);cv_text(10,1,&FONT_XS,"Native Save As check",P_MINT);
+    cv_begin(240,20,P_STAGE);cv_text(10,1,&FONT_XS,v->duplicate?"Native Duplicate check":"Native Save As check",P_MINT);
     cv_text(230-text_w(&FONT_XS,"Read only"),1,&FONT_XS,"Read only",P_WARN);cv_blit(0,68);
     char line[36];const char *footer="SEQ Exit";
     for(unsigned i=0;i<5;i++){
@@ -1534,7 +1540,7 @@ static void sb_save_detail(const struct sb_state *s,const struct song_native_dep
             if(i==0)msg="Backed-up disposable pack only";
             if(i==1){panel_value(line,"Pack ",d->pack+1u," / source ");cb_number(d->project+1u,line+panel_len(line));msg=line;}
             if(i==2)msg="Exit Grid via Projects, not SAVE";
-            if(i==3)msg="Checks bytes; never saves itself";
+            if(i==3)msg=v->duplicate?"EDIT: Save As (with a step edit)":"EDIT: Duplicate (no edits)";
             if(i==4)msg=g->busy?"Rhythm busy - SEL retry":"SEL if safe and source selected";
             footer=g->busy?"SEL Retry":"SEL Begin";
         }else if(g->stage==SG_SAVE_WAIT){
@@ -1547,7 +1553,7 @@ static void sb_save_detail(const struct sb_state *s,const struct song_native_dep
             }else if(g->queued){
                 if(i==0){msg="Queued: await applied notice";ink=P_WARN;}
                 if(i==1)msg="Do not press SAVE again";
-            }else if(i==0)msg=v->old_mask?"Native T1 P1 Step 4: remove":"Native T1 P1 Step 4: add hit";
+            }else if(i==0)msg=v->duplicate?"Keep the source unedited":v->old_mask?"Native T1 P1 Step 4: remove":"Native T1 P1 Step 4: add hit";
             else if(i==1)msg="Native Projects: SAVE once";
             else if(i==2){
                 panel_value(line,"Page ",v->target/32u+1u,", pad ");cb_number(v->target%32u+1u,line+panel_len(line));msg=line;ink=P_MINT;
@@ -1557,14 +1563,14 @@ static void sb_save_detail(const struct sb_state *s,const struct song_native_dep
             if(g->reported_slot!=v->target || g->queued)footer="SEQ Cancel";
         }else if(g->stage==SG_SAVE_MATCH){
             if(i==0){msg="Destination bytes checked";ink=P_MINT;}
-            if(i==1)msg="Expected step toggled";
-            if(i==2)msg="Other step masks CRC match";
+            if(i==1)msg=v->duplicate?"Exact copy of the source":"Expected step toggled";
+            if(i==2)msg=v->duplicate?"Whole file CRC matches":"Other step masks CRC match";
             if(i==3)msg="Source file CRC unchanged";
             if(i==4)msg="SAVE: separate Buddy copy";
             footer="SAVE Buddy copy";
         }else if(g->stage==SG_SAVE_REFUSED){
             if(i==0){msg="Native save not verified";ink=P_WARN;}
-            if(i==1)msg=v->reason==1?"Wrong pack or project":v->reason==2?"Project directory differs":v->reason==3?"Source file changed":v->reason==4?"Expected mask check differs":v->reason==6?"PCM directory unverified":v->reason==7?"Target has Buddy files":"No clean project slot";
+            if(i==1)msg=v->reason==1?"Wrong pack or project":v->reason==2?"Project directory differs":v->reason==3?"Source file changed":v->reason==4?"Expected mask check differs":v->reason==6?"PCM directory unverified":v->reason==7?"Target has Buddy files":v->reason==8?"Not an exact copy":"No clean project slot";
             if(i==3)msg="No writes sent by FM-1";
         }else{
             if(i==0)msg=g->stage==SG_SAVE_PACK || g->stage==SG_SAVE_POST_PACK || g->stage==SG_SAVE_READY_PACK || g->stage==SG_SAVE_FINISH_PACK?"Checking active pack":
