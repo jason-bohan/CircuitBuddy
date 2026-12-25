@@ -40,10 +40,15 @@ class Shards(unittest.TestCase):
             ids = [t.id() for k in range(1, m + 1) for t in check_all.piece_ids(path, k, m)]
             self.assertEqual(sorted(ids), sorted(whole), m)
 
-    def test_timings_name_real_suites(self):
-        # A renamed or deleted suite left in the table would only skew the split, so keep it tidy.
-        for name in json.loads((ROOT / "tools/check_times.json").read_text()):
-            self.assertTrue((ROOT / name).is_file(), name)
+    def test_timings_table_is_well_formed(self):
+        # A renamed or deleted suite left in the table is ignored by the split (it only skews it a
+        # little until tools/update_check_times.py runs again), so it must not fail CI for whoever
+        # renamed it: check only that the table is suite paths with positive seconds.
+        table = json.loads((ROOT / "tools/check_times.json").read_text())
+        self.assertTrue(table)
+        for name, seconds in table.items():
+            self.assertRegex(name, r"^tests/.+/test_[^/]+\.py$")
+            self.assertGreater(seconds, 0, name)
 
     def test_ci_runs_every_part(self):
         # The workflow's matrix must list parts 1..N for the N it passes to --shard.
