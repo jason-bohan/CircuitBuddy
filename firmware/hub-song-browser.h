@@ -47,6 +47,7 @@ static void sb_scan_release(struct song_native_deps *d){
 static struct sb_manual_guide *sb_guide(const struct song_native_deps *d){
     return !d || d->guide_page==HP_NONE?0:(struct sb_manual_guide *)track_pcm[d->guide_page];
 }
+static int sb_guide_active(void){return sb_guide(sb_deps(sb()))!=0;}
 static void sb_guide_release(struct song_native_deps *d){
     if(d && d->guide_page!=HP_NONE){hp_give(d->guide_page);d->guide_page=HP_NONE;}
 }
