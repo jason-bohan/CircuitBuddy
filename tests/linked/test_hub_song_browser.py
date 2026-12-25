@@ -1262,6 +1262,110 @@ class HubSongBrowser(unittest.TestCase):
         self.assertFalse(c.card.writes)
         self.assertFalse(c.card.session)
 
+    def title_pack_neighbor(self, *, base=4, flip=5):
+        c = self.c
+        native = self.title_fixture()
+        neighbor = bytearray(project("Neighbor", [base]+[0]*7))
+        neighbor[8:12] = (1).to_bytes(4, "little")
+        cell = pattern_offset(7, 7)+31*8
+        neighbor[cell+2] = 1
+        neighbor[cell+5] = flip
+        c.card.projects[63] = ("Neighbor", bytes(neighbor))
+        entries = c.card.entries
+        c.card.entries = lambda kind,pack: sorted((i,v[0]) for i,v in c.card.projects.items()) if (kind,pack)==(3,7) else entries(kind,pack)
+        return native, bytes(neighbor)
+
+    def test_title_save_preserves_missing_neighbor_base_and_flip(self):
+        c = self.c
+        native, neighbor = self.title_pack_neighbor()
+        original = dict(c.card.samples)
+        before = len(c.card.reads)
+        c.fm1_turn("K4", -1); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_test_title_edit"), 1)
+        c.fm1_tap("SEL"); c.fm1_tap("SAVE"); c.pump(9000)
+        titles = [slot for slot,v in c.card.samples.items() if "CB Title 06-0001.wav" in v[0]]
+        self.assertEqual(titles, [6], "exclude missing references in every saved native project")
+        self.assertEqual(c.card.projects[5][1], native)
+        self.assertEqual(c.card.projects[63][1], neighbor)
+        self.assertTrue(all(c.card.samples[k] == v for k,v in original.items()))
+        self.assertIn((3,7,63), c.card.reads[before:])
+        self.assertEqual(c.fm1_value("songs_test_copy_result"), 1)
+        self.assertFalse(c.card.session)
+
+    def test_title_pack_guard_refuses_unusable_or_changed_evidence(self):
+        for fault in ("no-safe-slot", "unknown-base", "unknown-flip", "missing", "bad-crc", "directory", "source"):
+            with self.subTest(fault=fault):
+                self.c.close(); self.setUp()
+                c = self.c
+                native, neighbor = self.title_pack_neighbor(base=128 if fault=="unknown-base" else 4,
+                                                             flip=128 if fault=="unknown-flip" else 5)
+                if fault == "no-safe-slot":
+                    for slot in range(6,128):
+                        c.card.samples[slot] = (f"{slot:03}_Occupied.wav", b"retain")
+                if fault == "missing":
+                    original_file = c.card.file
+                    c.card.file = lambda kind,pack,slot,original_file=original_file: None if (kind,pack,slot)==(3,7,63) else original_file(kind,pack,slot)
+                if fault == "bad-crc":
+                    c.card.bad_crc.add((3,7,63))
+                initial = dict(c.card.samples)
+                initial_pages = c.fm1_value("track_pages_used")
+                answer = c.card.answer
+                dirs = []
+                def change(msg, fault=fault, answer=answer, dirs=dirs, c=c, neighbor=neighbor, native=native):
+                    if msg == FILES+[11,3,7,2,247]:
+                        dirs.append(True)
+                        if fault=="directory" and len(dirs)==2:
+                            c.card.projects[63] = ("Renamed neighbor", neighbor)
+                    replies = answer(msg)
+                    if fault=="source" and msg[:8]==FILES+[1] and msg[16:20]==[3,7,63,2]:
+                        changed = bytearray(native)
+                        changed[pattern_offset(0,0)+3*8+2] ^= 1
+                        c.card.projects[5] = ("Native", bytes(changed))
+                    return replies
+                c.card.answer = change
+                c.fm1_turn("K4", -1); c.pump(100)
+                c.fm1_tap("SEL"); c.fm1_tap("SAVE"); c.pump(9500)
+                self.assertFalse(c.card.writes, fault)
+                self.assertEqual(c.card.samples, initial)
+                self.assertEqual(c.card.projects[63][1], neighbor)
+                if fault!="source":
+                    self.assertEqual(c.card.projects[5][1], native)
+                self.assertFalse(c.card.session)
+                if fault=="no-safe-slot":
+                    self.assertEqual(c.fm1_value("songs_test_copy_result"), 3)
+                else:
+                    self.assertEqual(c.fm1_value("songs_test_title_state"), 3)
+                # The pack parser lease is gone; the editor/result may
+                # retain its one title page until the owner leaves Songs.
+                self.assertLessEqual(c.fm1_value("track_pages_used"), initial_pages+1)
+
+    def test_title_pack_guard_cancel_and_remote_save_while_reading(self):
+        c = self.c
+        self.title_pack_neighbor()
+        initial = dict(c.card.samples)
+        answer = c.card.answer
+        held = []
+        def hold_neighbor(msg):
+            replies = answer(msg)
+            if msg[:8]==FILES+[1] and msg[16:20]==[3,7,63,2] and not held:
+                held.extend(replies)
+                return []
+            return replies
+        c.card.answer = hold_neighbor
+        c.fm1_turn("K4", -1); c.pump(100); c.fm1_tap("SEL"); c.fm1_tap("SAVE")
+        c.pump(2200)
+        self.assertTrue(held, "pack guard must read neighbor before writing")
+        c._hub_in([0xaf,75,1]); c.pump(100)
+        self.assertFalse(c.card.writes, "remote Buddy SAVE cannot bypass the pack guard")
+        c.fm1_tap("HOME"); c.pump(300)
+        c.card.answer = answer
+        for reply in held: c._hub_in(reply)
+        c.pump(500)
+        self.assertFalse(c.card.writes)
+        self.assertEqual(c.card.samples, initial)
+        self.assertFalse(c.card.session)
+        self.assertEqual(c.fm1_value("songs_state"), 0)
+
     def test_native_title_saved_explicitly_and_cold_read(self):
         c = self.c
         native = self.title_fixture()
