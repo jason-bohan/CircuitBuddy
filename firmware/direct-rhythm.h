@@ -106,6 +106,7 @@ static void sb_pcm_read_byte(unsigned pos,uint8_t b);
 static int sb_pcm_read_done(void);
 static void sb_guide_pack_edge(void);
 static void sb_guide_project_edge(unsigned key,unsigned first_beacon);
+static unsigned so_load_key(unsigned key,unsigned first_beacon);   /* song-open.h: Load on Rhythm's own load */
 static int sb_guide_settings_done(unsigned pack);
 static void sb_direct_fail(void);
 static void sb_poll(void);
@@ -1183,7 +1184,7 @@ static int direct_event(uint32_t pkt){
         unsigned seen=direct.beacon,hold=direct.beacon_hold,base=direct.beacon_base;
         direct.beacon=(uint8_t)(v|128);direct.beacon_hold=direct.beacon_base=0;
         if(seen==direct.beacon || hold || (!seen && base==direct.beacon) || (!seen && direct.known_project && direct.project==(v&63)))return 1;
-        status=0xcf;key=v&63;beacon_edge=1;beacon_first=!seen;
+        status=0xcf;key=so_load_key(v&63,!seen);beacon_edge=1;beacon_first=!seen;
     }
     if(status==0xcf && key>=64){
         sb_guide_project_edge(key,beacon_first);cb_song_context_changed();

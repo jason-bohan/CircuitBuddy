@@ -46,6 +46,7 @@
  "tests/linked/test_hub_ring_pacing.py": 16,
  "tests/linked/test_hub_sdk_project_edge.py": 76,
  "tests/linked/test_hub_song_browser.py": 751,
+ "tests/linked/test_hub_song_load.py": 45,
  "tests/linked/test_hub_song_open.py": 78,
  "tests/linked/test_hub_split_record.py": 20,
  "tests/linked/test_hub_track2_bass_take.py": 30,

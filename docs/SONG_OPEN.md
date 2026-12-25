@@ -21,6 +21,25 @@ The FM-1 shows **Opening song**, then **Opening song - checking takes** while th
 
 A full match means every line on the result screen agrees: **Owner confirmed**, **Reported pack / slot match**, **Saved file CRC matches**, every sample slot the project plays has a sample file on the card (as Inspect listed it), and, if the optional K2 All scan ran, every native PCM, archive and take CRC matches. **Saved file CRC changed**, **Song file names differ**, any differing PCM, archive or take, or a reference that wasn't checked leads to **What differs** below instead.
 
+## Load on Rhythm
+
+Jason chose (2026-12-25) that Open brings back the Rhythm's own project too: its patterns, samples and mixer, not just the Buddy side. The stock Rhythm already loads a saved project when it receives a Program Change on channel 16: 0-63 loads that slot at once, 64-127 queues it ([Circuit Rhythm programmer's reference v5.2](https://fael-downloads-prod.focusrite.com/customer/prod/downloads/circuit_rhythm_programmer_s_reference_guide_v5_2.pdf)). It needs Program Change Rx on (Setup, Shift + Save, pad 29; on by default).
+
+On the guide's project step the owner now only has to pick the pack. The second line says **Or SEL: FM-1 loads it** and the footer **SEL Load on Rhythm**:
+
+1. SEL arms the load. The line turns to **Unsaved Rhythm edits lost: SEL** and the footer to **SEL Load now**, because loading a project drops whatever was not saved on the Rhythm, as any project change there does. Leaving the guide, a pack change, or the owner selecting the project by hand meanwhile drops the armed load (then SEL is **SEL Confirm**, as before, and nothing is reloaded).
+2. The second SEL sends the instant Program Change for the song's slot, once, while the Rhythm is stopped. The FM-1 first waits up to 1.5 s for a Buddy Grid `AF 67` value as the baseline, so the load can be told apart from the state before it.
+3. The request proves nothing by itself. The load counts only when the Rhythm reports it: an `AF 67` value whose load count moved (Buddy Grid open), or a low Program Change back from the Rhythm. Then the guide goes on as if the owner had confirmed: it re-reads the saved file, checks it, and ends on the result screen with **SEL Open** as above.
+4. With no report within 3 s the FM-1 says **No load seen - Program Change Rx?** and stays on the project step, where the owner can turn Rx on and try again, or select the project by hand.
+
+The pack is still the owner's: the stock Rhythm has no documented MIDI pack select. A song in another pack needs Shift + Projects on the Rhythm first, as the guide's pack step says. Nothing is written to the card.
+
+[`test_hub_song_load.py`](../tests/linked/test_hub_song_load.py) runs this on the compiled hub with the shipped Buddy Grid module and the stand-in's Program Change Rx model: the Rhythm plays slot 2 in pack A, the owner picks pack B, and two SELs send exactly one `CF 05`; the stand-in loads it, Buddy Grid's load count confirms it, the guide matches and SEL Open restores B's rack, parts and take, with no transport or write. An echoed Program Change also confirms; with Rx off nothing loads and the guide stays on the project step without a recheck; selecting by hand while armed drops the armed load and sends nothing.
+
+    python -B -m unittest discover -s tests/linked -p test_hub_song_load.py
+
+Whether the stock 7474 obeys the Program Change, and whether it echoes it, is being checked on the Renode bench; bench row 1.57b covers hardware.
+
 ## What differs
 
 When the result isn't a full match, the footer says **SEL What differs** instead. SEL (or EDIT) replaces the result lines with a list of what didn't match, from the guide's own recheck:
@@ -40,7 +59,7 @@ Up to four lines show, then **+N more**. The last line suggests the fix: **Put t
 
 ## What it doesn't do
 
-- It sends nothing to the Rhythm: no Program Change, Start, Stop or card write. The project change is still the owner's, on the Rhythm, as the guide describes.
+- Open itself sends nothing to the Rhythm: no Program Change, Start, Stop or card write. The only Program Change is the guide's **Load on Rhythm** above, after the owner's two SELs; otherwise the project change is the owner's, on the Rhythm, as the guide describes.
 - It is not an applied-state proof. The result screen keeps **Whole restore unverified**: the native project's own contents (patterns, mixer, FX) are whatever the Rhythm loaded.
 - It is the existing recall path, run now instead of later. That path keeps its guards: stopped transport (a Start before the read waits until Stop, then the Open finishes), the bound pack and project (a new applied notice or pack change before the read ends the Open with **Project changed - song not opened**), CRC and the backup generation.
 - If no recall is waiting (the project was already recalled and nothing changed since), Open keeps the parts in RAM, including unsaved edits, and says **Song open - parts kept**.

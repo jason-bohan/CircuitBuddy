@@ -84,6 +84,14 @@ class RhythmStandin:
         self.rows = {}               # native pattern rows by track, as last written
         self.ends = {}               # native pattern end step by track (31: two bars); 15 if unset
         self.received = []          # channel messages the bridge sent the Rhythm
+        # Stock Program Change Rx (Setup pad 29, on by default): channel 16 Program
+        # Change 0-63 loads that project at once (Novation's programmer's reference).
+        # program_change_echo: also send it back, as Program Change Tx might.
+        self.program_change_rx, self.program_change_echo = True, False
+        # The Renode 7474 bench (2026-12-25) saw the load count move on every Program
+        # Change but the slot word only on some: False keeps the slot word as it was.
+        self.load_moves_slot = True
+        self.slot = None
         self.start()
 
     def apply_project(self, slot):
@@ -91,6 +99,7 @@ class RhythmStandin:
         (docs/LINKED_ROUTE_TESTS.md). A same-slot reload counts as a new load."""
         a, b, c, ctrl, obj = 0x20010000, 0x20010040, 0x20010080, 0x20010100, 0x20010200
         self.applies += 1
+        self.slot = slot
         w = lambda at, *words: self.cpu.mem_write(at, struct.pack(f"<{len(words)}I", *words))
         w(DISP_PTR, a)
         w(a, b)
@@ -190,6 +199,9 @@ class RhythmStandin:
         msg = list(msg)
         if msg[0] != 0xF0:
             self.received.append(msg)
+            if msg[0] == 0xCF and len(msg) > 1 and msg[1] < 64 and self.program_change_rx:
+                self.apply_project(msg[1] if self.load_moves_slot or self.slot is None else self.slot)
+                return [[0xCF, msg[1]]] if self.program_change_echo else []
             return []
         return sdk_answer(self, msg, self.channels, self.pack)
 
