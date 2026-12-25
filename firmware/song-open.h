@@ -10,8 +10,10 @@
  * checked: rack, parts, kit layout, then the CRC-bound takes that follow
  * it (hub-library.h).
  *
- * It is not a new loader and not an applied-state proof. Nothing is sent
- * to the Rhythm (no Program Change, transport or write); the recall keeps
+ * It is not a new loader and not an applied-state proof. Open itself
+ * sends nothing to the Rhythm (no Program Change, transport or write; the
+ * guide's Load on Rhythm, at the end of this file, is the only Program
+ * Change, after two owner SELs); the recall keeps
  * its own guards (stopped transport, bound pack/project, CRC, backup).
  * If no recall is waiting, the parts in RAM already belong to this
  * project (or are the player's own edits), and Open keeps them.
@@ -21,17 +23,17 @@
  * PRESETS turn would (buddy-play-direct.h), instead of waiting for one.
  * Song opened then waits for those knobs. */
 
-static struct { uint8_t pending, pack, project, diff, differs, parts, knobs; uint32_t knobs_until; } so_open;   /* pending: 1 parts, 2 takes, 3 Buddy Play knobs; diff: the What differs view; differs: items an Open anyway accepted; parts 3: kept */
+static struct { uint8_t pending, pack, project, diff, differs, parts, knobs, load, load_slot, load_same, load_base; uint32_t knobs_until, load_until; } so_open;   /* pending: 1 parts, 2 takes, 3 Buddy Play knobs; diff: the What differs view; differs: items an Open anyway accepted; parts 3: kept; load: SO_LOAD_* */
 
-/* Leaving Songs, a context change or a new guide drops the open list,
- * so it can never arm the next guide's first SEL. */
+/* Leaving Songs, a context change or a new guide drops the open list
+ * and any load request, so neither can arm the next guide's first SEL. */
 /* Previous version (SM5 #1014, docs/SONG_OPEN.md): each project keeps two
  * Parts generations, and Open reads the newest. On a clean guide result EDIT
  * picks the older one instead (pick), and SEL asks once more before it
  * replaces the parts in RAM (armed). open: the recall in flight is for it,
  * so hpf_list_done reads the older generation with no fall back to the newest. */
 static uint8_t so_prev_pick, so_prev_armed, so_prev_open;
-static void so_open_forget(void){so_open.diff=0;so_prev_pick=so_prev_armed=0;}
+static void so_open_forget(void){so_open.diff=0;so_open.load=0;so_prev_pick=so_prev_armed=0;}
 /* Native sample references Inspect could not back with a sample file:
  * a slot with no file on the card (state 1), or one whose name is a
  * Parts/Knobs archive or other non-audio file (state 3). The Rhythm
@@ -299,4 +301,125 @@ static void so_guide_footer(const struct sb_state *s,struct song_native_deps *d,
         song_list_footer(so_prev_pick?"EDIT Newest":left,so_prev_pick?(so_prev_armed?"SEL Replace parts":"SEL Open previous"):"SEL Open",so_prev_pick?P_WARN:P_MINT);
     else if(s->phase==SB_READY && so_diff_count(d,g))song_list_footer(left,"SEL What differs",P_WARN);
     else song_list_footer(left,"Open blocked",P_WARN);
+}
+/* ---- Load the saved project on the Rhythm (#1016 native restore) ----
+ * Jason chose (2026-12-25) that Open brings back the Rhythm's own
+ * project too. The stock Rhythm loads a saved project when it receives a
+ * Program Change on channel 16: 0-63 loads that slot at once, 64-127
+ * queues it (Novation's Circuit Rhythm programmer's reference v5.2;
+ * needs Program Change Rx, Setup pad 29, on by default). The Program
+ * Change names only a slot, never a pack, and there is no stock MIDI
+ * pack select: the pack is the owner's.
+ *
+ * On the guide's project step SEL arms the load and warns that unsaved
+ * Rhythm edits are lost (a load discards them, as any project change on
+ * the Rhythm does). A second SEL:
+ *  1. waits (briefly) for a Buddy Grid AF 67 value as the baseline;
+ *  2. asks the Rhythm for its settings, and sends nothing unless that
+ *     fresh reply names the guide's pack (the owner may have changed
+ *     packs on the Rhythm since the pack step, unseen: Pacdot's review);
+ *  3. sends the instant Program Change for the song's slot at once.
+ * The request itself proves nothing. On the Renode 7474 (2026-12-25)
+ * the load count moved for every Program Change, also for loads the
+ * Rhythm rejected, while the stock slot word moved only when a load
+ * succeeded, and the Rhythm sent no Program Change back. So the only
+ * proof is an AF 67 value that changed from the baseline and names the
+ * song's slot. Then the guide goes on as if the owner had confirmed: the
+ * saved file is re-read and checked, and the result offers SEL Open.
+ * A reload of the slot the baseline already named can't be told from a
+ * rejected request, so it is never confirmed here: the owner checks the
+ * Rhythm and presses SEL Confirm. Without Buddy Grid nothing confirms.
+ * Nothing is written. */
+enum { SO_LOAD_ARMED=1, SO_LOAD_BASELINE, SO_LOAD_PACK, SO_LOAD_SENT };
+#define SO_LOAD_BASELINE_MS 1500u   /* Buddy Grid repeats AF 67 about once a second */
+#define SO_LOAD_PROOF_MS 3000u
+static int so_load_step(const struct sb_state *s,const struct sb_manual_guide *g){
+    return s && g && g->stage==SG_PROJECT &&
+        (s->phase==SB_READY || (so_open.load==SO_LOAD_PACK && (s->phase==SB_WAIT || s->phase==SB_READING)));
+}
+static unsigned so_guide_seen(const struct sb_manual_guide *g){return g->reported_slot|(g->queued?128u:0u);}
+/* Step 2: the Rhythm's settings, through the guide's own read. */
+static void so_load_check_pack(struct sb_state *s){
+    so_open.load=SO_LOAD_PACK;
+    s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();
+}
+/* SEL on the project step while the owner hasn't selected the target. */
+static int so_load_input(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g,uint32_t push){
+    if(!(push&(1u<<B_SEL)) || !so_load_step(s,g))return 0;
+    if(so_open.load>=SO_LOAD_BASELINE)return 1;                    /* already on its way */
+    if(!so_open.load && g->reported_slot==d->project && !g->queued)return 0;   /* SEL Confirm */
+    if(d->project>=64 || g->queued){direct_status("Wait for the queued project");return 1;}
+    if(!sb_stopped()){direct_status("Stop the Rhythm first");return 1;}
+    if(direct.job!=DR_IDLE || direct.kit_pending || direct.wanted || hpf_busy() || ks_saving() || rs_busy()){
+        g->busy=1;app_redraw();return 1;
+    }
+    g->busy=0;
+    if(!so_open.load){   /* remember what the guide showed: any new notice drops the arm */
+        so_open.load=SO_LOAD_ARMED;so_open.load_slot=(uint8_t)so_guide_seen(g);
+        app_redraw();return 1;
+    }
+    direct_status("Loading project on Rhythm");
+    if(direct.beacon){so_load_check_pack(s);sb_poll();return 1;}
+    so_open.load=SO_LOAD_BASELINE;so_open.load_until=plat_ms()+SO_LOAD_BASELINE_MS;
+    app_redraw();return 1;
+}
+/* Step 3, from the guide's settings reply (sb_guide_settings_done).
+ * Returns 1 when the reply was this load's. */
+static int so_load_settings(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g,unsigned pack){
+    if(so_open.load!=SO_LOAD_PACK || g->stage!=SG_PROJECT)return 0;
+    sb_end_read();s->phase=SB_READY;app_redraw();
+    if(pack!=d->pack || g->queued || so_guide_seen(g)!=so_open.load_slot || !direct.connected || !sb_stopped() ||
+       !plat_midi_out_room(TO_USB)){
+        so_open.load=0;direct_status(pack!=d->pack?"Pack changed - nothing loaded":"Not loaded - SEL to retry");
+        return 1;
+    }
+    so_open.load_base=direct.beacon;
+    so_open.load_same=!direct.beacon || (direct.beacon&63u)==d->project;   /* nothing to tell it by */
+    plat_midi_send(0x0cu|(0xcfu<<8)|((unsigned)d->project<<16),TO_USB);
+    so_open.load=SO_LOAD_SENT;so_open.load_until=plat_ms()+SO_LOAD_PROOF_MS;
+    return 1;
+}
+/* Each frame from sb_poll. */
+static void so_load_poll(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g){
+    if(!so_open.load)return;
+    if(!so_load_step(s,g) || !direct.connected){so_open.load=0;return;}
+    if(so_open.load==SO_LOAD_ARMED){
+        /* A new project notice meanwhile (the owner loading it by hand,
+           or anything else) drops the arm: the warning was about the
+           state shown then. On the target, SEL is SEL Confirm, no reload. */
+        if(so_guide_seen(g)!=so_open.load_slot){so_open.load=0;app_redraw();}
+        return;
+    }
+    const int late=(int32_t)(plat_ms()-so_open.load_until)>=0;
+    if(so_open.load==SO_LOAD_BASELINE){
+        if(direct.beacon || late)so_load_check_pack(s);
+        return;
+    }
+    if(so_open.load!=SO_LOAD_SENT)return;
+    const int proven=direct.beacon && direct.beacon!=so_open.load_base && (direct.beacon&63u)==d->project;
+    if(proven && g->reported_slot==d->project && !g->queued && direct.known_project && direct.project==d->project){
+        if(so_open.load_same){so_open.load=0;direct_status("Reload sent - check Rhythm, SEL");app_redraw();return;}   /* SEL Confirm */
+        if(direct.job!=DR_IDLE || direct.kit_pending || hpf_busy() || ks_saving() || rs_busy()){
+            /* Another read is finishing: wait, or leave SEL Confirm. */
+            if(late){so_open.load=0;direct_status("Project loaded - SEL Confirm");app_redraw();}
+            return;
+        }
+        so_open.load=0;
+        direct_status("Project loaded on Rhythm");
+        g->stage=SG_RECHECK;s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();
+        return;
+    }
+    if(late){so_open.load=0;direct_status("No load seen - Program Change Rx?");app_redraw();}
+}
+/* The project step's guidance while a load is armed or on its way:
+ * returns the second line, or 0 for the guide's own. */
+static const char *so_load_line(uint16_t *ink){
+    if(so_open.load==SO_LOAD_ARMED){*ink=P_WARN;return "Unsaved Rhythm edits lost: SEL";}
+    if(so_open.load){*ink=P_TEXT;return "Loading on Rhythm...";}
+    return 0;
+}
+static const char *so_load_footer(const struct song_native_deps *d,const struct sb_manual_guide *g){
+    if(so_open.load==SO_LOAD_ARMED)return "SEL Load now";
+    if(so_open.load)return "Loading";
+    return d->project<64 && !g->queued?"SEL Load on Rhythm":0;
 }

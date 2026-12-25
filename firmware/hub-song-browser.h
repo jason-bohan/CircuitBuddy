@@ -175,6 +175,8 @@ static void sb_direct_fail(void){
     }
     sb_failed(d?(sb_guide(d)?11:d->check_state==1?10:9):0);}
 static void so_open_forget(void);   /* song-open.h: What differs belongs to one guide */
+static void so_load_poll(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g);   /* song-open.h: Load on Rhythm */
+static int so_load_settings(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g,unsigned pack);
 static void sb_context_changed(void){
     struct sb_state *s=sb();
     so_open_forget();
@@ -365,6 +367,7 @@ static void sb_poll(void){
     }
     if(!sb_stopped()){sb_failed(sb_stop_error());return;}
     if(cb_song_recording_busy()){sb_failed(4);return;}
+    if(title_d)so_load_poll(s,title_d,sb_guide(title_d));
     if(s->phase==SB_READING){
         if(!sb_job())sb_failed(3);
         return;
@@ -572,6 +575,7 @@ static int sb_guide_settings_done(unsigned pack){
         }else sb_save_stage(s,g,initial?SG_SAVE_BASE_DIR:SG_SAVE_POST_DIR);
         return 1;
     }
+    if(so_load_settings(s,d,g,pack))return 1;   /* Load on Rhythm: the pack check before the send */
     if(g->stage==SG_PACK){
         g->observed_pack=(uint8_t)pack;g->reported_slot=255;g->queued=g->busy=0;
         g->stage=pack==d->pack?SG_PROJECT:SG_PACK;
@@ -610,6 +614,7 @@ static void sb_save_begin(struct sb_state *s,struct song_native_deps *d){
 static void sb_guide_input(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g,uint32_t push,int k3){
     if(k3<0){sb_context_changed();return;}
     if((push&(1u<<B_SEL)) && so_open_from_guide(s,d,g))return;
+    if(so_load_input(s,d,g,push))return;   /* SEL Load on Rhythm (#1016) */
     if(so_diff_input(d,g,push))return;
     if(g->stage==SG_SAVE_MATCH && (push&(1u<<B_SAVE))){
         s->copy=1;sc_arm(d->pack,d->project,g->save.target);app_redraw();return;
@@ -1505,15 +1510,17 @@ static void sb_guide_physical(const struct song_native_deps *d,const struct sb_m
     }else{
         first="No Shift or PLAY in Projects";
         if(g->busy)second="Busy - SEL retry";
+        else if(so_load_line(&ink))second=so_load_line(&ink);
         else if(g->queued){second="Queued: wait, do not confirm";ink=P_WARN;}
-        else if(g->reported_slot==255)second="Await new project notice";
+        else if(g->reported_slot==255)second="Or SEL: FM-1 loads it";
         else{
             panel_value(line,"Reported ",g->reported_slot+1u,reported?": check steady white":": wrong project");
             second=line;ink=reported?P_MINT:P_WARN;
         }
     }
     cv_text(12,0,&FONT_XS,first,P_TEXT);cv_text(12,12,&FONT_XS,second,ink);cv_blit(0,184);
-    song_list_footer(pack?"SEL Check pack":reported?"SEL Confirm":"Await selection","Open blocked",P_WARN);
+    const char *load=pack || (reported && !so_open.load)?0:so_load_footer(d,g);
+    song_list_footer(pack?"SEL Check pack":load?load:reported?"SEL Confirm":"Await selection","Open blocked",P_WARN);
 }
 static void sb_save_detail(const struct sb_state *s,const struct song_native_deps *d,const struct sb_manual_guide *g){
     const struct song_native_save_check *v=&g->save;
