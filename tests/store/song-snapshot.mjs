@@ -10,7 +10,8 @@ import {fileURLToPath} from "node:url";
 import {SONG_FEATURES,rebuildSongIndex} from "../../web/song-manifest.js";
 import {deriveSongDependencyDraft,observeSongFiles} from "../../web/song-file-evidence.js";
 import {encodeSongManifest,createSongCommitMarker,observeSongPublication} from "../../web/song-publication.js";
-import {observeRetainedSong,retainCopiedSong,draftCopiedSong} from "../../tools/song_snapshot.mjs";
+import {observeRetainedSong,retainCopiedSong,draftCopiedSong,duplicateCopiedSong} from "../../tools/song_snapshot.mjs";
+import {decodeSongTitleRecord} from "../../web/song-title-record.js";
 import {verifyRetainedSongSnapshot,createSongSaveTransaction} from "../../web/song-save-transaction.js";
 
 const cli=fileURLToPath(new URL("../../tools/song_snapshot.mjs",import.meta.url));
@@ -570,6 +571,93 @@ test("duplicate preflight refuses occupied or orphan destination, full PCM, ambi
   }
 });
 
+function titleMarker(native,project,title="Old song"){
+  const body=Buffer.alloc(80);body.write("CBN1");
+  body.set([1,4,project-1,title.length],4);body.writeUInt32LE(crc32(native),8);
+  body.write(title,12);body.writeUInt32LE(crc32(body.subarray(0,76)),76);
+  return metadataWave("cbnm",body);
+}
+function missingNeighbor(f){
+  const neighbor=Buffer.from(f.native);
+  neighbor.fill(0,0x28cec,0x28cec+8);neighbor[0x2e4+5]=1;
+  // Inactive step bytes do not reserve slots; 2 remains usable.
+  neighbor[0x2e4+8+5]=2;
+  writeFileSync(join(f.pack,"Sessions","10_Neighbor.ncs"),neighbor);
+  return neighbor;
+}
+test("offline song copy refuses an orphan title that would bind to the new native bytes",()=>{
+  for(const command of ["duplicate-copy","duplicate-pack-copy"]){
+    for(const name of ["18_CB Title 09-0001.wav","18_cb title 09-bogus.wav"]){
+      const f=duplicateFixture();try{
+        const native=Buffer.from(f.native);native[0x28cec]=0;native[0x2e4+5]=0;
+        const marker=titleMarker(native,9);
+        assert.equal(decodeSongTitleRecord(marker,native,4,8),"Old song");
+        const path=join(f.pcm,name);writeFileSync(path,marker);
+        const r=run(command,f.pack,f.expected,f.proposal,f.dest);
+        assert.notEqual(r.status,0,r.stdout);assert.match(r.stderr,/orphan archives/);
+        assert.equal(existsSync(f.dest),false);
+        assert.deepEqual(readFileSync(path),marker);assert.deepEqual(readFileSync(f.nativePath),f.native);
+      }finally{rmSync(f.root,{recursive:true,force:true});}
+    }
+  }
+});
+test("offline copies preserve missing native base and active Flip slots in neighboring projects",()=>{
+  for(const command of ["duplicate-copy","duplicate-pack-copy"]){
+    const f=duplicateFixture();try{
+      const neighbor=missingNeighbor(f);
+      const marker=titleMarker(f.native,6,"Original");writeFileSync(join(f.pcm,"18_CB Title 06-0001.wav"),marker);
+      const r=run(command,f.pack,f.expected,f.proposal,f.dest);assert.equal(r.status,0,r.stderr);
+      const {candidate}=JSON.parse(r.stdout);
+      assert.equal(candidate.files.find(x=>x.kind==="take").locator.slot,2);
+      assert.equal(candidate.files.find(x=>x.kind==="cbpt").locator.slot,3);
+      assert.equal(candidate.files.find(x=>x.kind==="cbks").locator.slot,5);
+      assert.deepEqual(readFileSync(join(f.pack,"Sessions","10_Neighbor.ncs")),neighbor);
+      assert.deepEqual(readFileSync(join(f.pcm,"18_CB Title 06-0001.wav")),marker);
+      if(command==="duplicate-pack-copy"){
+        assert.deepEqual(readFileSync(join(f.dest,"Sessions","10_Neighbor.ncs")),neighbor);
+        assert.deepEqual(readFileSync(join(f.dest,"PCM","18_CB Title 06-0001.wav")),marker);
+      }
+      assert.ok(readdirSync(join(f.dest,"PCM")).every(name=>!/^(00|01)_/.test(name)));
+    }finally{rmSync(f.root,{recursive:true,force:true});}
+  }
+});
+test("offline copy refuses unsupported neighbor reference evidence or exhausted safe capacity before output",()=>{
+  for(const fault of ["unknown-base","unknown-flip","bad-format","full"]){
+    const f=duplicateFixture();try{
+      const neighbor=missingNeighbor(f),path=join(f.pack,"Sessions","10_Neighbor.ncs");
+      if(fault==="unknown-base")neighbor[0x28cec]=128;
+      if(fault==="unknown-flip")neighbor[0x2e4+5]=128;
+      if(fault==="bad-format")neighbor[8]=2;
+      writeFileSync(path,neighbor);
+      if(fault==="full"){
+        const used=new Set(readdirSync(f.pcm).map(name=>Number(name.split("_")[0])));
+        for(let i=3;i<128;i++)if(!used.has(i))writeFileSync(join(f.pcm,String(i).padStart(2,"0")+"_Occupied.wav"),f.sample);
+      }
+      const before=readdirSync(f.pcm);
+      const r=run("duplicate-pack-copy",f.pack,f.expected,f.proposal,f.dest);
+      assert.notEqual(r.status,0,r.stdout);assert.equal(existsSync(f.dest),false);
+      assert.deepEqual(readFileSync(path),neighbor);assert.deepEqual(readdirSync(f.pcm),before);
+    }finally{rmSync(f.root,{recursive:true,force:true});}
+  }
+});
+
+test("offline dependency-subset copy refuses success when a neighboring native file changes during readback",async()=>{
+  const f=duplicateFixture();let done=false,changed=false;
+  try{
+    const neighbor=missingNeighbor(f),path=join(f.pack,"Sessions","10_Neighbor.ncs");
+    // The actual output is created synchronously before asynchronous SHA
+    // readback. Edit only a disposable unrelated source project at that edge.
+    const poll=()=>{
+      if(done)return;
+      if(!existsSync(f.dest)){setImmediate(poll);return;}
+      neighbor[0x28cec]=2;writeFileSync(path,neighbor);changed=true;
+    };
+    setImmediate(poll);
+    await assert.rejects(duplicateCopiedSong(f.source,f.proposed,f.pack,f.dest),/Native sample reference evidence changed during copy/);
+    assert.equal(changed,true);assert.deepEqual(readFileSync(path),neighbor);
+    assert.deepEqual(readFileSync(f.nativePath),f.native);
+  }finally{done=true;rmSync(f.root,{recursive:true,force:true});}
+});
 test("whole copied-pack Save As keeps every original file and folder plus independent song",()=>{
   const f=duplicateFixture();try{
     mkdirSync(join(f.pack,"GridFx"));mkdirSync(join(f.pack,"Meta","Empty"),{recursive:true});
@@ -675,6 +763,26 @@ test("recover retained previous revision into independent slots without replacin
   }finally{rmSync(f.root,{recursive:true,force:true});}
 });
 
+test("previous-version recovery also reserves neighbor references and refuses orphan title family",()=>{
+  for(const orphan of [false,true]){
+    const f=previousVersionFixture();try{
+      const neighbor=missingNeighbor(f),path=join(f.pack,"Sessions","10_Neighbor.ncs");
+      if(orphan)writeFileSync(join(f.pcm,"18_CB Title 09-0001.wav"),titleMarker(f.native,9));
+      const r=recoverPrevious(f);
+      if(orphan){
+        assert.notEqual(r.status,0,r.stdout);assert.match(r.stderr,/orphan archives/);
+        assert.equal(existsSync(f.dest),false);
+      }else{
+        assert.equal(r.status,0,r.stderr);
+        assert.ok(readdirSync(join(f.dest,"PCM")).every(name=>!/^(00|01)_/.test(name)));
+        assert.deepEqual(readFileSync(join(f.dest,"Sessions","10_Neighbor.ncs")),neighbor);
+      }
+      assert.deepEqual(readFileSync(path),neighbor);
+      assert.equal(run("verify",f.expected,f.snapshot).status,0);
+      assert.deepEqual(readFileSync(f.nativePath),f.changedNative);
+    }finally{rmSync(f.root,{recursive:true,force:true});}
+  }
+});
 test("retained recovery refuses wrong revisions, damaged data, unsafe or full destination without changing current",()=>{
   for(const change of [
     f=>writeFileSync(f.currentPath,encodeSongManifest({...f.current,revision:1})),
