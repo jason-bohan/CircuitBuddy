@@ -10,9 +10,14 @@ simulator, run in WSL on a copy of the sources (build output and the 357 MB buil
 folder are not copied). Exit code 0 only if every suite passed.
 
 --shard K/N runs part K of N: every part builds the host simulator, and the Python suites are
-split by their last measured run time (tools/check_times.json; a suite not listed counts as
-1 s), so the parts take about as long as each other. Part 1 also runs the docs link check,
-the Node suites and the C tests. All N parts together run exactly what a plain run does.
+split by their last measured run time (tools/check_times.json, refreshed from a CI run with
+tools/update_check_times.py; a suite not listed counts as 60 s in tests/linked, 1 s elsewhere),
+so the parts take about as long as each other. A suite longer than PIECE_SECONDS runs as pieces
+in different parts: piece k of M is every M-th of its test ids, sorted, so the pieces together
+are the whole suite. Part 1 also runs the docs link check, the Node suites and the C tests. All
+N parts together run exactly what a plain run does.
+
+    python tools/check_all.py --piece tests/linked/test_x.py 2/5   # one piece of one suite
 """
 import io
 import json
@@ -29,6 +34,7 @@ SHARD, SHARDS = 1, 1
 if "--shard" in sys.argv:
     SHARD, SHARDS = (int(x) for x in sys.argv[sys.argv.index("--shard") + 1].split("/"))
     assert 1 <= SHARD <= SHARDS, "--shard K/N needs 1 <= K <= N"
+PIECE_SECONDS = 150
 results = []
 
 
@@ -76,11 +82,14 @@ if [ "${QUICK:-0}" = 1 ]; then exit $fail; fi
 step "host simulator build"
 if python3 platform/fm1-base/tools/build.py firmware --host >./cb_build.log 2>&1; then echo PASS; else echo FAIL; tail -20 ./cb_build.log; exit 1; fi
 for t in ${CB_TESTS:-$(find tests -name 'test_*.py' | sort)}; do
-  case "$t" in *test_project_store.py|none) continue;; esac
+  case "$t" in *test_project_store.py|*test_project_store.py::*|none) continue;; esac
   if { [ "$t" = tests/rhythm/test_rhythm_grid_native.py ] || [ "$t" = tests/store/test_rhythm_grid.py ]; } && ! python3 -c 'import unicorn' 2>/dev/null; then
     step "$t"; echo "SKIP (needs: pip install unicorn)"; continue
   fi
-  cc_test "$t" env PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python3 -B -m unittest discover -s "$(dirname "$t")" -p "$(basename "$t")"
+  case "$t" in
+    *::*) cc_test "$t" env PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python3 -B tools/check_all.py --piece "${t%%::*}" "${t##*::}";;
+    *) cc_test "$t" env PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python3 -B -m unittest discover -s "$(dirname "$t")" -p "$(basename "$t")";;
+  esac
 done
 exit $fail
 """
@@ -95,15 +104,48 @@ def shard_tests(shard=None, shards=None):
     if shards == 1:
         return None
     seconds = json.loads((ROOT / "tools/check_times.json").read_text())
-    tests = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").rglob("test_*.py"))
+    items = {}
+    for path in sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").rglob("test_*.py")):
+        took = seconds.get(path, 60 if path.startswith("tests/linked/") else 1)
+        pieces = -(-int(took) // PIECE_SECONDS)
+        if pieces < 2:
+            items[path] = took
+        else:
+            for k in range(1, pieces + 1):
+                items[f"{path}::{k}/{pieces}"] = took / pieces + 20   # each piece builds its own host
     parts = [[] for _ in range(shards)]
     load = [0.0] * shards
     load[0] = 75.0   # part 1 also runs docs links, Node and C (about 75 s on the hosted runner)
-    for test in sorted(tests, key=lambda t: (-seconds.get(t, 1), t)):
+    for item in sorted(items, key=lambda t: (-items[t], t)):
         i = load.index(min(load))
-        parts[i].append(test)
-        load[i] += seconds.get(test, 1)
+        parts[i].append(item)
+        load[i] += items[item]
     return sorted(parts[shard - 1])
+
+
+def piece_ids(path, k, m):
+    """The test ids of piece k of m of the suite at `path` (every m-th id, sorted)."""
+    import unittest
+    path = ROOT / path
+    suite = unittest.defaultTestLoader.discover(str(path.parent), pattern=path.name, top_level_dir=str(path.parent))
+
+    def flat(s):
+        for t in s:
+            yield from (flat(t) if isinstance(t, unittest.TestSuite) else [t])
+    tests = sorted(flat(suite), key=lambda t: t.id())
+    return tests[k - 1::m]
+
+
+def run_piece(path, piece):
+    import unittest
+    k, m = (int(x) for x in piece.split("/"))
+    # As under `python -m unittest` from the repo root: the root, not tools/, leads the import path
+    # (suites import tools.rhythm_card and the like).
+    sys.path[0] = str(ROOT)
+    tests = piece_ids(path, k, m)
+    print(f"piece {k} of {m} of {path}: {len(tests)} tests", flush=True)
+    result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(tests))
+    return 0 if result.wasSuccessful() else 1
 
 
 def linux_suites():
@@ -145,6 +187,9 @@ def docs_links():
 
 
 if __name__ == "__main__":
+    if "--piece" in sys.argv:
+        at = sys.argv.index("--piece")
+        sys.exit(run_piece(sys.argv[at + 1], sys.argv[at + 2]))
     if SHARD == 1:
         docs_links()
         node_suites()
