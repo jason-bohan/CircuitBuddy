@@ -6,7 +6,10 @@ Part of [SM7 #1016](https://github.com/jason-bohan/CircuitBuddy/issues/1016) and
 
 The FM-1's [manual guide](SONG_SELECTION.md#native-fm-1-guide-for-a-legacy-saved-project) walks the player through choosing a saved project on the Rhythm by hand and ends on a result screen. Before this, the screen always said **Open blocked**: the player left Songs and then had to bring a Buddy track (Tracks 2-8) or the Kit to the front before the Buddy rack, parts and takes for that project came back.
 
-Now, when the result is a full match, the footer says **SEL Open**. SEL leaves Songs and recalls, at once and for exactly the pack and project the guide checked:
+Now, when the result is a full match, the footer says **SEL Open**.
+
+![The guide's result screen with every line matching and SEL Open in the footer](song-open-match.png)
+ SEL leaves Songs and recalls, at once and for exactly the pack and project the guide checked:
 
 - the Buddy rack (each Tracks 2-8 engine and its patch),
 - the recorded parts (Verse and Fill) and the kit layout,
