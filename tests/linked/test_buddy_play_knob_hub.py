@@ -62,6 +62,73 @@ class BuddyPlayKnobHub(unittest.TestCase):
             self.assertNotEqual(c.fm1_value("cb_band_hash"),text_hash("Knobs saved to Rhythm"))
         return data[54] & 127
 
+    def test_final_settings_gates_saved_status(self):
+        for fault in ("none", "clock", "timeout"):
+            with self.subTest(fault=fault):
+                c = self.rig()
+                answer = c.card.answer
+                held = []
+                read = []
+
+                def hold(msg, answer=answer, c=c, read=read, held=held):
+                    replies = answer(msg)
+                    if c.card.written and len(msg) >= 20 and msg[7] == 1 and msg[19] == 2:
+                        read.append(True)
+                    if read and msg == [240, 0, 32, 41, 1, 99, 73, 247]:
+                        held.extend(c.rhythm.receive(msg) if replies is None else replies)
+                        return []
+                    return replies
+
+                c.card.answer = hold
+                c.fm1_tap("SAVE")
+                for _ in range(700):
+                    c.pump(10)
+                    if held:
+                        break
+                self.assertTrue(held, c.hub_log_text(20))
+                self.assertNotEqual(c.fm1_value("cb_band_hash"), text_hash("Knobs saved to Rhythm"))
+                self.assertEqual(len(c.card.written), 1)
+                if fault == "clock":
+                    c._hub_in([0xfa]); c._hub_in([0xfc]); c.pump(50)
+                elif fault == "timeout":
+                    c.pump(4500)
+                for reply in held:
+                    c._hub_in(reply)
+                c.pump(100)
+                self.assertEqual(c.fm1_value("direct_job"), 0)
+                expected = "Knobs saved to Rhythm" if fault == "none" else "Knob SAVE not verified"
+                self.assertEqual(c.fm1_value("cb_band_hash"), text_hash(expected))
+                self.assertEqual(len(c.card.written), 1)
+                self.assertFalse(c.card.session)
+                c.close()
+
+    def test_silent_pack_switch_during_saved_readback(self):
+        c = self.rig()
+        before = dict(c.card.samples)
+        answer = c.card.answer
+        switched = []
+
+        def switch(msg):
+            replies = answer(msg)
+            if c.card.written and len(msg) >= 20 and msg[7] == 1 and msg[19] == 2:
+                # Old addressed pack stays readable after the actual active pack changes.
+                c.rhythm.pack = c.card.pack + 1
+                switched.append(True)
+            return replies
+
+        c.card.answer = switch
+        c.fm1_tap("SAVE")
+        for _ in range(700):
+            c.pump(10)
+            if switched and c.fm1_value("direct_job") == 0:
+                break
+        self.assertTrue(switched)
+        self.assertEqual(len(c.card.written), 1)
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertEqual(c.fm1_value("cb_band_hash"), text_hash("Knob SAVE not verified"))
+        self.assertEqual({k: c.card.samples[k] for k in before}, before)
+        self.assertFalse(c.card.session)
+
     def test_knobs_save_and_fresh_host_restores(self):
         c = self.rig()
         original = dict(c.card.samples)

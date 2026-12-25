@@ -42,7 +42,7 @@ static int ks_newer(unsigned a,unsigned b){
     return d && d<5000u;
 }
 enum { KS_BEGIN, KS_HEADER, KS_STREAM, KS_BLOCK, KS_CRC, KS_NAME, KS_CONFIRM_SETTINGS, KS_CONFIRM_LIST,
-       KS_SAVE_SETTINGS, KS_SAVE_LIST, KS_WRITE_SETTINGS };
+       KS_SAVE_SETTINGS, KS_SAVE_LIST, KS_WRITE_SETTINGS, KS_FINAL_SETTINGS };
 #define KS_CONFIRM 2u
 static int ks_busy(void){return direct.job>=DR_KNOB_READ;}
 /* SAVE preflight, transfer and its backup check/queued retry are deliberate
@@ -125,15 +125,23 @@ static void ks_stop_save(void);
    not fall back to another backup or keep a queued write after Start/clock. */
 static void ks_unverified(void){
     bp_store_drop_snapshot();
-    bp_ks.verify=bp_ks.retry=0;
+    bp_ks.verify=bp_ks.retry=0;bp_ks.phase=KS_BEGIN;
     direct_end();direct.quiet=plat_ms()+250;
     direct_status("Knob SAVE not verified");cb_dirty=1;
 }
 static int bp_store_settings_pending(void){
     return (bp_ks.verify==KS_CONFIRM && bp_ks.phase==KS_CONFIRM_SETTINGS) ||
-        bp_ks.phase==KS_SAVE_SETTINGS || bp_ks.phase==KS_WRITE_SETTINGS;
+        bp_ks.phase==KS_SAVE_SETTINGS || bp_ks.phase==KS_WRITE_SETTINGS ||
+        bp_ks.phase==KS_FINAL_SETTINGS;
 }
 static void bp_store_settings_done(void){
+    if(bp_ks.phase==KS_FINAL_SETTINGS){
+        /* Pack retirement can clear verify before this settings callback. */
+        if(bp_ks.verify!=KS_CONFIRM || !ks_same_project() || lib_playing()){ks_unverified();return;}
+        bp_ks.verify=bp_ks.retry=0;bp_ks.phase=KS_BEGIN;
+        direct_end();direct.quiet=plat_ms()+250;
+        direct_status("Knobs saved to Rhythm");cb_dirty=1;return;
+    }
     if(!ks_same_project()){
         if(bp_ks.verify==KS_CONFIRM)ks_unverified();
         else {bp_store_drop_snapshot();direct_end();direct.quiet=plat_ms()+250;direct_status("Reload the Rhythm project to save");}
@@ -145,7 +153,7 @@ static void bp_store_settings_done(void){
     direct_begin(DR_KNOB_LIST);
 }
 static void ks_stop_save(void){
-    if(bp_ks.verify==KS_CONFIRM){ks_unverified();return;}
+    if(bp_ks.verify==KS_CONFIRM || bp_ks.phase==KS_FINAL_SETTINGS){ks_unverified();return;}
     bp_store_drop_snapshot();bp_ks.verify=bp_ks.retry=0;
     if(direct.job==DR_KNOB_LIST || direct.job==DR_KNOB_READ || direct.job==DR_KNOB_WRITE)direct_end();
     direct.quiet=plat_ms()+250;
@@ -220,9 +228,8 @@ static int bp_store_read_done(void){
         if(!ks_same_project() || lib_playing() || bp_ks.bad || bp_ks.readgen!=bp_ks.newgen ||
            bp_ks.out_len!=direct.declared || bp_ks.crc!=direct.crc ||
            bp_ks.size!=8u+KS_ROW*bp_ks.rows){ks_unverified();return 1;}
-        bp_ks.verify=bp_ks.retry=0;
-        direct_end();direct.quiet=plat_ms()+250;
-        direct_status("Knobs saved to Rhythm");cb_dirty=1;return 1;
+        bp_ks.phase=KS_FINAL_SETTINGS;
+        direct_begin(DR_KNOB_LIST);return 1;
     }
     if(bp_ks.bad || bp_ks.size!=8u+KS_ROW*bp_ks.rows || 44u+bp_ks.size>direct.declared ||
        bp_ks.readgen!=bp_ks.gen[bp_ks.tried])return 0;
@@ -428,10 +435,11 @@ static void bp_store_poll(void){
         bp_store_drop_snapshot();bp_ks.verify=bp_ks.retry=0;
         direct_status("Knob SAVE cancelled");cb_dirty=1;
     }
-    if(bp_ks.verify==KS_CONFIRM && direct.job!=DR_KNOB_LIST && direct.job!=DR_KNOB_READ){
+    if((bp_ks.verify==KS_CONFIRM || bp_ks.phase==KS_FINAL_SETTINGS) &&
+       direct.job!=DR_KNOB_LIST && direct.job!=DR_KNOB_READ){
         /* A different direct job retired the confirmation. Do not claim
            success or end that other job, and never queue another write. */
-        bp_ks.verify=bp_ks.retry=0;
+        bp_ks.verify=bp_ks.retry=0;bp_ks.phase=KS_BEGIN;
         direct_status("Knob SAVE not verified");cb_dirty=1;
     }
     if(bp_store_clock_gate())return;
@@ -466,7 +474,7 @@ static void bp_store_poll(void){
     }
 }
 static void bp_store_failed(enum direct_job job){
-    if(bp_ks.verify==KS_CONFIRM){ks_unverified();return;}
+    if(bp_ks.verify==KS_CONFIRM || bp_ks.phase==KS_FINAL_SETTINGS){ks_unverified();return;}
     if(job==DR_KNOB_READ){
         if(bp_ks.loaded==2){bp_store_drop_snapshot();return;}  /* old read cannot become ready */
         if(bp_ks.verify){
