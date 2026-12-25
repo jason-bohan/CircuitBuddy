@@ -9,6 +9,7 @@ enum { SG_SAVE_ARM=10, SG_SAVE_PACK, SG_SAVE_BASE_DIR, SG_SAVE_BASE_SOURCE,
        SG_SAVE_BASE_PCM, SG_SAVE_POST_PCM };
 struct song_native_save_check {
     uint8_t target,old_mask,mask,reason,expected,rows,last,occupied[8];
+    uint8_t duplicate;   /* Duplicate: an unedited save into the destination, so its bytes must equal the source's */
     uint8_t baseline_rows,dir_crc[4],baseline_dir[4],mask_crc[4],baseline_masks[4];
     uint16_t masks;
 };
