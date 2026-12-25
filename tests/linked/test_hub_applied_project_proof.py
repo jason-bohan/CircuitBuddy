@@ -1,7 +1,7 @@
 """#1015 on the test hub: how far Buddy Grid's applied-project beacon (AF 67, #1048) can be
 trusted. It names the slot the Rhythm has loaded and flips bit 6 on every load, but it
 carries no pack and no card identity. These cases check the FM-1 against a pack switch,
-a switch the load counter doesn't see, a quick replaced load, a Program Change that
+a switch the load counter doesn't see (stays unknown), a quick replaced load, a Program Change that
 disagrees with the beacon and a different card behind the same pack number
 (docs/RHYTHM_APPLIED_PROJECT.md, docs/LINKED_ROUTE_TESTS.md). The stand-in only lays out
 stock RAM; none of this is physical proof of what a 7474 does."""
@@ -97,14 +97,11 @@ class HubAppliedProjectProof(unittest.TestCase):
         self.assertNotIn((3, 7, 5), c.card.reads[before:])
         self.assertEqual(c.fm1_value("direct_view"), 1)
 
-    @unittest.expectedFailure
     def test_pack_switch_the_load_count_misses_is_not_an_applied_project(self):
-        """FINDING (#1015): if a pack switch leaves the stock slot and Arrhythmia's load
-        count as they were (untested on hardware: bench row 1.56), the beacon value is the
-        one the FM-1 saw before the switch. That is no evidence of a load in the new pack,
-        but the pack change clears the FM-1's last beacon, so the same value is taken as a
-        fresh applied notice for pack 8. Truthful behaviour: stay unknown until a value
-        changes (or a Program Change) after the pack change."""
+        """If a pack switch leaves the stock slot and Arrhythmia's load count as they were
+        (untested on hardware: bench row 1.56), the beacon value is the one the FM-1 had at
+        its last pack check. That is no evidence of a load in the new pack: the project
+        stays unknown until a value changes or a Program Change arrives."""
         c = self.c
         self.a_known_by_beacon()
         mark = len(c.hub_log)
