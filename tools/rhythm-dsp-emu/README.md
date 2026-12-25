@@ -28,7 +28,7 @@ python tools/rhythm-renode/dsp_trace.py extract build/rhythm-renode/dsp-trace-1/
 #    -> core0-boot.u24, core1-boot.u24 (24-bit big-endian words) and core0-frames.txt ("<us> <c|d> <word>")
 
 # 2. Build against a dsp56300 checkout that has the SHI (2026-09 or later), with patches/*.patch applied
-#    (git -C /path/to/dsp56300 apply patches/0001-...patch):
+#    (git -C /path/to/dsp56300 apply patches/0001-...patch, then 0002):
 cmake -S tools/rhythm-dsp-emu -B build/rhythm-dsp -G Ninja -DCMAKE_BUILD_TYPE=Release -DDSP56300_SOURCE=/path/to/dsp56300
 cmake --build build/rhythm-dsp --target rhythm-dsp
 
@@ -44,6 +44,14 @@ the SR directly. The interpreter keeps N, U and E pending until the SR is read, 
 closed core 0's master gain at a random moment (in notes8, 13.19 s after the boot) and the output went silent for
 good. The patch settles the pending flags before the vector runs and adds the interpreter test
 `longInterruptKeepsCcr`.
+
+`patches/0002-memory-write-hook.patch` adds `DSP::writeHook`, called after every X, Y or P write that goes through
+`memWrite` or `memWriteP`, which instructions and DMA both use. The harness hooks each core's writes to the shared
+RAM (030000-037FFF, and external memory with `--share-ext`) and copies them to the other core after the step. Before,
+it predicted them from each instruction's disassembly, which misses DMA, REP loops and modulo-wrapped addresses; those
+words reached the other core only at the next 1 ms window sync, up to 1 ms late (about 3% of core 0's shared writes,
+mostly its voice areas at X:0x030430-0x0304AF and X:0x030750-0x03078F). That delay made core 1 miss a voice start now
+and then: in `cc7tracks`, track 7's note after track 4's controls was silent. The window sync stays as a backstop.
 
 `extract` also writes `core0-boot-times.txt` and `core1-boot-times.txt`, the trace time of every boot word. The
 harness finds them next to the `.u24` file (or takes `--boot-times`), and then keeps every time the trace's own: the

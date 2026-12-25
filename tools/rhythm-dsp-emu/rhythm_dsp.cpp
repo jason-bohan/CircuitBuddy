@@ -247,6 +247,15 @@ namespace
 		struct WriteStat { uint64_t count = 0, nonzero = 0; int lo = 0, hi = 0; };
 		std::map<TWord, WriteStat> yWrites[2];   // every Y peripheral write by core
 		std::vector<uint32_t> yTx[2];            // (low address byte << 24) | value, for ESAI_1/ESAI_3 transmit registers
+		std::function<double()> now; double logFrom = 0, logTo = -1; std::vector<std::string> log;   // --snap-out: ICC writes in the snap window
+		void note(int c, TWord addr, TWord v, TWord old)
+		{
+			if(logTo < 0 || !now || log.size() >= 200000) return;
+			const double t = now();
+			if(t < logFrom || t > logTo) return;
+			std::ostringstream w; w << "ICC " << static_cast<uint64_t>(t) << " c" << c << std::hex << " " << addr << " " << old << " -> " << v;
+			log.push_back(w.str());
+		}
 
 		TWord read(int c, TWord addr)
 		{
@@ -275,11 +284,11 @@ namespace
 			++writes[c][addr - ICPR2];
 			switch(addr)
 			{
-				case ICDR1: icdr1[c] = v; nmi[c] = true; if(dsp[o]) dsp[o]->injectInterrupt(0x2A); break;
-				case ICDR3: icdr3[c] = v; mif[c] = true; if(mie[c] && dsp[o]) dsp[o]->injectInterrupt(0x2C); break;
+				case ICDR1: note(c, addr, v, icdr1[c]); icdr1[c] = v; nmi[c] = true; if(dsp[o]) dsp[o]->injectInterrupt(0x2A); break;
+				case ICDR3: note(c, addr, v, icdr3[c]); icdr3[c] = v; mif[c] = true; if(mie[c] && dsp[o]) dsp[o]->injectInterrupt(0x2C); break;
 				case ICCR3: mie[c] = v & 1; break;
 				case ICAR3: if(v & 2) ack[c] = false; break;
-				case ICPR2: icpr2[c] = v; break;
+				case ICPR2: if(v != icpr2[c]) note(c, addr, v, icpr2[c]); icpr2[c] = v; break;
 				default: break;
 			}
 		}
@@ -1003,8 +1012,10 @@ int main(int argc, char** argv)
 			}
 		};
 		// ... and copy them to the other core once it has run
-		auto flushShared = [&sharedRef](Memory& from, Mirror& m, DSP& to, OperandDecoder& toDec)
+		bool mirroring = false;   // the harness itself is copying shared words: the write hooks ignore those
+		auto flushShared = [&sharedRef, &mirroring](Memory& from, Mirror& m, DSP& to, OperandDecoder& toDec)
 		{
+			mirroring = true;
 			for(const TWord a : m.pending)
 			{
 				const TWord v = from.get(MemArea_P, a);
@@ -1013,7 +1024,20 @@ int main(int argc, char** argv)
 				++m.words;
 			}
 			m.pending.clear();
+			mirroring = false;
 		};
+		// Every write either core makes into the shared window (instructions, REP loops, modulo addressing and DMA
+		// alike) goes to the other core after the step, instead of waiting for the next window sync
+		if(c1)
+		{
+			auto hook = [&](Mirror& m) { return [&m, &mirroring, &shareExt, &memWords](EMemArea, TWord a)
+			{
+				if(mirroring) return;
+				if((a >= 0x30000 && a < 0x38000) || (shareExt && a >= OperandDecoder::ExtShared && a < memWords)) m.pending.push_back(a);
+			}; };
+			dsp.writeHook = hook(mirror0);
+			c1->dsp.writeHook = hook(mirror1);
+		}
 		if(c1)
 		{
 			c1->periphX.setExecCallback([&]() -> uint32_t
@@ -1046,16 +1070,28 @@ int main(int argc, char** argv)
 		};
 		auto syncWindow = [&]()
 		{
+			mirroring = true;
 			if(shareExt && windowSyncs % 200 == 0) syncExt();
 			++windowSyncs;
 			for(TWord i = 0; i < 0x8000; ++i)
 			{
 				const TWord a = 0x30000 + i, v0 = memory.get(MemArea_P, a), v1 = c1->memory.get(MemArea_P, a);
 				if(v0 == v1) { sharedRef[i] = v0; continue; }
-				if(v0 != sharedRef[i]) { c1->dsp.memWriteP(a, v0); c1->decoder.forget(a); sharedRef[i] = v0; }
+				const bool to1 = v0 != sharedRef[i];
+				if(icc.logTo >= 0 && icc.log.size() < 200000)
+				{
+					const double t = traceNow();
+					if(t >= icc.logFrom && t <= icc.logTo)
+					{
+						std::ostringstream w; w << "MISS " << static_cast<uint64_t>(t) << (to1 ? " c0" : " c1") << " " << hex6(a) << " " << hex6(sharedRef[i]) << " -> " << hex6(to1 ? v0 : v1);
+						icc.log.push_back(w.str());
+					}
+				}
+				if(to1) { c1->dsp.memWriteP(a, v0); c1->decoder.forget(a); sharedRef[i] = v0; }
 				else { dsp.memWriteP(a, v1); decoder0.forget(a); sharedRef[i] = v1; }
 				++windowWords;
 			}
+			mirroring = false;
 		};
 		uint64_t nextSync = 0;
 		struct Peek { EMemArea area; char name; TWord addr, count; std::vector<TWord> last, atFirst; uint64_t changes = 0; bool watch = false; };
@@ -1142,7 +1178,7 @@ int main(int argc, char** argv)
 			snaps.push_back(sn);
 		}
 		std::ofstream snapOut;
-		if(!snaps.empty() && !snapOutPath.empty()) snapOut.open(snapOutPath);
+		if(!snaps.empty() && !snapOutPath.empty()) { snapOut.open(snapOutPath); icc.now = traceNow; icc.logFrom = snapFromUs; icc.logTo = snapToUs; }
 		auto snapSample = [&]()
 		{
 			const double nowUs = tStart + dsp.getInstructionCounter() / mips;
@@ -1818,6 +1854,7 @@ int main(int argc, char** argv)
 				}
 				o << "DUMP " << an << ":" << hex6(addr) << " n " << n << " nonzero " << nonzero << "\n";
 			}
+			if(snapOut.is_open()) for(const auto& w : icc.log) snapOut << w << "\n";
 			for(const auto& w : watchLog) o << w << "\n";
 			for(const auto& w : c1AtLog) o << w << "\n";
 			if(watchDropped) o << "WATCH dropped " << watchDropped << "\n";
