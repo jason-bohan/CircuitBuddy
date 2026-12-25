@@ -129,6 +129,25 @@ a pack/project, reads PCM audio, writes or restores anything.
    only. It cannot select a destination, perform Save As or Duplicate,
    or verify a whole-song save.
 
+### Keep the name after editing a saved pattern
+
+When the native project bytes change, its old title disappears from saved
+title search. A different song could have replaced it in the same slot.
+
+1. Stop playback. Open **HOME + SEQ**, turn **K2 left** for native names
+   and select the current saved project by pack and slot.
+2. Press **SEL** then **EDIT Inspect**. If the previous title is intact
+   but belongs to different native bytes, turn **K4 left** at **Rebind**.
+3. Review the old name and destination. If this is a replacement project,
+   press **HOME** to cancel. For your edited song, keep or edit the name
+   and press **SAVE Rebind title**. Wait for **Song title saved**.
+4. Reopen Songs and turn **K2 right** to search by the confirmed name.
+   On the bridge, rescan with **Include verified Buddy titles** enabled.
+
+Each confirmation uses one free, unreferenced PCM slot and keeps the
+earlier title file. It does not back up the native pattern or restore the
+previous project. If no safe slot is available, use the native caption.
+
 Owner bench: while stopped, browse two packs containing duplicate project
 names and a pack with more than four projects. Check that K1 shows the
 actual named packs (including empty packs) and that exact location labels

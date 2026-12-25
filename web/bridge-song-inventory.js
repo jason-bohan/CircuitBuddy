@@ -58,12 +58,15 @@ export function bridgeSongInventory({access,canScan=()=>true,onInvalidated=()=>{
         const candidates=locators.filter(title=>title.project===project.id);
         const row={pack:pack.id,packName:pack.name,project:project.id,name:project.name,nativeName:project.name,
           titleState:candidates.length?"unverified":"native"};
-        if(candidates.length===1&&candidates[0].valid){
-          const marker=await fetchRhythmSample(access,pack.id,candidates[0].slot,{...options,allowShortFile:true,maximumSize:SONG_TITLE_BYTES});
+        // Only the head of an unbroken, unique title history may bind.
+        candidates.sort((a,b)=>a.generation-b.generation);
+        if(candidates.length&&candidates.every((entry,i)=>entry.valid&&entry.generation===i+1)){
+          const latest=candidates.at(-1);
+          const marker=await fetchRhythmSample(access,pack.id,latest.slot,{...options,allowShortFile:true,maximumSize:SONG_TITLE_BYTES});
           check();
           const native=await fetchRhythmProject(access,pack.id,project.id,{...options,maximumSize:NATIVE_PROJECT_BYTES});
           check();
-          const title=decodeSongTitleRecord(marker,native,pack.id,project.id);
+          const title=decodeSongTitleRecord(marker,native,pack.id,project.id,latest.generation);
           if(title!==null){row.name=title;row.titleState="verified";}
         }
         songs.push(row);

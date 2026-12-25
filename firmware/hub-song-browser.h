@@ -25,7 +25,7 @@ struct sb_manual_guide {
     struct song_native_save_check save;
 };
 _Static_assert(sizeof(struct sb_manual_guide)<=TRACK_BLOCK*2,"manual guide fits one pool page");
-struct sb_pack_label { uint8_t id; char name[103]; uint8_t row_pack[4],title_crc[4][4]; };
+struct sb_pack_label { uint8_t id; char name[103]; uint8_t row_pack[4],title_crc[4][4],generation[128]; };
 _Static_assert(sizeof(struct sb_pack_label)<=TRACK_BLOCK*2,"pack label fits one pool page");
 static uint16_t sb_page=HP_NONE;
 /* One temporary page per pack, never a full library cache. 255=absent;
@@ -33,7 +33,9 @@ static uint16_t sb_page=HP_NONE;
  * not a current applied project or a verified whole-song revision. */
 enum { SL_PCM=1,SL_PROJECTS,SL_MARKER,SL_NATIVE,SL_RECHECK,SL_PROJECT_RECHECK };
 struct sb_title_list {
-    struct st_observer observer;
+    /* During the PCM listing the observer page holds the owning project
+       per slot. Collapse to one verified locator per project before reads. */
+    union { struct st_observer observer; uint8_t owner[128]; };
     uint8_t slot[64],present[8],header[12],stage,project,dir_crc[4],again_crc[4],project_crc[4],project_again[4];
 };
 _Static_assert(sizeof(struct sb_title_list)<=TRACK_BLOCK*2,"title list fits one pool page");
@@ -52,7 +54,7 @@ struct sb_title_guard {
 };
 struct sb_title_work { struct st_observer title; struct sb_title_guard guard; };
 _Static_assert(sizeof(struct sb_title_work)<=TRACK_BLOCK*2,"title and pack guard fit one page");
-static struct { uint16_t page,scratch;uint8_t slot,count,state; } sb_title_ctx={HP_NONE,HP_NONE,255,0,ST_NONE};
+static struct { uint16_t page,scratch;uint8_t state; struct st_history history; } sb_title_ctx={.page=HP_NONE,.scratch=HP_NONE};
 static int sb_guard_active(void){return sb_title_ctx.state>=ST_GUARD_LIST && sb_title_ctx.state<=ST_GUARD_RELIST;}
 static struct sb_title_guard *sb_guard(void){
     return sb_title_ctx.page==HP_NONE?0:&((struct sb_title_work *)track_pcm[sb_title_ctx.page])->guard;
@@ -87,7 +89,7 @@ static unsigned sb_slot(void){
     if(list)return direct.job==DR_SONG_PCM_READ?list->slot[list->project]:list->project;
     struct song_native_deps *d=sb_deps(sb());struct sb_manual_guide *g=sb_guide(d);
     if(g && (g->stage==SG_SAVE_POST_DEST || (sb()->copy && sc_armed() && sb_title_ctx.state==ST_RECHECK)))return g->save.target;
-    return d?(direct.job==DR_SONG_PCM_READ?(sb_title_ctx.state==ST_READING?sb_title_ctx.slot:d->check_slot):d->project):255;
+    return d?(direct.job==DR_SONG_PCM_READ?(sb_title_ctx.state==ST_READING?sb_title_ctx.history.slot:d->check_slot):d->project):255;
 }
 static void sb_check_release(struct song_native_deps *d){
     if(d && d->check_page!=HP_NONE){hp_give(d->check_page);d->check_page=HP_NONE;}
@@ -345,7 +347,7 @@ static void sb_poll(void){
             return;
         }
         s->copy=1;
-        if(!t || !guard || !guard->sealed || !sc_title_start(title_d->pack,title_d->project,title_d->native_crc,guard->refs,guard->dir_crc,guard->total,t->title,t->record.body[7])){
+        if(!t || !guard || !guard->sealed || !sc_title_start(title_d->pack,title_d->project,title_d->native_crc,guard->refs,guard->dir_crc,guard->total,t,&sb_title_ctx.history)){
             s->copy=0;sb_guard_refuse(s,"Title writer unavailable");return;
         }
         s->phase=SB_READY;app_redraw();return;
@@ -412,7 +414,7 @@ static void sb_native_byte(unsigned pos,uint8_t b){
     if(!(pos&16383u))app_redraw();
 }
 static void sb_pcm_begin(struct sb_state *s,struct song_native_deps *d){
-    sb_title_release(d);sb_title_ctx.count=0;sb_title_ctx.slot=255;
+    sb_title_release(d);memset(&sb_title_ctx.history,0,sizeof sb_title_ctx.history);
     sb_check_release(d);sb_scan_release(d);sb_take_release(d);d->take_error=0;d->scan_mode=d->scan_error=0;d->check_state=0;d->focus=0;d->ready=0;d->pcm_count=255;d->pcm_rows=d->pcm_last=0;
     memset(d->listed,0,sizeof d->listed);memset(d->reserved,0,sizeof d->reserved);
     memset(d->names,0,sizeof d->names);
@@ -488,7 +490,7 @@ static int sb_native_done(void){
         struct st_observer *o=&list->observer;
         uint8_t crc[4];for(unsigned i=0;i<4;i++)crc[i]=(uint8_t)(~direct.crc>>(8*i));
         if(!memcmp(list->header,"RUSE",4) && direct_le32(list->header+4)==CB_RUSE_PROJECT_SIZE &&
-           direct_le32(list->header+8)==1 && st_finish(o,ST_SIZE,s->pack,list->project,crc) &&
+           direct_le32(list->header+8)==1 && st_finish(o,ST_SIZE,s->pack,list->project,crc,sb_label(s)->generation[list->project]) &&
            sb_match(s->query,(const uint8_t *)o->title,o->record.body[7])){
             unsigned rank=s->total++,first=s->page*4u;
             if(rank>=first && rank<first+4u){
@@ -545,7 +547,7 @@ static void sb_native_begin(struct sb_state *s){
     else {sb_check_release(sb_deps(s));sb_scan_release(sb_deps(s));sb_guide_release(sb_deps(s));sb_take_release(sb_deps(s));sb_title_release(sb_deps(s));}
     struct song_native_deps *d=sb_deps(s);
     if(!d){s->error=8;app_redraw();return;}
-    s->error=0;memset(d,0,sizeof *d);d->check_page=d->scan_page=d->guide_page=d->take_page=HP_NONE;sb_title_ctx.page=HP_NONE;sb_title_ctx.slot=255;sb_title_ctx.count=0;sb_title_ctx.state=ST_NONE;
+    s->error=0;memset(d,0,sizeof *d);d->check_page=d->scan_page=d->guide_page=d->take_page=HP_NONE;sb_title_ctx.page=HP_NONE;memset(&sb_title_ctx.history,0,sizeof sb_title_ctx.history);sb_title_ctx.state=ST_NONE;
     d->pack=(uint8_t)sb_row_pack(s,index);d->project=s->id[index];
     s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();sb_poll();
 }
@@ -722,7 +724,7 @@ static int sb_pcm_read_done(void){
         /* First check structure/embedded CRC against its own claimed binding;
          * the subsequent complete native read is what verifies that binding. */
         struct st_observer *o=&list->observer;
-        unsigned valid=st_finish(o,direct.declared,s->pack,list->project,o->record.body+8);
+        unsigned valid=st_finish(o,direct.declared,s->pack,list->project,o->record.body+8,sb_label(s)->generation[list->project]);
         sb_end_read();
         if(valid)sb_list_wait(s,SL_NATIVE);
         else{list->project++;sb_list_next(s);}
@@ -730,7 +732,10 @@ static int sb_pcm_read_done(void){
     }
     if(s && d && sb_title_ctx.state==ST_READING && s->phase==SB_READING && sb_stopped()){
         struct st_observer *t=sb_title(d);
-        unsigned valid=t && st_finish(t,direct.declared,d->pack,d->project,d->native_crc);
+        /* A structurally intact older title may be offered for explicit
+           review. It is never a verified label for different native bytes. */
+        unsigned intact=t && st_finish(t,direct.declared,d->pack,d->project,t->record.body+8,sb_title_ctx.history.latest);
+        unsigned valid=intact && !memcmp(t->record.body+8,d->native_crc,4);
         if(valid && s->named && memcmp(sb_label(s)->title_crc[s->cursor%4u],t->record.body+ST_CORE,4))valid=0;
         sb_title_ctx.state=valid?ST_VERIFY_NATIVE:ST_BAD;
         sb_end_read();s->phase=sb_title_ctx.state==ST_VERIFY_NATIVE?SB_WAIT:SB_READY;
@@ -840,11 +845,7 @@ static void sb_pcm_directory(struct sb_state *s,const uint8_t *h,unsigned n){
         }
         if(!g){
             unsigned marker=st_locator(slot,h+11,end-11,d->project);
-            if(marker){
-                sb_title_ctx.count++;
-                if(marker==1 && sb_title_ctx.count==1)sb_title_ctx.slot=(uint8_t)slot;
-                else sb_title_ctx.slot=255;
-            }
+            if(marker)st_add(&sb_title_ctx.history,slot,marker);
             unsigned bit=1u<<(slot%8);
             d->listed[slot/8]|=(uint8_t)bit;
             if(archive || (ref && lib_state_name(h+11,end-11)))d->reserved[slot/8]|=(uint8_t)bit;
@@ -884,8 +885,8 @@ static void sb_pcm_directory(struct sb_state *s,const uint8_t *h,unsigned n){
         for(unsigned slot=0;slot<128;slot++)
             if(sb_native_ref(d,slot) && snd_pcm_state(d,slot)!=2)complete=0;
         if(!complete){sb_take_release(d);d->take_error=0;}
-        if(sb_title_ctx.count){
-            if(sb_title_ctx.count==1 && sb_title_ctx.slot<128 && (sb_title_ctx.page=hp_lease())!=HP_NONE){
+        if(sb_title_ctx.history.count || sb_title_ctx.history.bad){
+            if(st_complete(&sb_title_ctx.history) && (sb_title_ctx.page=hp_lease())!=HP_NONE){
                 memset(sb_title(d),0,sizeof(struct sb_title_work));sb_title_ctx.state=ST_READING;
                 s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();return;
             }
@@ -938,7 +939,11 @@ static void sb_list_pcm_directory(struct sb_state *s,struct sb_title_list *list,
         sb_directory_row(list->stage==SL_PCM?list->dir_crc:list->again_crc,id,h+11,end-11);
         if(list->stage==SL_PCM)for(unsigned project=0;project<64;project++){
             unsigned match=st_locator(id,h+11,end-11,project);
-            if(match)list->slot[project]=match==1 && list->slot[project]==255?(uint8_t)id:254;
+            if(match){
+                list->owner[id]=(uint8_t)(project+1);
+                sb_label(s)->generation[id]=(uint8_t)match;
+                break;
+            }
         }
     }else return;
     direct.deadline=plat_ms()+4000;
@@ -949,7 +954,18 @@ static void sb_list_pcm_directory(struct sb_state *s,struct sb_title_list *list,
         list->stage=SL_PROJECT_RECHECK;sb_begin_dir(s,3,s->pack);return;
     }
     unsigned candidates=0;
-    for(unsigned i=0;i<64;i++)if(list->slot[i]<128)candidates++;
+    uint8_t latest[64]={0};
+    for(unsigned project=0;project<64;project++){
+        struct st_history history={0};
+        for(unsigned slot=0;slot<128;slot++)
+            if(list->owner[slot]==project+1)st_add(&history,slot,sb_label(s)->generation[slot]);
+        if(history.count && st_complete(&history)){
+            list->slot[project]=history.slot;
+            latest[project]=history.latest;
+            candidates++;
+        }
+    }
+    memcpy(sb_label(s)->generation,latest,sizeof latest);
     if(!candidates){sb_projects_done(s);return;}
     list->stage=SL_PROJECTS;sb_begin_dir(s,3,s->pack);
 }
@@ -1074,13 +1090,19 @@ static void sb_filter_begin(struct sb_state *s){
     if(song_name_begin(&e,1,SONG_NAME_SAVE,s->query,len)!=SONG_NAME_OK){sb_filter_release(s);return;}
     s->draft_all=s->all;memcpy(track_pcm[s->filter_page],&e,sizeof e);app_redraw();
 }
+static int sb_rebind(const struct sb_state *s,const struct song_native_deps *d){
+    const struct st_observer *t=sb_title(d);
+    return !s->named && sb_title_ctx.state==ST_BAD && t && t->valid &&
+        sb_title_ctx.history.latest<128 && memcmp(t->record.body+8,d->native_crc,4);
+}
 static void sb_title_begin(struct sb_state *s,struct song_native_deps *d){
-    if(sb_title_ctx.count || !d->pack || d->unknown_flips || !sb_save_binding(d,d->project) || cb_song_recording_busy()){
-        direct_status("Title unavailable - active empty binding required");return;
+    const struct st_observer *old=sb_rebind(s,d)?sb_title(d):0;
+    if((!old && (sb_title_ctx.history.count || sb_title_ctx.history.bad)) || !d->pack || d->unknown_flips || !sb_save_binding(d,d->project) || cb_song_recording_busy()){
+        direct_status("Title unavailable - inspect active project");return;
     }
     if((s->filter_page=hp_lease())==HP_NONE){direct_status("Track RAM full");return;}
     struct song_name_editor e={0};
-    if(song_name_begin(&e,1,SONG_NAME_SAVE,"",0)!=SONG_NAME_OK){sb_filter_release(s);return;}
+    if(song_name_begin(&e,1,SONG_NAME_SAVE,old?(const char *)old->record.body+12:"",old?old->record.body[7]:0)!=SONG_NAME_OK){sb_filter_release(s);return;}
     s->title_edit=1;memcpy(track_pcm[s->filter_page],&e,sizeof e);app_redraw();
 }
 static void sb_guard_begin(struct sb_state *s){
@@ -1116,10 +1138,15 @@ static void sb_title_input(struct sb_state *s,uint32_t push,int sel,int k1,int k
             e.cursor=e.length=song_draft.length;
         }
     }else if((push&(1u<<B_SAVE)) && song_name_valid(e.text,e.length,1)){
-        sb_filter_release(s);sb_title_release(d);
-        sb_title_ctx.page=hp_lease();struct st_observer *t=sb_title(d);
+        sb_filter_release(s);
+        struct st_observer *t=sb_title(d);
+        if(!sb_title_ctx.history.count){
+            sb_title_release(d);sb_title_ctx.page=hp_lease();t=sb_title(d);
+            if(t)memset(t,0,sizeof *t);
+        }
         if(!t){sb_title_ctx.state=ST_BAD;app_redraw();return;}
-        memset(t,0,sizeof *t);memcpy(t->title,e.text,e.length+1u);t->record.body[7]=e.length;
+        /* Keep the prior record intact for the pre-write byte comparison. */
+        memcpy(t->title,e.text,e.length+1u);
         sb_guard_begin(s);return;
     }
     if(push || sel || k1 || k2){memcpy(track_pcm[s->filter_page],&e,sizeof e);app_redraw();}
@@ -1161,7 +1188,8 @@ static void sb_named_header(const struct sb_state *s,const char *right,uint16_t 
 static void sb_filter_frame(const struct sb_state *s){
     struct song_name_editor e;memcpy(&e,track_pcm[s->filter_page],sizeof e);
     char left[24];panel_value(left,"",(s->title_edit?SONG_NAME_MAX_BYTES:SB_QUERY_MAX)-e.length," bytes left");
-    panel_header("SONGS",s->title_edit?"Title":"Search",P_MINT,left);
+    const int rebind=s->title_edit && sb_title_ctx.history.count;
+    panel_header("SONGS",rebind?"Rebind":s->title_edit?"Title":"Search",P_MINT,left);
     if(!s->title_edit)sb_named_header(s,left,P_MINT);
     cv_begin(240,7,C_BLACK);cv_blit(0,18);song_panel_title(&e);
     cv_begin(240,32,C_BLACK);
@@ -1169,7 +1197,13 @@ static void sb_filter_frame(const struct sb_state *s){
     static const char *const banks[]={"ABC","abc","123","Symbols"};
     cv_text(232-text_w(&FONT_XS,banks[e.bank]),0,&FONT_XS,banks[e.bank],P_SKY);
     cv_text(130,0,&FONT_XS,"K2 Bank",P_GRAY);
-    if(s->title_edit)cv_text(8,16,&FONT_XS,
+    if(rebind){
+        const struct song_native_deps *d=sb_deps(s);
+        char location[36];
+        panel_value(location,"Changed: pack ",d->pack+1u," / slot ");
+        cb_number(d->project+1u,location+panel_len(location));
+        cv_text(8,16,&FONT_XS,location,P_WARN);
+    }else if(s->title_edit)cv_text(8,16,&FONT_XS,
         !e.length && song_draft.length?"EDIT Use RAM draft":"Name saved native project",P_MINT);
     else{
         cv_text(8,16,&FONT_XS,"K3 Scope",P_GRAY);
@@ -1191,7 +1225,7 @@ static void sb_filter_frame(const struct sb_state *s){
     cv_blit(0,171);cv_begin(240,34,C_BLACK);
     unsigned valid=!s->title_edit || song_name_valid(e.text,e.length,1);
     cv_rect(8,0,224,28,valid?P_MINT:P_STAGE);
-    const char *save=s->title_edit?(valid?"SAVE Write title":"Enter a name"):e.length?"SAVE Apply filter":"SAVE All names";
+    const char *save=s->title_edit?(valid?(rebind?"SAVE Rebind title":"SAVE Write title"):"Enter a name"):e.length?"SAVE Apply filter":"SAVE All names";
     cv_text(120-text_w(&FONT_B,save)/2,4,&FONT_B,save,valid?C_BLACK:P_GRAY);cv_blit(0,206);
 }
 static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
@@ -1632,8 +1666,15 @@ static void sb_native_detail(const struct sb_state *s){
         }
         cv_blit(0,88+i*24);
     }
-    song_list_footer(s->named && sb_title_ctx.state!=ST_VALID?(s->phase==SB_READY?"Title changed / EDIT":"Checking title"):sb_title_ctx.state==ST_BAD?"Title unverified":sb_title_ctx.state==ST_VALID?"Saved title (native)":d->ready && d->check_state!=1?(d->pack==direct.pack && d->project==direct.project && direct.known_project?"K4 left Name":"K1 Row SEL Check"):"SEQ Cancel",
-        d->ready && (!s->named || sb_title_ctx.state==ST_VALID) && d->pack==direct.pack && d->project==direct.project && direct.known_project?"SAVE Buddy":"Open blocked",P_WARN);
+    const int active=d->pack==direct.pack && d->project==direct.project && direct.known_project;
+    const int stale=s->named && sb_title_ctx.state!=ST_VALID;
+    const char *action="SEQ Cancel";
+    if(stale)action=s->phase==SB_READY?"Title changed / EDIT":"Checking title";
+    else if(sb_rebind(s,d) && sb_save_binding(d,d->project))action="K4 left Rebind";
+    else if(sb_title_ctx.state==ST_BAD)action="Title unverified";
+    else if(sb_title_ctx.state==ST_VALID)action="Saved title (native)";
+    else if(d->ready && d->check_state!=1)action=active?"K4 left Name":"K1 Row SEL Check";
+    song_list_footer(action,d->ready && !stale && active?"SAVE Buddy":"Open blocked",P_WARN);
 }
 static int sb_frame(void){
     struct sb_state *s=sb();

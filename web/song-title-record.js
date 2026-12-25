@@ -1,4 +1,4 @@
-// Read the FM-1's bounded CBN1 title record, matching song-title-record.h.
+// Read the FM-1's bounded CBN1/CBN2 title record, matching song-title-record.h.
 // This verifies only the saved title/native-file binding, not the whole song.
 export const SONG_TITLE_BYTES=4932;
 export const NATIVE_PROJECT_BYTES=169092;
@@ -19,10 +19,11 @@ export function songTitleLocator(row){
   const m=/^(?:(\d+)_)?CB Title (\d{2})(.*)$/i.exec(row.name);
   if(!m||+m[2]<1||+m[2]>64)return null;
   const prefixOk=m[1]===undefined||(m[1].length<=3&&+m[1]===row.id);
-  return {project:+m[2]-1,slot:row.id,valid:prefixOk&&/^-0001\.wav$/i.test(m[3])};
+  const generation=Number(/^-([0-9]{4})\.wav$/i.exec(m[3])?.[1]);
+  return {project:+m[2]-1,slot:row.id,generation,valid:prefixOk&&generation>=1&&generation<=128};
 }
 
-export function decodeSongTitleRecord(bytes,native,pack,project){
+export function decodeSongTitleRecord(bytes,native,pack,project,generation=1){
   if(!(bytes instanceof Uint8Array)||bytes.length!==SONG_TITLE_BYTES||
      !(native instanceof Uint8Array)||native.length!==NATIVE_PROJECT_BYTES||
      !tag(native,0,"RUSE")||view(native).getUint32(4,true)!==native.length||
@@ -32,7 +33,8 @@ export function decodeSongTitleRecord(bytes,native,pack,project){
   if(!tag(bytes,0,"RIFF")||v.getUint32(4,true)!==bytes.length-8||
      !tag(bytes,8,"WAVEfmt ")||v.getUint32(16,true)!==16||
      !fmt.every((b,i)=>bytes[20+i]===b)||!tag(bytes,36,"cbnm")||
-     v.getUint32(40,true)!==80||!tag(bytes,44,"CBN1")||bytes[48]!==1||
+     v.getUint32(40,true)!==80||generation<1||generation>128||
+     !tag(bytes,44,generation===1?"CBN1":"CBN2")||bytes[48]!==generation||
      bytes[49]!==pack||bytes[50]!==project||n<1||n>64||
      v.getUint32(52,true)!==crc32(native)||
      bytes.subarray(56+n,120).some(Boolean)||

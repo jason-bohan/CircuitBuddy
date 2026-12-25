@@ -262,9 +262,9 @@ test("title parser validates CBN1 wrapper, exact RUSE CRC, binding, UTF-8 and si
   const changed=Buffer.from(prg);changed[100]^=1;
   assert.equal(decodeSongTitleRecord(good,changed,7,4),null);
   assert.equal(decodeSongTitleRecord(good,prg.subarray(0,-1),7,4),null);
-  assert.deepEqual(songTitleLocator({id:8,name:"08_CB Title 05-0001.wav"}),{slot:8,project:4,valid:true});
-  assert.deepEqual(songTitleLocator({id:8,name:"99_CB Title 05-0001.wav"}),{slot:8,project:4,valid:false});
-  assert.deepEqual(songTitleLocator({id:8,name:"CB Title 05-wrong.wav"}),{slot:8,project:4,valid:false});
+  assert.deepEqual(songTitleLocator({id:8,name:"08_CB Title 05-0001.wav"}),{slot:8,project:4,generation:1,valid:true});
+  assert.deepEqual(songTitleLocator({id:8,name:"99_CB Title 05-0001.wav"}),{slot:8,project:4,generation:1,valid:false});
+  assert.deepEqual(songTitleLocator({id:8,name:"CB Title 05-wrong.wav"}),{slot:8,project:4,generation:NaN,valid:false});
   assert.equal(songTitleLocator({id:8,name:"CB Title 65-0001.wav"}),null);
 });
 
@@ -277,5 +277,28 @@ test("oversized named metadata read aborts before the native or a later pack rea
     await assert.rejects(b.scan({includeBuddyTitles:true}),/invalid sample size/i);
     assert(!fileWire(f).some(d=>d[0]===1&&d[9]===3));
     assert.equal(fileWire(f).at(-1)[0],65);
+  });
+});
+
+test("a confirmed rebind follows the exact new native file and never falls back to a stale title",async()=>{
+  await withBridge(async(f,b)=>{
+    const project=named(f,3,0,9,"Midnight");
+    project[100]^=1;
+    const next=title(3,0,"Midnight",project);
+    next.write("CBN2",44);next[48]=2;
+    next.writeUInt32LE(crc32(next.subarray(44,120)),120);
+    f.pcm[3].unshift([8,"08_CB Title 01-0002.wav"]);
+    f.files.set("5:3:8",next);
+    f.emit(252);
+    const scan=async()=> (await b.scan({includeBuddyTitles:true}))[0];
+    assert.equal((await scan()).name,"Midnight");
+    project[100]^=1;
+    assert.equal((await scan()).titleState,"unverified");
+    project[100]^=1;
+    f.pcm[3].push([10,"10_CB Title 01-0002.wav"]);
+    assert.equal((await scan()).titleState,"unverified");
+    f.pcm[3].pop();
+    f.pcm[3].pop();
+    assert.equal((await scan()).titleState,"unverified");
   });
 });

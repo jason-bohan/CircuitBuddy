@@ -508,7 +508,15 @@ is needed; no marker is automatically reclaimed or overwritten.
 
 This first-title route is **not** a library UUID, full revision/manifest,
 native SAVE, or proof of hardware behavior. A new native SAVE with different
-bytes invalidates the old marker. Safe revision/rename, full publication,
+bytes invalidates the old marker. [Explicit rebind](SONG_BROWSER.md#keep-the-name-after-editing-a-saved-pattern)
+lets the owner confirm a name for the changed file. The writer rereads the
+previous title byte for byte and appends a new generation without overwriting
+it. Generations 2–128 use CBN2 with the generation in the former version byte,
+covered by the record CRC. The four-digit filename suffix must match it.
+Both readers require contiguous unique locators beginning at 0001 and check
+only the newest record against the native file. A broken history or stale
+newest record gives no verified title. Earlier firmware that only understands
+CBN1 will treat multiple title files as ambiguous. Full publication,
 physical Save As, and complete restore remain separate work.
 
 ### Browse saved titles
