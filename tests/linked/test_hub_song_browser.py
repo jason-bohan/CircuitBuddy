@@ -858,6 +858,60 @@ class HubSongBrowser(unittest.TestCase):
                 self.assertEqual(c.fm1_value("songs_test_scan_total"), -1)
                 self.assertFalse(c.card.session)
 
+    def test_guide_rechecks_relevant_directory_before_pcm(self):
+        for change in ("rename", "parts", "knobs", "unrelated"):
+            with self.subTest(change=change):
+                if change != "rename":
+                    self.c.close()
+                    self.setUp()
+                c = self.c
+                self.guide_pcm_fixture()
+                c.fm1_turn("K3", 1); c.pump(100)
+                self.manual_pack(12)
+                c.rhythm.apply_project(1); c._hub_in([0xcf, 1]); c.pump(1800)
+                entries = c.card.entries
+                new = [(7, "Kit renamed.wav" if change=="rename" else "Kit.wav"), (99,"Flip.wav")]
+                if change=="parts":
+                    new.insert(1,(10,"10_CB Parts 02-0002.wav"))
+                if change=="knobs":
+                    new.insert(1,(11,"CB Knobs 02-0001.wav"))
+                if change=="unrelated":
+                    new.insert(1,(11,"11_CB Parts 03-0001.wav"))
+                c.card.entries=lambda kind,pack,new=new,entries=entries:new if (kind,pack)==(5,12) else entries(kind,pack)
+                before=len(c.card.reads)
+                c.fm1_tap("SEL"); c.pump(4200)
+                self.assertEqual(c.fm1_value("songs_test_guide_stage"),5 if change=="unrelated" else 9)
+                self.assertEqual(c.card.reads[before:],[(3,12,1),(5,12,7),(5,12,99)] if change=="unrelated" else [(3,12,1)])
+                self.assertFalse(c.card.writes)
+                self.assertFalse(c.card.session)
+
+    def test_guide_directory_cancel_does_not_accept_late_names(self):
+        c=self.c
+        self.guide_pcm_fixture()
+        c.fm1_turn("K3",1); c.pump(100)
+        self.manual_pack(12)
+        c.rhythm.apply_project(1); c._hub_in([0xcf,1]); c.pump(1800)
+        held=[];answer=c.card.answer
+        def delay(msg):
+            replies=answer(msg)
+            if msg==FILES+[11,5,12,2,247]:
+                held[:]=replies[-1:]
+                return replies[:-1]
+            return replies
+        c.card.answer=delay
+        before=len(c.card.reads)
+        c.fm1_tap("SEL"); c.pump(2200)
+        self.assertTrue(held)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),8)
+        self.assertEqual(c.card.reads[before:],[(3,12,1)])
+        c.fm1_turn("K3",-1);c.pump(100)
+        c._hub_in(held[0]);c.pump(500)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),0)
+        self.assertEqual(c.fm1_value("songs_test_scan_total"),-1)
+        self.assertEqual(c.card.reads[before:],[(3,12,1)])
+        self.assertFalse(c.card.writes)
+        self.assertFalse(c.card.session)
+
     def test_guide_pcm_recheck_cancel_discards_partial_results(self):
         c = self.c
         self.guide_pcm_fixture()
