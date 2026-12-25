@@ -123,6 +123,9 @@ high from each command frame to the next data frame: core 0's SHI receive handle
 word from a data word. `pc8low` is the inverse, and `irqa`, `irqb` and `irqd` raise that external interrupt before each
 command frame instead. dsp56300's SHI has no slave-select input, so a slave-select strobe cannot be tried.
 
+`--disasm-core1 FILE` writes core 1's internal P memory (0x0000–0x1FFF) at the end of the run, disassembled: Novation's
+program, so keep the file local.
+
 `--core1 core1-boot.u24` runs core 1 in the same process, booted ROM-style from its own stream and times, stepped
 after each core 0 instruction until it reaches the same trace time. The two share the shared RAM (030000-037FFF): a
 word one core writes there is copied into the other's memory after the instruction (DMA writes are not mirrored). Both

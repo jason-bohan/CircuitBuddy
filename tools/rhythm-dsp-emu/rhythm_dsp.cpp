@@ -425,6 +425,7 @@ int main(int argc, char** argv)
 	double holdMaxUs = 2e6;         // --hold-max-us: how long the run may go on to drain a held feed
 	double spiHz = 21e6;            // --bytes: SPI2 clock. The recorder stamps a DMA burst's bytes with one time; the wire does not
 	double mips = 245.76;           // 163,840 cycles per 32-frame block at 48,046.875 Hz (Arrhythmia's budget)
+	std::string disasmCore1Path;     // --disasm-core1 FILE: core 1's internal P memory at the end of the run, disassembled (keep local)
 	std::string disasmPath;          // --disasm FILE: P memory as loaded, disassembled, then exit (Novation's program: keep the file local)
 	std::string readyMode = "pc9";    // --serve: the ready pin the main chip waits on before a transfer: pc9 (port C pin 9, which
 	                                 // core 0 raises on a mode word and drops once it has switched the SHI) or mode (the older guess)
@@ -477,6 +478,7 @@ int main(int argc, char** argv)
 		}
 		else if(a == "--dump") dumpSpecs.push_back(next());
 		else if(a == "--disasm") disasmPath = next();
+		else if(a == "--disasm-core1") disasmCore1Path = next();
 		else if(a == "--ready") readyMode = next();
 		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext [--share-from HEX]] [--strobe-whole] [--split-us T] [--probe FROM_US TO_US] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
 	}
@@ -2109,6 +2111,19 @@ int main(int argc, char** argv)
 				for(size_t i = 0; i < h1.size() && i < 8; ++i) top8 += h1[i].first;
 				o << "CORE1_HOT_SPREAD distinct " << h1.size() << " low " << hex6(pcHist1.begin()->first) << " high "
 				  << hex6(pcHist1.rbegin()->first) << " top8_share " << (100.0 * top8 / all) << "%\n";
+			}
+			if(!disasmCore1Path.empty())
+			{
+				std::ofstream d(disasmCore1Path);
+				Opcodes opcodes;
+				Disassembler disasm(opcodes);
+				for(TWord pc = 0; pc < 0x2000; )
+				{
+					std::string text;
+					const auto len = disasm.disassemble(text, c1->memory.get(MemArea_P, pc), c1->memory.get(MemArea_P, pc + 1), 0, 0, pc);
+					d << hex6(pc) << " " << text << "\n";
+					pc += len ? len : 1;
+				}
 			}
 		}
 		o << "RUN instructions " << dsp.getInstructionCounter() << " steps " << steps << (useJit ? " jit" : " interpreter") << " pc " << hex6(dsp.getPC().toWord()) << " shi_enabled " << shi.isEnabled()
