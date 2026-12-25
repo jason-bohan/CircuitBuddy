@@ -9,7 +9,8 @@ import {fileURLToPath} from "node:url";
 import {isDeepStrictEqual as same} from "node:util";
 import {SONG_FEATURES,validateSongManifest} from "../web/song-manifest.js";
 import {decodeSongManifest} from "../web/song-publication.js";
-import {deriveSongDependencyDraft,observeSongFiles,relocateNativeSampleSlots} from "../web/song-file-evidence.js";
+import {deriveSongDependencyDraft,observeSongFiles,nativeReferencedSampleSlots,relocateNativeSampleSlots} from "../web/song-file-evidence.js";
+import {songTitleLocator} from "../web/song-title-record.js";
 import {decodeStandaloneParts} from "../web/standalone-parts.js";
 import {verifyRetainedSongSnapshot} from "../web/song-save-transaction.js";
 
@@ -344,12 +345,13 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination,{wh
       return next.root===source.root&&same(next.inventory,source.inventory);
     }catch{return false;}
   };
-  // Empty native slot with leftover Parts/Knobs is not safely empty.
+  // Empty native slot with leftover Parts/Knobs/title is not safely empty.
   const target=numberPrefix(proposal.projectSlot);
   const orphan=new RegExp("^(?:\\d+_)?CB (?:Parts|Knobs) "+target+"-\\d{4}\\.wav$","i");
   const bridgeOrphan=new RegExp("^(?:\\d+_)?JQ"+proposal.projectSlot+"-[a-z0-9]+\\.wav$","i");
   if(source.inventory.some(row=>row.space==="project"&&row.slot===proposal.projectSlot||
-                                row.space==="pcm"&&(orphan.test(row.name)||bridgeOrphan.test(row.name))))
+                                row.space==="pcm"&&(orphan.test(row.name)||bridgeOrphan.test(row.name)||
+                                  songTitleLocator({id:row.slot,name:row.name})?.project===proposal.projectSlot-1)))
     fail("Proposed project slot is occupied or has orphan archives.");
   original.files.forEach(portableSongPath);
   template.files.forEach(portableSongPath);
@@ -360,6 +362,21 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination,{wh
     return readRegular(join(snapshotRoot,entry.key),limit);
   }}:source;
   const occupied=new Set(source.inventory.filter(row=>row.space==="pcm").map(row=>row.slot));
+  // Even a missing PCM file can belong to another saved project. A
+  // complete reference observation is required for all native sessions,
+  // not just the expected manifest. Retain byte evidence across the plan.
+  const nativeProof=source.inventory.filter(row=>row.space==="project").map(row=>{
+    const bytes=source.readFile(row,MAX_FILE);
+    for(const slot of nativeReferencedSampleSlots(bytes))occupied.add(slot);
+    return {row,digest:checksum(bytes,"sha256").value};
+  });
+  const nativeCurrent=()=>{
+    try{
+      const next=duplicateInventory(pack);
+      return next.root===source.root&&same(next.inventory,source.inventory)&&
+        nativeProof.every(({row,digest})=>checksum(next.readFile(row,MAX_FILE),"sha256").value===digest);
+    }catch{return false;}
+  };
   const reserve=()=>{
     for(let slot=0;slot<128;slot++)if(!occupied.has(slot)){occupied.add(slot);return slot;}
     return fail("No free PCM slot for independent song copy.");
@@ -418,6 +435,7 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination,{wh
   }
   // No source or existing destination is touched. A partially written
   // new folder cannot count as success; retry only to a new folder.
+  if(!nativeCurrent())fail("Native sample reference evidence changed before clone.");
   mkdirSync(output,{mode:0o700});
   if(wholePack)clonePackTree(source.root,output,originalTree);
   else for(const folder of ["Sessions","PCM"])mkdirSync(join(output,folder),{mode:0o700});
@@ -434,6 +452,7 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination,{wh
   const a=await verifyCopiedSong(original,copied,copyCurrent);
   const b=await verifyCopiedSong(candidate,copied,copyCurrent);
   await verifyCopiedSong(original,source,current);
+  if(!nativeCurrent())fail("Native sample reference evidence changed during copy.");
   if(wholePack&&(!same(originalTree,wholePackInventory(source.root))||
      !same(sortedTree([...originalTree,...addedEntries]),sortedTree(wholePackInventory(output)))))
     fail("Whole copied-pack tree readback mismatch.");

@@ -75,13 +75,18 @@ node tools/song_snapshot.mjs duplicate-copy "/path/to/local/copied-pack" "/path/
 ```
 
 The command checks the entire observed source slot inventory before
-creating anything. An occupied project, orphan Parts/Knobs or bridge
-archive for that destination, ambiguous or unmapped native filenames,
-hosted engine dependency, stale expected bytes or insufficient PCM slots
+creating anything. An occupied project, orphan Parts/Knobs, title marker
+(even malformed), or bridge archive for that destination, ambiguous or
+unmapped native filenames, hosted engine dependency, stale expected bytes
+or insufficient PCM slots
 blocks the copy. It reserves distinct unused PCM slots for the duplicate's
-assigned takes and Parts/Knobs archives, respecting every occupied slot even
-when it belongs to an unrelated project. Ordinary native samples are shared at their exact
-existing slots. A take that also serves as native PCM is relocated in the
+assigned takes and Parts/Knobs archives. It excludes every occupied slot
+and every supported native base/active Sample Flip reference in every saved
+project, even when the referenced sample file is missing. Unreadable/unsupported
+neighboring projects refuse the allocation; the native files and directory
+are rechecked before creation and again before success. Ordinary native
+samples are shared at their exact existing slots. A take that also serves
+as native PCM is relocated in the
 duplicate's known RUSE v1 base and active Sample Flip reference fields;
 the matching Parts reference gets the new slot, while size and audio CRC
 remain unchanged. Other native bytes, including unproven internal title
@@ -121,8 +126,8 @@ This opt-in variant preserves every original regular file, including
 unrelated native sessions, PCM, older archives, metadata, the Grid FX bank,
 and empty directories. Only the new project's native file and independent
 take/Parts/Knobs files are added; no original file is rewritten. The
-same slot allocation and exact A/B dependency verification apply. All
-original and added file lengths and SHA-256 digests are checked against
+same slot allocation (including missing references and orphan titles) and
+exact A/B dependency verification apply. All original and added file lengths and SHA-256 digests are checked against
 the independently enumerated source and destination trees, including files
 outside the song manifest. Empty files are retained. The output must be
 a fresh directory outside the source. Symlinks/nonregular entries,
@@ -163,9 +168,10 @@ new free PCM slots; the old native base and active Sample Flip references
 and Parts take references are relocated to the recovered audio. Unknown
 native fields and dormant step bytes are not edited. The output is reread
 against both manifests and the complete old/new tree byte evidence; the
-snapshot is independently reverified. An occupied or orphan destination,
-wrong song/revision/binding, corrupt snapshot, stale current, unsafe tree
-or insufficient slots fails closed.
+snapshot is independently reverified. An occupied or orphan destination
+(including an old title), insufficient safe PCM slots after excluding all
+native references, wrong song/revision/binding, corrupt snapshot, stale
+current or unsafe tree fails closed.
 
 A success receipt is `previous-version-copy-verified`, with
 `recoveredFrom` recording the retained song ID, revision and snapshot ID,
