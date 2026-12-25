@@ -30,7 +30,7 @@ static struct {
     int8_t bp_pad_octave;           /* pending octave steps from the Rhythm's Up/Down */
     int8_t bp_out_turn;             /* Mixer held in 08blunt.mod: pending Output detents for the Buddy Play tracks */
     int8_t bp_turn[16];             /* pending Rhythm knob detents from 08blunt.mod: macros, then with Sample Rec held */
-    uint8_t pack,project,known_project,beacon,beacon_hold,row,wanted,slot[8],start[8],length[8],volume[8],channels[8],live_slot[8],live_mask,tune8;
+    uint8_t pack,project,known_project,beacon,beacon_hold,beacon_checked,beacon_base,row,wanted,slot[8],start[8],length[8],volume[8],channels[8],live_slot[8],live_mask,tune8;
     uint8_t header[112],seen[16],project_header[8],mask,group,streaming,bad;
     unsigned rx_len,row_count,expected,listed,counter,declared,received;
     uint32_t crc,deadline,quiet;
@@ -741,8 +741,12 @@ static void direct_finish_frame(unsigned n){
             /* Even unbound Buddy Play edits belong to the old pack. Keep
                rows while any transfer drains; the next listing resets them. */
             bp_ks.loaded=2;
+            /* #1015: the beacon has no pack. The value it had when the old
+               pack was last confirmed is no evidence of a load in this one. */
+            direct.beacon_base=direct.beacon_checked;
             rs_cancel();direct_retire_wave();direct_kit_clear();direct_cache_clear();direct.have_map=direct.known_project=direct.live_mask=direct.beacon=0;direct.wanted=0;
         }
+        direct.beacon_checked=direct.beacon;
         unsigned remapped=memcmp(direct.channels,h+7,8)!=0,selected_remap=0;
         if(remapped && !changed)hub_formant_arp_channel_edge();
         if(remapped)for(unsigned i=0;i<8;i++)
@@ -1156,9 +1160,9 @@ static int direct_event(uint32_t pkt){
        Change; an unchanged one, or the first after a queued request, is not. */
     unsigned beacon_edge=0,beacon_first=0;
     if(status==CB_GRID_CTRL_STATUS && key==CB_AF_APPLIED_PROJECT && v<128){
-        unsigned seen=direct.beacon,hold=direct.beacon_hold;
-        direct.beacon=(uint8_t)(v|128);direct.beacon_hold=0;
-        if(seen==direct.beacon || hold || (!seen && direct.known_project && direct.project==(v&63)))return 1;
+        unsigned seen=direct.beacon,hold=direct.beacon_hold,base=direct.beacon_base;
+        direct.beacon=(uint8_t)(v|128);direct.beacon_hold=direct.beacon_base=0;
+        if(seen==direct.beacon || hold || (!seen && base==direct.beacon) || (!seen && direct.known_project && direct.project==(v&63)))return 1;
         status=0xcf;key=v&63;beacon_edge=1;beacon_first=!seen;
     }
     if(status==0xcf && key>=64){
