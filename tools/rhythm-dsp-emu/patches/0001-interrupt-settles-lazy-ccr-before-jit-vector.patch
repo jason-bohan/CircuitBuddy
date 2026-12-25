@@ -1,0 +1,101 @@
+diff --git a/source/dsp56kEmu/dsp.cpp b/source/dsp56kEmu/dsp.cpp
+index 2fec6433..a95301e6 100644
+--- a/source/dsp56kEmu/dsp.cpp
++++ b/source/dsp56kEmu/dsp.cpp
+@@ -225,6 +225,11 @@ namespace dsp56k
+ 
+ 		if(g_useJIT)
+ 		{
++			// The interpreter keeps N, U and E pending in ccrCache until something reads the SR. The JIT reads reg.sr
++			// directly, so a JSR at the vector would stack the SR without them: a long interrupt taken between a TST and
++			// its branch then returned with N lost. Settle them before the vector runs.
++			updateDirtyCCR();
++
+ 			LOGJITPC(vba);
+ 			const auto pc = getPC();
+ 			m_jit.getTrampoline().execOne(&reg, vba, m_jitEntries[vba]);
+diff --git a/source/dsp56kEmu/interpreterunittests.cpp b/source/dsp56kEmu/interpreterunittests.cpp
+index 424a40d2..b1e76902 100644
+--- a/source/dsp56kEmu/interpreterunittests.cpp
++++ b/source/dsp56kEmu/interpreterunittests.cpp
+@@ -11,6 +11,7 @@ namespace dsp56k
+ 		testCCCC();
+ 		testSubr();
+ 		testCycleAccounting();
++		longInterruptKeepsCcr();	// interpreter only: it stops between two single instructions
+ 		
+ 		runAllTests();
+ 	}
+diff --git a/source/dsp56kEmu/unittests.cpp b/source/dsp56kEmu/unittests.cpp
+index ef232fbc..7aa1e068 100644
+--- a/source/dsp56kEmu/unittests.cpp
++++ b/source/dsp56kEmu/unittests.cpp
+@@ -9550,6 +9550,56 @@ namespace dsp56k
+ 		dsp.regs().vba.var = 0;
+ 	}
+ 
++	/*	A long interrupt taken between a TST and the branch that tests its result must not change the condition codes the
++		branch sees: RTI restores the SR the JSR at the vector stacked. Rhythm firmware does TST B / JEQ / JPL on a
++		negative word with the ESAI interrupt landing in between.
++	*/
++	void UnitTests::longInterruptKeepsCcr()
++	{
++		for(int handlerAlu = 0; handlerAlu < 3; ++handlerAlu)
++		{
++			dsp.resetHW();
++			for(auto r = 0; r < 5; ++r)
++				dsp.regs().r[r].var = 0;
++
++			emitToMemory("jsr $a00", Vba_IRQB);
++			TWord h = 0xa00;
++			h = emitToMemory("move (r1)+", h);
++			if(handlerAlu == 1) h = emitToMemory("tst a", h);
++			if(handlerAlu == 2) h = emitToMemory("btst #0,y:$2b", h);
++			emitToMemory(0x000004, 0, h);					// rti
++
++			TWord pc = 0x800;
++			pc = emitToMemory(0x00fcb8, 0, pc);				// andi #$fc,mr
++			pc = emitToMemory("move #>$800000,b", pc);		// negative
++			pc = emitToMemory("move #>$000001,a", pc);		// positive, for the handler's TST A
++			pc = emitToMemory("tst b", pc);
++			const TWord branchPC = pc;
++			pc = emitToMemory("jeq $810", pc);
++			pc = emitToMemory("jpl $820", pc);
++			emitToMemory("rts", pc);
++			emitToMemory("move (r3)+", 0x810);
++			emitToMemory("rts", 0x811);
++			emitToMemory("move (r4)+", 0x820);
++			emitToMemory("rts", 0x821);
++
++			pc = 0x100;
++			pc = emitToMemory("jsr $800", pc);
++			const auto returnPC = pc;
++			emitToMemory("nop", pc);
++
++			dsp.setPC(0x100);
++			execUntil(branchPC, 1000);		// TST has run
++			dsp.injectInterrupt(Vba_IRQB);
++			execUntil(returnPC, 1000);
++
++			verify(dsp.regs().r[1].var == 1);	// the interrupt was taken
++			verify(dsp.regs().r[3].var == 0);
++			verify(dsp.regs().r[4].var == 0);	// N survived: JPL not taken
++			verify(dsp.regs().sp.var == 0);
++		}
++	}
++
+ 	/*	A jump at an interrupt vector is a change of flow and no fast interrupt (manual 2.3.2.8): the DSP continues at its
+ 		target, nothing is stacked and the interrupted routine does not resume. Firmware uses it for host commands that
+ 		start a program. A one word jump at IRQA, a two word one at IRQB.
+diff --git a/source/dsp56kEmu/unittests.h b/source/dsp56kEmu/unittests.h
+index 7c80e6e9..ebc3d012 100644
+--- a/source/dsp56kEmu/unittests.h
++++ b/source/dsp56kEmu/unittests.h
+@@ -233,6 +233,7 @@ namespace  dsp56k
+ 		void loopEndFollowsLAFromInterrupt();
+ 		void vbaMovesVectorTable();
+ 		void jumpAtVectorTransfersControl();
++		void longInterruptKeepsCcr();
+ 		void movepWritesRegister();
+ 		void conditionalCallAtVectorAddress();
+ 		void callInsideLoopAtVectorAddress();

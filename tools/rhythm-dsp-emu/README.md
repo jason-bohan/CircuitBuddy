@@ -27,7 +27,8 @@ lists. CircuitBuddy keeps only this harness and the decoder.
 python tools/rhythm-renode/dsp_trace.py extract build/rhythm-renode/dsp-trace-1/trace.txt --out build/rhythm-renode/dsp-core0
 #    -> core0-boot.u24, core1-boot.u24 (24-bit big-endian words) and core0-frames.txt ("<us> <c|d> <word>")
 
-# 2. Build against a dsp56300 checkout that has the SHI (2026-09 or later):
+# 2. Build against a dsp56300 checkout that has the SHI (2026-09 or later), with patches/*.patch applied
+#    (git -C /path/to/dsp56300 apply patches/0001-...patch):
 cmake -S tools/rhythm-dsp-emu -B build/rhythm-dsp -G Ninja -DCMAKE_BUILD_TYPE=Release -DDSP56300_SOURCE=/path/to/dsp56300
 cmake --build build/rhythm-dsp --target rhythm-dsp
 
@@ -35,6 +36,14 @@ cmake --build build/rhythm-dsp --target rhythm-dsp
 build/rhythm-dsp/rhythm-dsp --boot build/rhythm-renode/dsp-core0/core0-boot.u24 \
     --frames build/rhythm-renode/dsp-core0/core0-frames.txt --out build/rhythm-renode/dsp-core0/report.txt
 ```
+
+`patches/0001-interrupt-settles-lazy-ccr-before-jit-vector.patch` is needed for audio past the first second or so.
+dsp56300 builds with its JIT, so even under `execInterpreter` an interrupt's vector runs through the JIT, which reads
+the SR directly. The interpreter keeps N, U and E pending until the SR is read, so a long interrupt taken between a
+`tst` and its branch stacked the SR without N, and the branch went the wrong way after `rti`. On the Rhythm that
+closed core 0's master gain at a random moment (in notes8, 13.19 s after the boot) and the output went silent for
+good. The patch settles the pending flags before the vector runs and adds the interpreter test
+`longInterruptKeepsCcr`.
 
 `extract` also writes `core0-boot-times.txt` and `core1-boot-times.txt`, the trace time of every boot word. The
 harness finds them next to the `.u24` file (or takes `--boot-times`), and then keeps every time the trace's own: the
@@ -105,14 +114,15 @@ CORE0_SHARED_READS (core 0's reads of the shared window per 256-word block, with
 PROBE_EXT_READS (core 0's reads of external memory by 4K page, before and after).
 `--poke-at US x:ADDR=VALUE` writes one word of core 0's memory once its time passes US (diagnosis only; repeatable).
 With `--split-us`, CORE1_SHARED_WRITES_BEFORE/AFTER list core 1's writes to the shared window as address runs.
-`--step-log FILE` writes every core 0 instruction in the `--probe` window to FILE: time, PC and each data address with
+`--step-log FILE` writes every core 0 instruction in the `--probe` window to FILE: time, PC, SR, instruction count, SP and each data address with
 the word read (keep it local). With `--share-ext`, EXT_PAGES counts per 64K page of external memory the non-zero words
 in each core's view and the words that differ.
 CORE0_VOICE_WORDS lists, for each voice-block word (0x030700 to 0x0308FF) core 0 reads, its reads, how many found it
 non-zero and the first reading PC.
 
 `--watch x:371d0:8` samples the same way but logs every change with its trace time (`WATCH us x:ADDR old -> new`,
-up to 4,000 lines), and with any `--watch` also each change of the SHI's HCSR control bits.
+up to 4,000 lines), and with any `--watch` also each change of the SHI's HCSR control bits. `--watch-from-us US` logs
+those word changes only from trace time US on, so a long boot does not use up the 4,000 lines.
 
 READ lines count each read command's replies. A reply shown as `stale(word)` went out while HTDE was still set: the
 core had not written HTX since the previous word, so the SHI sent that word again.
@@ -121,6 +131,12 @@ core had not written HTX since the previous word, so the SHI sent that word agai
 high from each command frame to the next data frame: core 0's SHI receive handler reads that pin to tell a command
 word from a data word. `pc8low` is the inverse, and `irqa`, `irqb` and `irqd` raise that external interrupt before each
 command frame instead. dsp56300's SHI has no slave-select input, so a slave-select strobe cannot be tried.
+
+`--c1-at PC` logs, from `--watch-from-us` on, every 8th time per voice (Y:0x1405) that core 1 reaches PC: its r0 and
+the X and Y words at r0-2 to r0+2 (`C1AT us voice V r0 R x-2 .. y2 ..`, up to 8,000 lines; DSP state, keep local).
+
+`--disasm-core1 FILE` writes core 1's internal P memory (0x0000–0x1FFF) at the end of the run, disassembled: Novation's
+program, so keep the file local.
 
 `--core1 core1-boot.u24` runs core 1 in the same process, booted ROM-style from its own stream and times, stepped
 after each core 0 instruction until it reaches the same trace time. The two share the shared RAM (030000-037FFF): a

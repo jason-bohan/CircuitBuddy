@@ -421,9 +421,12 @@ int main(int argc, char** argv)
 	int servePort = -1;   // --serve PORT
 	bool serveReset = false;   // --serve-reset: also run dsp56300's hardware reset on PD6 (default: hold and reload only)
 	double dmaLogMs = 0;   // --dma-log MS: core 0's DMA channels 0 and 1 every MS of trace time   // --split-us T: core 1's writes and PCs before and after trace time T   // --probe FROM_US TO_US: per-instruction look at core 0 in that window
+	double watchFromUs = 0;         // --watch-from-us: log --watch changes only from this trace time on
 	double holdMaxUs = 2e6;         // --hold-max-us: how long the run may go on to drain a held feed
 	double spiHz = 21e6;            // --bytes: SPI2 clock. The recorder stamps a DMA burst's bytes with one time; the wire does not
 	double mips = 245.76;           // 163,840 cycles per 32-frame block at 48,046.875 Hz (Arrhythmia's budget)
+	long c1AtPc = -1;               // --c1-at PC: from --watch-from-us on, log core 1's r0 and the words around it each time it reaches PC
+	std::string disasmCore1Path;     // --disasm-core1 FILE: core 1's internal P memory at the end of the run, disassembled (keep local)
 	std::string disasmPath;          // --disasm FILE: P memory as loaded, disassembled, then exit (Novation's program: keep the file local)
 	std::string readyMode = "pc9";    // --serve: the ready pin the main chip waits on before a transfer: pc9 (port C pin 9, which
 	                                 // core 0 raises on a mode word and drops once it has switched the SHI) or mode (the older guess)
@@ -464,6 +467,7 @@ int main(int argc, char** argv)
 		else if(a == "--wav") wavPath = next();
 		else if(a == "--peek") peekSpecs.push_back(next());
 		else if(a == "--watch") watchSpecs.push_back(next());
+		else if(a == "--watch-from-us") watchFromUs = std::stod(next());
 		else if(a == "--step-log") stepLogPath = next();
 		else if(a == "--poke-at")
 		{
@@ -475,6 +479,8 @@ int main(int argc, char** argv)
 		}
 		else if(a == "--dump") dumpSpecs.push_back(next());
 		else if(a == "--disasm") disasmPath = next();
+		else if(a == "--disasm-core1") disasmCore1Path = next();
+		else if(a == "--c1-at") c1AtPc = std::stol(next(), nullptr, 16);
 		else if(a == "--ready") readyMode = next();
 		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext [--share-from HEX]] [--strobe-whole] [--split-us T] [--probe FROM_US TO_US] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
 	}
@@ -1044,6 +1050,7 @@ int main(int argc, char** argv)
 		struct Peek { EMemArea area; char name; TWord addr, count; std::vector<TWord> last, atFirst; uint64_t changes = 0; bool watch = false; };
 		std::vector<Peek> peeks;
 		std::vector<std::string> watchLog;
+		std::vector<std::string> c1AtLog; std::map<TWord, uint64_t> c1AtCount;
 		uint64_t watchDropped = 0;
 		TWord lastHcsr = 0xffffffff;
 		int lastShiIpl = -100;
@@ -1077,6 +1084,7 @@ int main(int argc, char** argv)
 						for(TWord i = 0; i < pk.count; ++i)
 							if(v[i] != pk.last[i])
 							{
+								if(nowUs < watchFromUs) continue;
 								if(watchLog.size() >= 4000) { ++watchDropped; continue; }
 								std::ostringstream w;
 								w << "WATCH " << static_cast<uint64_t>(nowUs) << " " << pk.name << ":" << hex6(pk.addr + i) << " " << hex6(pk.last[i]) << " -> " << hex6(v[i]);
@@ -1124,6 +1132,20 @@ int main(int argc, char** argv)
 			const double target = (t - tStart1) * mips;
 			while(static_cast<double>(c1->dsp.getInstructionCounter()) < target)
 			{
+				if(c1AtPc >= 0 && c1->dsp.getPC().toWord() == static_cast<TWord>(c1AtPc))
+				{
+					const double nowUs = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips;
+					const TWord r0 = c1->dsp.readRegs().r[0].var & 0xffffff;
+					const TWord voice = c1->memory.get(MemArea_Y, 0x1405);
+					if(nowUs >= watchFromUs && (c1AtCount[voice & 0xff]++ % 8) == 0)
+					{
+						std::ostringstream w;
+						w << "C1AT " << static_cast<uint64_t>(nowUs) << " voice " << voice << " r0 " << hex6(r0);
+						for(int k = -2; k <= 2; ++k)
+							w << " x" << k << " " << hex6(c1->memory.get(MemArea_X, (r0 + k) & 0xffffff)) << " y" << k << " " << hex6(c1->memory.get(MemArea_Y, (r0 + k) & 0xffffff));
+						if(c1AtLog.size() < 8000) c1AtLog.push_back(w.str());
+					}
+				}
 				noteShared(c1->dsp, c1->decoder, mirror1, true);
 				c1->dsp.execInterpreter();
 				flushShared(c1->memory, mirror1, dsp, decoder0);
@@ -1195,7 +1217,7 @@ int main(int argc, char** argv)
 			probeLastWrites.clear();
 			if(stepLog.is_open())
 			{
-				stepLog << static_cast<uint64_t>(nowUs) << " " << hex6(pc);
+				stepLog << static_cast<uint64_t>(nowUs) << " " << hex6(pc) << " sr " << hex6(dsp.getSR().var & 0xffffff) << " ic " << dsp.getInstructionCounter() << " sp " << (regs.sp.var & 0xff);
 				for(const auto& op : decode(pc).ops)
 				{
 					if(op.area == 'p') continue;
@@ -1733,6 +1755,7 @@ int main(int argc, char** argv)
 				o << "DUMP " << an << ":" << hex6(addr) << " n " << n << " nonzero " << nonzero << "\n";
 			}
 			for(const auto& w : watchLog) o << w << "\n";
+			for(const auto& w : c1AtLog) o << w << "\n";
 			if(watchDropped) o << "WATCH dropped " << watchDropped << "\n";
 			{
 				const auto afterFrames = snapshot();
@@ -2106,6 +2129,19 @@ int main(int argc, char** argv)
 				for(size_t i = 0; i < h1.size() && i < 8; ++i) top8 += h1[i].first;
 				o << "CORE1_HOT_SPREAD distinct " << h1.size() << " low " << hex6(pcHist1.begin()->first) << " high "
 				  << hex6(pcHist1.rbegin()->first) << " top8_share " << (100.0 * top8 / all) << "%\n";
+			}
+			if(!disasmCore1Path.empty())
+			{
+				std::ofstream d(disasmCore1Path);
+				Opcodes opcodes;
+				Disassembler disasm(opcodes);
+				for(TWord pc = 0; pc < 0x2000; )
+				{
+					std::string text;
+					const auto len = disasm.disassemble(text, c1->memory.get(MemArea_P, pc), c1->memory.get(MemArea_P, pc + 1), 0, 0, pc);
+					d << hex6(pc) << " " << text << "\n";
+					pc += len ? len : 1;
+				}
 			}
 		}
 		o << "RUN instructions " << dsp.getInstructionCounter() << " steps " << steps << (useJit ? " jit" : " interpreter") << " pc " << hex6(dsp.getPC().toWord()) << " shi_enabled " << shi.isEnabled()
