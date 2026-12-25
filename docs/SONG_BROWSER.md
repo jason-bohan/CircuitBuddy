@@ -184,3 +184,37 @@ pack has a missing reference, verify it is Missing; do not delete samples
 to create the test. Scroll and record response time. Press SEQ or Start
 during a PCM listing; a canceled/incomplete directory must not publish
 old names and no automatic retry occurs after Stop. No card changes.
+
+### Explicit PCM read check
+
+After inspecting the native file and PCM directory, K1 highlights one of
+the five displayed rows (SELECT still scrolls and relists). SEL checks a
+listed, non-reserved slot in the selected saved project's pack by reading
+its entire file through the native service, without auditioning, loading
+or retaining its PCM. Missing, unsupported, empty and reserved-name rows
+never start a read. Keep Rhythm stopped. The bounded file service accepts
+44 bytes to 12 MiB; the private leased container observer checks RIFF
+and WAVE, mono PCM16 fmt including byte rate, nonempty even data, exact
+chunk sizes/padding and complete file length, refuses known CB sidecar
+chunks even with an ordinary name, and permits the Rhythm recorder's
+zero RIFF size only with complete chunks. Packet order, received size and
+transport CRC must pass before any success. No PCM samples, peaks, active
+map or take are modified.
+
+A row labelled WAV CRC OK means the observed file read and format checks
+passed, not that the wave is the same revision the song originally saved.
+The focused row displays its observed CRC; Revision unknown and Open
+blocked remain explicit. A successfully transmitted but invalid container
+is Bad WAV; a packet/CRC failure retires the inspection. Checking another
+row replaces the last observation; scrolling, relisting, EDIT inspection,
+back/exit or transport/link/project change discards it. One additional
+256-byte scratch page is leased only while reading, and returned on all
+outcomes. No auto retry, no card write, no claim of physical SD timing.
+
+Owner bench: on two already backed-up packs, inspect an inactive pack's
+project, select a listed sample row and press SEL. Confirm the row shows
+WAV CRC OK and a CRC for the focused slot, without sound or a change to
+the running project/rack. Missing/reserved rows must not initiate a read.
+Use existing invalid fixtures only if available. Test SEQ and Rhythm
+Start mid-read; no late success and no automatic resumption after Stop.
+Record elapsed time separately from any prior waveform load.
