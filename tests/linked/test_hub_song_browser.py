@@ -77,6 +77,12 @@ class HubSongBrowser(unittest.TestCase):
     else if(!strcmp(what,"songs_test_scan_ok")){
         struct song_pcm_scan *b=sb_scan(sb_deps(sb()));*got=b && !b->active?b->ok:-1;
     }
+    else if(!strcmp(what,"songs_test_archive_total")){
+        struct song_pcm_scan *b=sb_scan(sb_deps(sb()));*got=b?b->archive_total:-1;
+    }
+    else if(!strcmp(what,"songs_test_archive_ok")){
+        struct song_pcm_scan *b=sb_scan(sb_deps(sb()));*got=b && !b->active?b->archive_ok:-1;
+    }
     else if(!strcmp(what,"songs_test_scan_skips")){
         struct song_pcm_scan *b=sb_scan(sb_deps(sb()));*got=b && !b->active?256u*b->missing+2u*b->reserved+b->unknown:-1;
     }
@@ -802,7 +808,7 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.fm1_value("songs_test_guide_stage"),1)
         return image
 
-    def guide_pcm_fixture(self):
+    def guide_pcm_fixture(self, archives=None):
         c = self.c
         native = bytearray(project("Same", [7]*8))
         native[8:12] = (1).to_bytes(4, "little")
@@ -811,22 +817,86 @@ class HubSongBrowser(unittest.TestCase):
         wave = bytearray.fromhex("524946462800000057415645666d7420100000000100010080bb00000077010002001000646174610400000000000000")
         samples = {7: bytearray(wave), 99: bytearray(wave)}
         entries, file = c.card.entries, c.card.file
-        c.card.entries = lambda kind, pack: [(7, "Kit.wav"), (99, "Flip.wav")] if (kind, pack)==(5, 12) else entries(kind, pack)
+        archive_rows = [] if archives is None else [(slot,name) for slot,(name,_) in archives.items()]
+        c.card.entries = lambda kind, pack: sorted([(7, "Kit.wav"), (99, "Flip.wav")]+archive_rows) if (kind, pack)==(5, 12) else entries(kind, pack)
         def fetch(kind, pack, slot):
             if (kind, pack, slot)==(3, 12, 1):
                 return bytes(native)
             if (kind, pack)==(5, 12):
+                if archives and slot in archives:
+                    return bytes(archives[slot][1])
                 return bytes(samples[slot]) if slot in samples else None
             return file(kind, pack, slot)
         c.card.file = fetch
         self.select_global_native_row()
         c.fm1_tap("EDIT"); c.pump(1800)
         c.fm1_turn("K2", 1); c.pump(100)
-        c.fm1_tap("SEL"); c.pump(2000)
+        c.fm1_tap("SEL"); c.pump(6000 if archives else 2000)
         self.assertEqual(c.fm1_value("songs_test_scan_total"), 2)
         self.assertEqual(c.fm1_value("songs_test_scan_ok"), 2)
         self.assertEqual(c.fm1_value("songs_test_scan_skips"), 0)
         return native, samples
+
+    def test_guide_rechecks_archive_bytes_without_applying_them(self):
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                if changed:
+                    self.c.close();self.setUp()
+                c=self.c
+                parts=bytearray(test_hub_rack_save.HubRackSave.pack_files(7)[2][1])
+                backup=bytearray(parts);backup[50:52]=(9999).to_bytes(2,"little")
+                # Canonical 48 kHz mono wrapper carrying one knob row.
+                payload=bytearray(27);payload[:4]=b"CBK1";payload[4:6]=bytes([1,1]);payload[6:8]=(1).to_bytes(2,"little")
+                knob=bytearray(parts[:36]+b"cbks"+len(payload).to_bytes(4,"little")+payload+b"\0"+b"data"+(4800).to_bytes(4,"little")+bytes(4800))
+                knob[4:8]=(len(knob)-8).to_bytes(4,"little")
+                archives={10:("10_CB Parts 02-0001.wav",parts),11:("11_CB Parts 02-9999.wav",backup),
+                          12:("CB Knobs 02-0001.wav",knob),13:("CB Parts 03-0001.wav",parts)}
+                self.guide_pcm_fixture(archives)
+                expected=[(5,12,i) for i in (7,10,11,12,99)]
+                self.assertEqual([x for x in c.card.reads if x[:2]==(5,12)],expected)
+                c.fm1_turn("K3",1);c.pump(100)
+                self.manual_pack(12)
+                c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1800)
+                if changed:
+                    parts[65]^=1
+                    knob[54]^=1
+                before=len(c.card.reads);wire=len(c.hub_log)
+                c.fm1_tap("SEL");c.pump(7000)
+                self.assertEqual(c.card.reads[before:],[(3,12,1)]+expected)
+                self.assertEqual(c.fm1_value("songs_test_guide_stage"),5)
+                self.assertEqual(c.fm1_value("songs_test_scan_ok"),2)
+                self.assertEqual(c.fm1_value("songs_test_archive_ok"),1 if changed else 3)
+                self.assertEqual(c.fm1_value("songs_test_archive_total"),3)
+                self.assertFalse(c.card.writes)
+                self.assertFalse(any(m and m[0] in (0xcf,0xfa,0xfb,0xfc) for m in self.requests(wire)))
+                c.fm1_tap("SEQ");c.pump(200)
+                self.assertEqual(c.fm1_value("songs_test_archive_total"),-1)
+
+    def test_guide_archive_checksum_cancel_retires_partial_result(self):
+        c=self.c
+        parts=bytearray(test_hub_rack_save.HubRackSave.pack_files(7)[2][1])
+        self.guide_pcm_fixture({10:("CB Parts 02-0001.wav",parts)})
+        c.fm1_turn("K3",1);c.pump(100)
+        self.manual_pack(12)
+        c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1800)
+        answer=c.card.answer;held=[]
+        def delay(msg):
+            replies=answer(msg)
+            if msg[:8]==FILES+[1] and msg[16:19]==[5,12,10]:
+                held[:]=replies[-1:]
+                return replies[:-1]
+            return replies
+        c.card.answer=delay
+        c.fm1_tap("SEL");c.pump(4500)
+        self.assertTrue(held)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),7)
+        self.assertEqual(c.fm1_value("songs_test_archive_ok"),-1)
+        c.fm1_turn("K3",-1);c.pump(100)
+        c._hub_in(held[0]);c.pump(500)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),0)
+        self.assertEqual(c.fm1_value("songs_test_archive_total"),-1)
+        self.assertFalse(c.card.session)
+        self.assertFalse(c.card.writes)
 
     def test_guide_rechecks_complete_pcm_baseline_after_native_read(self):
         for changed in (False, True):

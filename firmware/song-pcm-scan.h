@@ -1,11 +1,13 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /* Bounded current-byte read plan, not a saved-revision certificate.
- * Preserve all logical rows; deduplicate only the exact native PCM slots.
+ * Preserve all logical rows; deduplicate exact native PCM and, with a
+ * complete native plan, target-project archive slots. Separate counters
+ * distinguish readable archive bytes from structurally valid audio.
  * Two leased pages hold 64 full CRCs apiece, including bit 31. */
 struct song_pcm_scan {
     uint16_t crc_page[2];
-    uint8_t plan[16],good[16],bad[16];
-    uint8_t total,done,ok,missing,reserved,unknown,active,scroll,focus;
+    uint8_t plan[16],good[16],bad[16],archives[16];
+    uint8_t total,done,ok,missing,reserved,unknown,active,scroll,focus,archive_total,archive_done,archive_ok;
     struct song_pcm_check checker;
 };
 _Static_assert(sizeof(struct song_pcm_scan)<=TRACK_BLOCK*2,"PCM scan fits one pool page");
@@ -29,6 +31,13 @@ static void sps_plan(struct song_pcm_scan *scan,const struct song_native_deps *d
         else if(state==3)scan->reserved++;
         else scan->unknown=1;
     }
+    /* An archive name on a native PCM reference is a conflict, not
+     * audio. Incomplete native plans stay native-only. Every unreferenced
+     * reserved bit is a same-project Parts/Knobs archive candidate. */
+    if(!scan->missing && !scan->reserved && !scan->unknown)
+        for(unsigned slot=0;slot<128;slot++)if(sps_has(d->reserved,slot)&&!sps_has(refs,slot)){
+            sps_add(scan->plan,slot);sps_add(scan->archives,slot);scan->archive_total++;
+        }
 }
 static unsigned sps_next(const struct song_pcm_scan *scan){
     for(unsigned slot=0;slot<128;slot++)

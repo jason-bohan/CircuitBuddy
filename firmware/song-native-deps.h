@@ -6,6 +6,8 @@ enum { SND_PATTERN_AT=0x2e4, SND_PATTERN_STRIDE=0xa28, SND_PATTERN_COUNT=64 };
 struct song_native_deps {
     uint8_t header[12],base[8],flips[16];
     uint8_t pack,project,ready,scroll,pattern,step,hit,native_ready;
+    /* reserved marks referenced non-audio names OR same-project archive
+     * rows. Nonreferenced, unrelated reserved names need no storage. */
     uint8_t listed[16],reserved[16],pcm_rows,pcm_count,pcm_last;
     char names[5][29];
     uint16_t flip_hits,unknown_flips,check_page,scan_page,guide_page;
