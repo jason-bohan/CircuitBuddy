@@ -23,7 +23,7 @@ struct clip_status { uint32_t tag, generation; uint8_t pattern, capture, result,
 
 enum {
     BUTTON_SAMPLE = 8, BUTTON_NOTE = 9, BUTTON_VELOCITY = 10, BUTTON_PATTERNS = 13,
-    BUTTON_MIXER = 14, BUTTON_DOWN = 19, BUTTON_UP = 20, BUTTON_PROJECTS = 26
+    BUTTON_MIXER = 14, BUTTON_DOWN = 19, BUTTON_UP = 20, BUTTON_SAVE = 25, BUTTON_PROJECTS = 26
 };
 enum { HOLD_FRAMES = 33 }; /* approximately 350 ms at the host's 94 Hz */
 
@@ -46,6 +46,7 @@ struct grid {
     uint8_t op, sequence, pattern[8], start[8], end[8];
     uint8_t delay, dirty;
     uint8_t cue_hold; /* Patterns: 1 held, 2 held and a section pad tapped */
+    uint8_t naming; /* in alignment padding, preserves all host offsets */
     uint32_t generation;
     struct change queue[16];
     uint32_t bar_steps;
@@ -72,6 +73,7 @@ struct grid {
     uint8_t macro[8]; /* last value sent per macro; 64 = the preset as designed */
     uint8_t layout_sound, custom_pick;
     uint8_t project_seen; /* last applied-project sample: 128 | slot | load parity << 6, 0 unknown */
+    uint32_t physical; /* down edges, including pads with no musical action */
 };
 _Static_assert(sizeof(struct grid) <= 0x3d0 - MC_RAM, "module RAM budget");
 /* An opaque base: the compiler keeps it in a register and reaches fields by
@@ -549,6 +551,13 @@ static unsigned pads_held(void){
 static unsigned busy(void){
     return pads_held() || GRID->drum_arm;
 }
+/* AF 32..36, low seven bits first. Retry the complete snapshot periodically
+ * so a missed packet or USB replug cannot strand a key. */
+static __attribute__((noinline)) void name_report(void){
+    uint32_t mask=GRID->physical;
+    for(unsigned k=32;k<=36;k++,mask>>=7)midi(0xafu|(k<<8)|((mask&127u)<<16));
+}
+static __attribute__((noinline)) void draw_pads(uint8_t *leds,unsigned frame_no,unsigned running,unsigned native);
 uint32_t frame(uint8_t *leds, uint32_t frame_no) {
     const struct map *M=map();
     unsigned native=pattern_host();
@@ -610,12 +619,70 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         if(GRID->exit_requested==2 && !midi(0x014baf))return 1;
         publish_roll(0);release_synth();return 0;
     }
+    if(GRID->naming){
+        if(!(frame_no&7))name_report();
+        STATUS->safe=0;
+        for(unsigned p=0;p<32;p++){
+            if((GRID->physical>>p&1) && !GRID->held[p].age)paint(leds,p,220,225,245);
+            else if(p<26)paint(leds,p,18,84,60);
+            else paint(leds,p,75,40,102);
+        }
+        return 1;
+    }
     unsigned running=native && GRID->playing && GRID->pulse<96;
     unsigned anchor=GRID->synth_selected?JQ:GRID->bank;
     unsigned live_page=playing_step(anchor)/8;
     if (GRID->engine_slot<2 && running && GRID->follow && (GRID->ready>>anchor&1)) GRID->page=live_page;
     if(running && GRID->follow && GRID->engine_slot>=2)GRID->page=GRID->pulse/48;
     if(native && GRID->engine_slot<2)publish_roll(running);
+    draw_pads(leds,frame_no,running,native);
+    for (unsigned i=0; i<8; ++i) leds[GRID->page_led[i]]= i==GRID->page ? 190 : 12;
+    unsigned beat=GRID->pulse%24<12;
+    if (native) {
+        for (unsigned i=4;i<8;i++) leds[GRID->page_led[i]]=0;
+        if(GRID->synth_selected){leds[GRID->page_led[2]]=0;leds[GRID->page_led[3]]=0;}
+        if (running && live_page!=GRID->page) leds[GRID->page_led[live_page]]=90;
+        if (!GRID->edit) {
+            unsigned sel=running && !beat ? 120 : 210;
+            for (unsigned i=0;i<8;i++) leds[GRID->page_led[i]]=i==GRID->engine_slot ? sel : 22;
+        }
+        leds[200]=GRID->follow ? 170 : 8; /* Patterns / View Lock */
+        leds[201]=GRID->follow ? 140 : 8;
+        leds[179]=running ? 185 : 16;
+        leds[217]=GRID->dirty ? 160 : 16;
+        leds[188]=(GRID->capture||GRID->drum_arm||GRID->slot_rec)?slow_pulse(frame_no):(GRID->synth_selected||GRID->engine_slot>=2)?30:0;
+        leds[216]=GRID->error ? 240 : 0;
+        if (GRID->error) GRID->error--;
+    }
+    if(GRID->layout_edit){
+        leds[23]=60;leds[8]=150;leds[9]=160;
+        for(unsigned i=0;i<8;i++)leds[GRID->page_led[i]]=i==(GRID->custom_pick?GRID->layout_sound:GRID->shape)?210:22;
+    }
+    /* While choosing colours the top row lines up with the eight slot buttons. */
+    if(GRID->mixer_button)for(unsigned i=0;i<8;i++){
+        const uint8_t *rgb=M->colour[slot_ink(i)];
+        if(!GRID->held[i].active && !GRID->held[i].piano)
+            paint(leds,i,rgb[0],rgb[1],rgb[2]);
+    }
+    /* OXI pending action: the queued section flashes green in tempo until the bar line;
+     * the live one is solid white. Pads 1-2 show it while Patterns is held. */
+    unsigned flash=GRID->cue_next && beat;
+    if(GRID->cue_next)leds[200]=leds[201]=flash?220:0;
+    if(GRID->cue_hold)for(unsigned i=0;i<2;i++){
+        unsigned live=i==GRID->cue_live;
+        if(!live && GRID->cue_next)paint(leds,i,flash?40:4,flash?210:24,flash?70:8);
+        else paint(leds,i,live?200:14,live?205:14,live?215:18);
+    }
+    leds[42]=GRID->edit ? 12 : 160; /* Sample */
+    leds[27]=leds[28]=GRID->acid?150:0; /* Velocity: the keyboard plays the 303 */
+    leds[35]=GRID->edit ? 160 : 12; /* Note */
+    leds[52]=GRID->bank ? 160 : 12;
+    leds[55]=GRID->bank ? 12 : 160;
+    return 1;
+}
+
+static __attribute__((noinline)) void draw_pads(uint8_t *leds,unsigned frame_no,unsigned running,unsigned native){
+    const struct map *M=map();
     for (unsigned p=0; p<32; ++p) {
         struct press *held = &GRID->held[p];
         if (held->active && held->age < HOLD_FRAMES) ++held->age;
@@ -695,49 +762,6 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         } else
             paint(leds,p,rgb[0]>>shift,rgb[1]>>shift,rgb[2]>>shift);
     }
-    for (unsigned i=0; i<8; ++i) leds[GRID->page_led[i]]= i==GRID->page ? 190 : 12;
-    unsigned beat=GRID->pulse%24<12;
-    if (native) {
-        for (unsigned i=4;i<8;i++) leds[GRID->page_led[i]]=0;
-        if(GRID->synth_selected){leds[GRID->page_led[2]]=0;leds[GRID->page_led[3]]=0;}
-        if (running && live_page!=GRID->page) leds[GRID->page_led[live_page]]=90;
-        if (!GRID->edit) {
-            unsigned sel=running && !beat ? 120 : 210;
-            for (unsigned i=0;i<8;i++) leds[GRID->page_led[i]]=i==GRID->engine_slot ? sel : 22;
-        }
-        leds[200]=GRID->follow ? 170 : 8; /* Patterns / View Lock */
-        leds[201]=GRID->follow ? 140 : 8;
-        leds[179]=running ? 185 : 16;
-        leds[217]=GRID->dirty ? 160 : 16;
-        leds[188]=(GRID->capture||GRID->drum_arm||GRID->slot_rec)?slow_pulse(frame_no):(GRID->synth_selected||GRID->engine_slot>=2)?30:0;
-        leds[216]=GRID->error ? 240 : 0;
-        if (GRID->error) GRID->error--;
-    }
-    if(GRID->layout_edit){
-        leds[23]=60;leds[8]=150;leds[9]=160;
-        for(unsigned i=0;i<8;i++)leds[GRID->page_led[i]]=i==(GRID->custom_pick?GRID->layout_sound:GRID->shape)?210:22;
-    }
-    /* While choosing colours the top row lines up with the eight slot buttons. */
-    if(GRID->mixer_button)for(unsigned i=0;i<8;i++){
-        const uint8_t *rgb=M->colour[slot_ink(i)];
-        if(!GRID->held[i].active && !GRID->held[i].piano)
-            paint(leds,i,rgb[0],rgb[1],rgb[2]);
-    }
-    /* OXI pending action: the queued section flashes green in tempo until the bar line;
-     * the live one is solid white. Pads 1-2 show it while Patterns is held. */
-    unsigned flash=GRID->cue_next && beat;
-    if(GRID->cue_next)leds[200]=leds[201]=flash?220:0;
-    if(GRID->cue_hold)for(unsigned i=0;i<2;i++){
-        unsigned live=i==GRID->cue_live;
-        if(!live && GRID->cue_next)paint(leds,i,flash?40:4,flash?210:24,flash?70:8);
-        else paint(leds,i,live?200:14,live?205:14,live?215:18);
-    }
-    leds[42]=GRID->edit ? 12 : 160; /* Sample */
-    leds[27]=leds[28]=GRID->acid?150:0; /* Velocity: the keyboard plays the 303 */
-    leds[35]=GRID->edit ? 160 : 12; /* Note */
-    leds[52]=GRID->bank ? 160 : 12;
-    leds[55]=GRID->bank ? 12 : 160;
-    return 1;
 }
 
 static void synth_edit(unsigned step,unsigned action,unsigned value){
@@ -749,15 +773,77 @@ static void clear_engine_hold(void){
     GRID->engine_held=0;GRID->engine_browsed=0;GRID->engine_delta=0;GRID->engine_hold=0;
 }
 static __attribute__((noinline)) int rec_play_event(uint32_t index, uint32_t value, unsigned allow){
+    /* Ignore a release whose press was consumed by the naming modal. */
+    unsigned was_record=GRID->rec_down;
     if(index==16)GRID->rec_down=value!=0;else GRID->play_down=value!=0;
     int hit=0;
     if(allow && GRID->rec_down && GRID->play_down && !GRID->chord_used){GRID->chord_used=1;hit=2;}
-    else if(allow && index==16 && !value && !GRID->chord_used)hit=1;
+    else if(allow && index==16 && !value && was_record && !GRID->chord_used)hit=1;
     if(!GRID->rec_down && !GRID->play_down)GRID->chord_used=0;
     return hit;
 }
+static __attribute__((noinline)) void piano_event(unsigned index,unsigned value){
+    unsigned vel=(value&256)?(value&255)/2:0;
+    struct press *h=&GRID->held[index];
+    int k=piano_key(index);
+    if(k>=0 && (vel!=0)!=h->piano){
+        /* Pad 31 and pad 8 are two switches for one pitch. Latch each light,
+           send the attack on the first press and the release on the last lift. */
+        unsigned shared=(index==31 || index==8) && GRID->held[39-index].piano,ok=shared;
+        if(GRID->acid){
+            /* One note at a time, as the engine plays. A new key while one sounds
+             * is sent as the next note and the engine decides on a slide; only
+             * the sounding key's lift ends it. A hard press (>= 100) is its accent. */
+            if(vel)h->velocity=GRID->acid_base+k;
+            unsigned n=h->velocity;
+            if(!ok){
+                if(vel){if((ok=mc_note_port(7,n,vel)))GRID->acid_note=n;}
+                else{ok=1;if(n==GRID->acid_note)acid_off();}
+            }
+        }else if(!ok)ok=midi(0xa5u|((24u+k)<<8)|(vel<<16));
+        if(ok)h->piano=vel!=0;
+    }
+}
+
+/* Keep the opaque RAM base in a local for each half of input. Smaller
+ * dispatchers reduce register spills and keep the pattern mailbox clear. */
+#undef GRID
+static __attribute__((noinline)) void grid_play_input(unsigned kind,unsigned index,unsigned value);
 void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
     (void)leds;
+    struct grid *const GRID=grid_base();
+    if(kind==1 && index<32){
+        uint32_t bit=1u<<index;
+        if(value&256)GRID->physical|=bit;else GRID->physical&=~bit;
+    }
+    if(GRID->naming){
+        if(kind==1 && index<32){
+            if(!(value&256))GRID->held[index].age=0;
+            midi(0x25afu|((index|((value&256)>>3))<<16));
+        }
+        if(kind==2 && index==BUTTON_SAVE && value && !GRID->physical){
+            GRID->naming=0;
+            midi(0x26afu);
+        }
+        return;
+    }
+    /* Mixer + Save enters typing. Save alone leaves after all pads lift. */
+    if(kind==2 && index==BUTTON_SAVE && value && GRID->mixer_button && pattern_host()){
+        GRID->mixer_button=2;
+        if(GRID->capture || GRID->drum_arm || GRID->slot_rec || GRID->layout_edit ||
+           GRID->rec_down || GRID->play_down || GRID->engine_held || GRID->cue_hold)return;
+        for(unsigned p=0;p<32;p++)if(GRID->held[p].active)return;
+        for(unsigned p=0;p<32;p++)if(GRID->held[p].piano){
+            piano_event(p,0);
+            if(GRID->held[p].piano)return;
+        }
+        /* No active edit at entry. Reuse idle ages to dim quarantined pads. */
+        for(unsigned p=0;p<32;p++)GRID->held[p].age=(GRID->physical>>p)&1;
+        GRID->sample_down=GRID->mixer_button=0;
+        GRID->naming=1;
+        name_report();
+        return;
+    }
     /* Hold Patterns and tap pad 1 (Verse) or 2 (Fill) to cue that section at the next
      * bar line; tap either again to cancel. A plain tap still toggles View Lock, on release. */
     if(kind==2 && index==BUTTON_PATTERNS && pattern_host()){
@@ -905,28 +991,14 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
             return;
         }
     }
+    grid_play_input(kind,index,value);
+}
+
+static __attribute__((noinline)) void grid_play_input(unsigned kind,unsigned index,unsigned value){
+    struct grid *const GRID=grid_base();
     if(kind==1 && index<32 && (GRID->held[index].piano ||
         ((GRID->engine_slot>=2 || GRID->synth_selected) && !GRID->edit))){
-        unsigned vel=(value&256)?(value&255)/2:0;
-        struct press *h=&GRID->held[index];
-        int k=piano_key(index);
-        if(k>=0 && (vel!=0)!=h->piano){
-            /* Pad 31 and pad 8 are two switches for one pitch. Latch each light,
-               send the attack on the first press and the release on the last lift. */
-            unsigned shared=(index==31 || index==8) && GRID->held[39-index].piano,ok=shared;
-            if(GRID->acid){
-                /* One note at a time, as the engine plays. A new key while one sounds
-                 * is sent as the next note and the engine decides on a slide; only
-                 * the sounding key's lift ends it. A hard press (>= 100) is its accent. */
-                if(vel)h->velocity=GRID->acid_base+k;
-                unsigned n=h->velocity;
-                if(!ok){
-                    if(vel){if((ok=mc_note_port(7,n,vel)))GRID->acid_note=n;}
-                    else{ok=1;if(n==GRID->acid_note)acid_off();}
-                }
-            }else if(!ok)ok=midi(0xa5u|((24u+k)<<8)|(vel<<16));
-            if(ok)h->piano=vel!=0;
-        }
+        piano_event(index,value);
         return;
     }
     if(GRID->engine_slot>=2){
@@ -974,7 +1046,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
                     midi(0xacu|pitch|selection);h->active=0;}
             }
         }
-        if(kind==2 && value && (index==BUTTON_PROJECTS || index==25))GRID->exit_requested=index==25 && pattern_host()?2:1;
+        if(kind==2 && value && (index==BUTTON_PROJECTS || index==BUTTON_SAVE))GRID->exit_requested=index==BUTTON_SAVE && pattern_host()?2:1;
         return;
     }
     if(!GRID->synth_selected && !GRID->edit && !GRID->drum_arm && kind==2 && index==12 && value){
@@ -1074,7 +1146,7 @@ void input(uint8_t *leds, uint32_t kind, uint32_t index, uint32_t value) {
                 }
             } else GRID->edit=1;
         }
-        else if (index==BUTTON_PROJECTS || (index==25 && pattern_host())) GRID->exit_requested=index==25?2:1;
+        else if (index==BUTTON_PROJECTS || (index==BUTTON_SAVE && pattern_host())) GRID->exit_requested=index==BUTTON_SAVE?2:1;
         return;
     }
     if (kind!=1 || index>=32) return;

@@ -50,6 +50,8 @@ static inline uint32_t cb_song_pads_end(uint32_t epoch){
     return held;
 }
 
+#include "song-grid.h"
+
 static int cb_song_collision(void){
     /* A copy cannot silently reuse its source title. SM5 must additionally
      * recheck the full verified index before allocating or publishing an ID. */
@@ -63,6 +65,7 @@ static int cb_song_collision(void){
  * retire a stale active edit and discard its old unbound RAM-only proposal.
  * Keep any held-pad receipt until the input owner collects it. */
 static void cb_song_context_changed(void){
+    song_grid_reset();
     const unsigned active=song_edit.state!=SONG_NAME_CLOSED || song_pads.active;
     if(!active && !song_draft.length)return;
     if(active){
@@ -93,6 +96,7 @@ static int cb_song_recording_busy(void){
 
 static int cb_song_controls(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
     const unsigned chord=(1u<<B_HOME)|(1u<<B_SAVE);
+    song_grid_poll();
     if(!song_releasing && song_edit.state!=SONG_NAME_EDITING &&
        (buttons!=chord || !(push&(1u<<B_SAVE))))return 0;
     /* Encoder deltas accumulate until read, including during exit. */
@@ -168,7 +172,7 @@ static int cb_song_frame(void){
     if(cb_dirty){
         int blocked=cb_song_collision();
         if(song_strip)song_panel_draw(&song_edit,blocked);
-        else song_keyboard_panel_draw(&song_edit,&song_pads,song_edit.epoch,blocked);
+        else song_keyboard_panel_draw(&song_edit,&song_pads,song_edit.epoch,blocked,song_grid.live);
     }
     return 1;
 }

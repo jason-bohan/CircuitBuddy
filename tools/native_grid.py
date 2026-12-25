@@ -9,7 +9,7 @@ try:
 except ImportError:
     from unicorn_grid_host import HOST_TABLE, IMAGE, LEDS, REGION, ModuleCpu  # noqa: F401
 
-IMAGE_SHA256 = "05bc614495876bd868e57d2fe9950cc72438a6cd610e21b8864b9699c009737e"
+IMAGE_SHA256 = "98e33cc4fdc95ee8054a34f5e15133afa6de726c55088f0262d284d4df5fd4cf"
 
 
 def valid_wts_notes(notes, length, track7_has_steps):

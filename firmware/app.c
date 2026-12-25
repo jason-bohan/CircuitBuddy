@@ -45,6 +45,7 @@ static unsigned cb_editor_redraw;
 static unsigned cb_engine_pick,cb_engine,cb_slot_number,cb_slot_kind;
 static unsigned cb_project_id=~0u;
 static void cb_song_context_changed(void);
+static void song_grid_receive(unsigned key,unsigned value);
 static int cb_song_owns_input(void);
 static void sb_context_changed(void);
 static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2);
@@ -2202,6 +2203,11 @@ int app_expect(const char *what,int *got){
             else {uint32_t hash=0;for(const char *p=s->name[at];*p;p++)hash=hash*31u+(uint8_t)*p;*got=(int)(hash&0x7fffffffu);}
         }
         return 1;
+    }
+    if(!strcmp(what,"song_grid")){*got=song_grid.live;return 1;}
+    if(!strcmp(what,"song_pad")){
+        uint32_t held=song_keys_highlight(&song_pads,&song_edit,song_edit.epoch);
+        *got=held?(int)__builtin_ctz(held)+1:0;return 1;
     }
     if(!strcmp(what,"song_open")){*got=song_edit.state==SONG_NAME_EDITING;return 1;}
     if(!strcmp(what,"song_cursor")){*got=song_edit.cursor;return 1;}

@@ -29,7 +29,7 @@ static void paint(int destination_blocked){
     struct song_name_editor before=e;
     struct song_name_keys before_keys=keys;
     row=0;
-    song_keyboard_panel_draw(&e,&keys,epoch,destination_blocked);
+    song_keyboard_panel_draw(&e,&keys,epoch,destination_blocked,1);
     assert(row==240 && !cv_cuts);
     assert(!memcmp(&before,&e,sizeof e) && !memcmp(&before_keys,&keys,sizeof keys));
     const uint32_t held=song_keys_highlight(&keys,&e,epoch);
@@ -104,7 +104,7 @@ int main(int argc,char **argv){
         }
         finish();
     }
-    row=0; song_keyboard_panel_draw(&e,&keys,epoch,0); assert(!row);
+    row=0; song_keyboard_panel_draw(&e,&keys,epoch,0,0); assert(!row);
     char full[65];
     memset(full,'W',62);memcpy(full+62,"\xc3\xa9",3);
     begin(full,0);
@@ -117,9 +117,9 @@ int main(int argc,char **argv){
     finish();
     begin("",0);paint(0);finish();
     begin("Midnight Run",0);paint(0); // same display name may be a new destination.
-    row=0;song_keyboard_panel_draw(&e,&keys,epoch-1,0);assert(!row);
+    row=0;song_keyboard_panel_draw(&e,&keys,epoch-1,0,0);assert(!row);
     assert(song_panel_input(&e,epoch,0,0,0,1u<<B_SAVE,0)==SONG_NAME_OK);
-    row=0;song_keyboard_panel_draw(&e,&keys,epoch,0);assert(!row);
+    row=0;song_keyboard_panel_draw(&e,&keys,epoch,0,0);assert(!row);
     struct song_name_proposal proposal;
     assert(song_name_take(&e,epoch,&proposal)==SONG_NAME_OK && proposal.new_id);
     song_keys_retire(&keys,epoch);
