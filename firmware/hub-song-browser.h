@@ -248,7 +248,8 @@ static void sb_guide_begin(struct song_native_deps *d){
     /* Only a complete, all-valid, unskipped preselection scan is a
      * baseline. A partial scan must never look like whole PCM evidence. */
     if(scan && (scan->active || !scan->total || scan->done!=scan->total || scan->ok!=scan->total ||
-       scan->missing || scan->reserved || scan->unknown))sb_scan_release(d);
+       scan->missing || scan->reserved || scan->unknown || scan->archive_done!=scan->archive_total ||
+       scan->archive_ok!=scan->archive_total))sb_scan_release(d);
     sb_check_release(d);d->scan_mode=d->check_state=0;
     d->guide_page=hp_lease();
     struct sb_manual_guide *g=sb_guide(d);
@@ -313,7 +314,9 @@ static void sb_pcm_read_byte(unsigned pos,uint8_t b){
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
     struct song_pcm_check *w=sb_pcm_checker(d);
     if(!s || !w || s->phase!=SB_READING || d->check_state!=1)return;
-    spc_byte(w,pos,direct.declared,b);
+    const struct song_pcm_scan *scan=sb_scan(d);
+    if(!scan || !scan->active || !sps_has(scan->archives,d->check_slot))
+        spc_byte(w,pos,direct.declared,b);
     if(!(pos&16383u))app_redraw();
 }
 static int sb_pcm_read_done(void){
@@ -323,12 +326,17 @@ static int sb_pcm_read_done(void){
     unsigned valid=spc_valid(w,direct.declared);
     struct song_pcm_scan *scan=sb_scan(d);
     if(scan && scan->active){
-        unsigned slot=d->check_slot;
+        unsigned slot=d->check_slot,archive=sps_has(scan->archives,slot);
         uint8_t *crc=sps_crc(scan,slot);
         struct sb_manual_guide *g=sb_guide(d);
+        /* direct-rhythm has already accepted full size/order/transport CRC.
+         * Archive reads compare bytes only, not content or WAV validity. */
+        if(archive)valid=direct.declared>0;
         if(g && g->stage==SG_PCM)valid=valid && direct_le32(crc)==~direct.crc;
         else for(unsigned i=0;i<4;i++)crc[i]=(uint8_t)(~direct.crc>>(8*i));
-        sps_add(valid?scan->good:scan->bad,slot);scan->done++;scan->ok+=valid;
+        sps_add(valid?scan->good:scan->bad,slot);
+        if(archive){scan->archive_done++;scan->archive_ok+=valid;}
+        else{scan->done++;scan->ok+=valid;}
         sb_end_read();sb_scan_queue(s,d,scan);return 1;
     }
     d->check_state=valid?2:3;
@@ -350,10 +358,14 @@ static int sb_match(const char *query,const uint8_t *name,unsigned len){
 /* Directory CRC is over validated ordered (slot, length, exact name) rows.
  * Include all native references and every recognized Parts/Knobs generation
  * for this project, not unrelated samples or another project's archives.
- * This is locator evidence only: we never read or interpret archive bytes here. */
-static int sb_relevant_row(const struct song_native_deps *d,unsigned slot,const uint8_t *name,unsigned n){
+ * This is locator evidence only; optional K2 All checks archive bytes
+ * separately and never interprets them as PCM. */
+static int sb_native_ref(const struct song_native_deps *d,unsigned slot){
     if(sb_has(d->flips,slot))return 1;
     for(unsigned i=0;i<8;i++)if(d->base[i]==slot)return 1;
+    return 0;
+}
+static int sb_project_archive(const struct song_native_deps *d,const uint8_t *name,unsigned n){
     if(!lib_state_name(name,n))return 0;
     unsigned skip=0;
     while(skip<n && lib_digit(name[skip]))skip++;
@@ -385,14 +397,15 @@ static void sb_pcm_directory(struct sb_state *s,const uint8_t *h,unsigned n){
         if(slot>=128 || (d->pcm_rows && slot<=d->pcm_last) || end==11){sb_failed(9);return;}
         for(unsigned i=11;i<end;i++)if(h[i]<32 || h[i]>=127){sb_failed(9);return;}
         d->pcm_last=(uint8_t)slot;d->pcm_rows++;
-        if(sb_relevant_row(d,slot,h+11,end-11)){
+        unsigned ref=sb_native_ref(d,slot),archive=sb_project_archive(d,h+11,end-11);
+        if(ref || archive){
             sb_directory_row(g?g->directory_crc:d->directory_crc,slot,h+11,end-11);
             if(g)g->directory_rows++;else d->directory_rows++;
         }
         if(!g){
             unsigned bit=1u<<(slot%8);
             d->listed[slot/8]|=(uint8_t)bit;
-            if(lib_state_name(h+11,end-11))d->reserved[slot/8]|=(uint8_t)bit;
+            if(archive || (ref && lib_state_name(h+11,end-11)))d->reserved[slot/8]|=(uint8_t)bit;
             for(unsigned i=0;i<5;i++)if(snd_row_slot(d,d->scroll+i)==slot)
                 cb_copy(d->names[i],sizeof d->names[i],h+11,end-11);
         }
@@ -405,7 +418,7 @@ static void sb_pcm_directory(struct sb_state *s,const uint8_t *h,unsigned n){
         struct song_pcm_scan *scan=sb_scan(d);
         if(same && scan){
             memset(scan->good,0,sizeof scan->good);memset(scan->bad,0,sizeof scan->bad);
-            scan->done=scan->ok=0;g->stage=SG_PCM;sb_scan_queue(s,d,scan);return;
+            scan->done=scan->ok=scan->archive_done=scan->archive_ok=0;g->stage=SG_PCM;sb_scan_queue(s,d,scan);return;
         }
         sb_scan_release(d);g->stage=same?SG_MATCH:SG_NAMES_CHANGED;
     }else d->ready=1;
@@ -655,13 +668,18 @@ static void sb_scan_detail(const struct song_native_deps *d){
         cb_number(scan->total,summary+panel_len(summary));
     }else memcpy(summary,"Check all PCM",14);
     cv_text(10,1,&FONT_XS,summary,P_MINT);
+    char archive_summary[28];
     const char *right="Revision unknown";
+    if(scan && scan->archive_total){
+        panel_value(archive_summary,scan->active?"Arc read ":"Arc CRC ",scan->active?scan->archive_done:scan->archive_ok,"/");
+        cb_number(scan->archive_total,archive_summary+panel_len(archive_summary));right=archive_summary;
+    }
     cv_text(230-text_w(&FONT_XS,right),1,&FONT_XS,right,P_GRAY);cv_blit(0,68);
     for(unsigned i=0;i<5;i++){
         cv_begin(240,24,C_BLACK);
         if(!scan || scan->active){
             if(i==1 && scan && scan->active){
-                char msg[32];panel_value(msg,"Reading PCM ",d->check_slot,"");
+                char msg[32];panel_value(msg,sps_has(scan->archives,d->check_slot)?"Reading archive ":"Reading PCM ",d->check_slot,"");
                 cv_text(15,3,&FONT_S,msg,P_SKY);
             }
             if(i==2)cv_text(15,3,&FONT_S,scan?"One read per slot":d->scan_error?"Track RAM full":"SEL to check all",scan?P_GRAY:P_TEXT);
@@ -769,9 +787,9 @@ static void sb_guide_detail(const struct sb_state *s,const struct song_native_de
         cv_begin(240,24,C_BLACK);
         const char *msg=0;uint16_t ink=P_TEXT;char progress[32];
         if(s->phase!=SB_READY){
-            if(i==1)msg=g->stage==SG_PCM?"Rechecking native PCM":g->stage==SG_NATIVE?"Re-reading saved project":g->stage==SG_DIRECTORY?"Rechecking file names":"Reading live pack";
+            if(i==1)msg=g->stage==SG_PCM?(scan && scan->archive_total?"Rechecking song files":"Rechecking native PCM"):g->stage==SG_NATIVE?"Re-reading saved project":g->stage==SG_DIRECTORY?"Rechecking file names":"Reading live pack";
             if(i==2 && g->stage==SG_PCM && scan){
-                panel_value(progress,"Checked ",scan->done," / ");cb_number(scan->total,progress+panel_len(progress));msg=progress;
+                panel_value(progress,"Checked ",scan->done+scan->archive_done," / ");cb_number(scan->total+scan->archive_total,progress+panel_len(progress));msg=progress;
             }else if(i==2)msg="No selection sent";
             footer="SEQ Cancel";
         }else if(g->stage==SG_MATCH || g->stage==SG_CHANGED || g->stage==SG_NAMES_CHANGED){
@@ -779,7 +797,12 @@ static void sb_guide_detail(const struct sb_state *s,const struct song_native_de
             if(i==1)msg="Reported pack / slot match";
             if(i==2){msg=g->stage==SG_CHANGED?"Saved file CRC changed":"Saved file CRC matches";ink=g->stage==SG_CHANGED?P_WARN:P_MINT;}
             if(i==3){
-                if(scan && g->stage==SG_MATCH){msg=scan->ok==scan->total?"Native PCM CRCs match":"Native PCM differs";ink=scan->ok==scan->total?P_MINT:P_WARN;}
+                if(scan && g->stage==SG_MATCH){
+                    unsigned pcm=scan->ok==scan->total,archives=scan->archive_ok==scan->archive_total;
+                    msg=scan->archive_total?(pcm?(archives?"PCM + archive CRCs match":"Archive CRCs differ"):(archives?"Native PCM differs":"PCM / archives differ")):
+                        (pcm?"Native PCM CRCs match":"Native PCM differs");
+                    ink=pcm && archives?P_MINT:P_WARN;
+                }
                 else if(g->stage==SG_NAMES_CHANGED){msg="Song file names differ";ink=P_WARN;}
                 else msg=g->stage==SG_MATCH?"File name CRCs match":"Applied revision unknown";
             }

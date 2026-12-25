@@ -152,8 +152,13 @@ the guide freezes that displayed numeric location and the observed native
 file CRC. It uses a temporary leased page and no persistent identity
 marker. Optionally, before K3 Guide turn K2 right (All), press SEL and
 wait for the deduplicated native PCM scan. Only a completed scan with
-every referenced slot valid and no missing, reserved or unknown slot
-is retained for the guide; otherwise the check remains native-file only.
+every referenced native slot valid and no missing, reserved or unknown slot
+is retained for the guide. With a complete reference plan, K2 All also
+reads all listed Parts/Knobs archive generations for the target project,
+including backups, and records their full transfer CRCs independently of
+audio validity. Archive counts are shown separately. The guide only
+retains a fully completed scan; otherwise the check remains native-file
+and directory only.
 Preserve any unsaved edits explicitly on the Rhythm before manually changing anything. The guide itself sends no PC, Save, Start or
 pack-select commands.
 
@@ -196,10 +201,12 @@ pack-select commands.
    generation for that project. A renamed or moved referenced sample, or a
    newly listed/removed archive, invalidates the earlier file plan; unrelated
    files do not. **Song file names differ** means re-inspect before continuing.
-   This is only locator evidence, not proof of archive payloads or which
-   generation loaded. If the directory matches and a complete PCM scan was
-   retained, reread every referenced PCM slot from the same target pack and
-   compare each full CRC with the original.
+   This directory check alone is only locator evidence. If the directory
+   matches and a complete K2 All scan was retained, reread every referenced
+   native PCM slot and same-project listed Parts/Knobs archive from the
+   same target pack; compare each full CRC with the original. The archive
+   transfer CRC confirms byte equality only, not structurally valid archive
+   contents, embedded take references, or which generation loaded.
    Nothing is loaded or played. Progress is shown during the second pass.
    A different CRC or invalid WAV is reported as Native PCM differs; a
    read failure retires the attempt. Native changes skip the PCM comparison
@@ -208,8 +215,10 @@ pack-select commands.
    Reported pack/slot match, and Saved file CRC matches or changed.
    **File name CRCs match** indicates the relevant directory check alone.
    An optional **Native PCM CRCs match** or **Native PCM differs** line
-   reports the second-pass result after the directory check, not a
-   saved-revision certificate.
+   reports the second-pass result after the directory check. When archives
+   were included, **PCM + archive CRCs match**, **Archive CRCs differ** or
+   **PCM / archives differ** distinguishes their byte comparison. None is
+   a saved-revision certificate.
    **Applied revision unknown / Whole restore unverified / Open blocked**
    (or the combined **Applied / restore unverified** line) remain explicit.
    The stock settings reply has no request nonce; the adapter can drain old replies but cannot certify their freshness cryptographically. A matching saved-file CRC is not a comparison with
