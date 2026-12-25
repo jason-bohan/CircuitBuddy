@@ -83,10 +83,23 @@ class MetadataBrowser(unittest.TestCase):
         c.fm1_tap("SEL"); c.pump(100)
         c.rhythm_tap(9); c.pump(200)
         self.assertEqual(c.fm1_value("hub_part_pitch"), 60)
+        before = dict(c.card.samples)
+        native = dict(c.card.projects)
+        self.assertNotIn(1, before)
+        # card() assigns every native track to the missing PCM slot 1.
+        # Hidden metadata still occupies 0/2/4/21; SAVE must skip both
+        # those files and the missing native reference, not fill slot 1.
+        start = len(c.card.reads)
         c.fm1_tap("SAVE"); c.pump(4000)
-        self.assertEqual(c.card.written, [(1, "01_CB Parts 06-0002.wav", True)])
+        self.assertEqual(c.card.written, [(3, "03_CB Parts 06-0002.wav", True)])
+        headers = [m[16:19] for m in c.card.writes if len(m)>=20 and m[7]==1 and m[19]==1]
+        self.assertEqual(headers, [[5,7,3]])
+        self.assertIn((3,7,5), c.card.reads[start:])
+        self.assertNotIn(1, c.card.samples)
+        self.assertEqual(c.card.projects, native)
+        self.assertEqual({i: c.card.samples[i] for i in before}, before)
+        self.assertEqual(set(c.card.samples), set(RESERVED)|{3})
         self.assertEqual(c.card.samples[0], old)
-        self.assertTrue(set(RESERVED).issubset(c.card.samples))
 
     def test_metadata_only_is_an_empty_playable_directory(self):
         for hub in (True, False):

@@ -130,8 +130,12 @@ class PartsSaveTarget(unittest.TestCase):
                                       (0xf8, False, False), (0xf8, True, False),
                                       (0xfa, False, True)))
 
-    def test_short_rhythm_pulse_retires_unopened_write(self):
+    def test_short_rhythm_pulse_retires_reference_scan_open(self):
         self.guard_preflight_open(2, ((0xfa, False, True),))
+
+    def test_short_rhythm_pulse_retires_unopened_write(self):
+        # Initial PCM list, native list/read/relist, final PCM list, write.
+        self.guard_preflight_open(6, ((0xfa, False, True),))
 
     def test_short_rhythm_pulse_preserves_already_started_write(self):
         self.guard_started_write(False)
@@ -207,13 +211,13 @@ class PartsSaveTarget(unittest.TestCase):
 
                 c.card.answer = delay
                 c.fm1_tap("SAVE")
-                for _ in range(25):
-                    c.pump(80)
+                for _ in range(120):
+                    c.pump(50)
                     if held:
                         break
                 self.assertTrue(held, c.hub_log_text(30))
                 self.assertTrue(c.card.session)
-                self.assertEqual(c.fm1_value("direct_job"), 16 if nth == 1 else 18)
+                self.assertEqual(c.fm1_value("direct_job"), {1:16, 2:30, 6:18}[nth])
                 c.card.answer = answer
                 start = len(c.hub_log)
                 if status=="kit":
@@ -378,7 +382,7 @@ class PartsSaveTarget(unittest.TestCase):
 
     def test_local_play_keeps_parts_save_in_flight(self):
         prefix = [240, 0, 32, 41, 1, 99, 3]
-        for stage in ("directory", "write header", "backup verification"):
+        for stage in ("directory", "native references", "write header", "backup verification"):
             with self.subTest(stage=stage):
                 c = self.rig()
                 if stage == "backup verification":
@@ -395,18 +399,25 @@ class PartsSaveTarget(unittest.TestCase):
                     match = ((stage == "directory" and msg[:8] == prefix + [11]) or
                              (len(msg) >= 20 and msg[:8] == prefix + [1] and
                               ((stage == "write header" and msg[19] == 1) or
-                               (stage == "backup verification" and msg[19] == 2))))
+                               (stage == "native references" and msg[16]==3 and msg[19]==2) or
+                               (stage == "backup verification" and msg[16]==5 and msg[19] == 2))))
                     if not held and match and replies:
                         held.extend(replies)
                         return []
                     return replies
 
                 c.card.answer = delay
-                c.fm1_tap("SAVE"); c.pump(300)
+                c.fm1_tap("SAVE")
+                # Wait for the deliberately held protocol milestone, including
+                # a potentially lengthy saved-project reference scan.
+                for _ in range(120):
+                    c.pump(50)
+                    if held: break
                 self.assertTrue(held, c.hub_log_text(30))
                 self.assertTrue(c.card.session)
                 job = c.fm1_value("direct_job")
-                self.assertIn(job, (16, 17, 18))
+                self.assertEqual(job, {"directory":16, "native references":31,
+                                       "write header":18, "backup verification":17}[stage])
                 start = len(c.hub_log)
                 writes = len(c.card.writes)
                 c.fm1_tap("PLAY"); c.pump(100)
@@ -420,7 +431,7 @@ class PartsSaveTarget(unittest.TestCase):
                 c.card.answer = answer
                 for packet in held:
                     c._hub_in(packet)
-                c.pump(3500)
+                c.pump(7000)
                 self.assertEqual(len(c.card.written), before + 1, c.hub_log_text(40))
                 self.assertTrue(c.card.written[-1][2])
                 self.assertEqual(c.fm1_value("hub_part_notes"), 3 if before else 2)

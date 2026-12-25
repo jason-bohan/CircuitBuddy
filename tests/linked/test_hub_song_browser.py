@@ -2854,6 +2854,15 @@ class HubSongBrowser(unittest.TestCase):
     def test_confirmed_save_keeps_its_lease_while_browser_refuses(self):
         c = self.c
         c.card.accept_writes = True
+        # setUp advertises six project rows for list/search tests but only
+        # stores the applied project's native file. A successful SAVE now
+        # requires complete reference evidence for every advertised row.
+        rows = c.card.entries(3, 7)
+        for slot, name in rows:
+            raw = c.card.projects[slot][1] if slot in c.card.projects else project(name, CARD["slots"])
+            c.card.projects[slot] = (name, raw)
+        native = dict(c.card.projects)
+        samples = dict(c.card.samples)
         c._hub_in([0xcf, 5])
         c.pump(100)
         c.rhythm_tap(8)
@@ -2874,6 +2883,7 @@ class HubSongBrowser(unittest.TestCase):
             return replies
 
         c.card.answer = delay
+        before_reads = len(c.card.reads)
         c.fm1_tap("SAVE")
         c.pump(300)
         self.assertTrue(held)
@@ -2887,8 +2897,19 @@ class HubSongBrowser(unittest.TestCase):
         c.card.answer = answer
         for packet in held:
             c._hub_in(packet)
-        c.pump(3000)
-        self.assertEqual(c.card.written, [(3, "03_CB Parts 06-0001.wav", True)])
+        # Six complete native reads precede the new archive. Wait for the
+        # verified write and released SAVE lease, not the old 3-second timer.
+        for _ in range(400):
+            c.pump(100)
+            if c.card.written and c.fm1_value("hub_part_file")<4 and c.fm1_value("direct_job")==0:
+                break
+        self.assertEqual(c.card.written, [(3, "03_CB Parts 06-0001.wav", True)], c.hub_log_text(40))
+        self.assertEqual([r for r in c.card.reads[before_reads:] if r[0]==3],
+                         [(3, 7, slot) for slot, _ in rows])
+        self.assertEqual(c.card.projects, native)
+        self.assertEqual({slot: c.card.samples[slot] for slot in samples}, samples)
+        self.assertFalse(c.card.session)
+        self.assertLess(c.fm1_value("hub_part_file"), 4)
         c.fm1_tap("SEL")
         c.pump(1200)
         self.assertEqual(c.fm1_value("songs_state"), 3)

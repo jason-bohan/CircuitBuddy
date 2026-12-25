@@ -38,7 +38,15 @@ or a physical card rollback is complete. Keep the previous backup and
 current edits, inspect the card copy before another deliberate SAVE, and
 never disconnect during the transfer. The rack, layout and verified take
 references are captured at the Save press; later knob edits remain live and
-require a second deliberate Save. This saves the Buddy rack, parts and
+require a second deliberate Save. A new Parts file (first or second generation)
+checks every listed saved native project in the pack for base and active Sample
+Flip references, checks attached take bytes, then rechecks settings and the PCM
+directory. A missing PCM file is not necessarily free: referenced slots are
+skipped. Large packs need more time for this preflight. Incomplete evidence,
+a changed project or no unreferenced slot leaves the edited parts unsaved;
+existing two-generation rotation still verifies the backup. The scan does not
+prove unsaved native RAM or unobservable concurrent card changes.
+This saves the Buddy rack, parts and
 layout (including previously verified Resample references), not the native
 Rhythm project or a new Resample WAV; save those separately. The reserved `CB Parts PP-GGGG.wav`,
 `CB Knobs PP-GGGG.wav` and `JQ<project>-<stamp>.wav` state files
