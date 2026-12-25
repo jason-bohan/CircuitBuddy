@@ -125,6 +125,31 @@ class HubSongLoad(song_open.HubSongOpen):
         self.assertEqual(c.fm1_value("songs_load"), 0)
         self.assertFalse(c.card.writes)
 
+    def test_pack_changed_during_the_baseline_wait_loads_nothing(self):
+        """Pacdot's delayed path: no AF 67 arrives, so the send waits for the
+        baseline; the pack switch happens during that wait."""
+        c = self.c
+        hub_in = c._hub_in
+
+        def no_beacon(msg):
+            if len(msg) == 3 and list(msg[:2]) == [0xAF, 67]:
+                return
+            hub_in(msg)
+
+        with patch.object(c, "_hub_in", side_effect=no_beacon):
+            self.guide_to_project_step()
+            start, applies = len(c.hub_log), c.rhythm.applies
+            c.fm1_tap("SEL"); c.pump(300)
+            self.assertEqual(c.fm1_value("songs_load"), 1)
+            c.fm1_tap("SEL"); c.pump(100)
+            self.assertEqual(c.fm1_value("songs_load"), 2, "waiting for a baseline")
+            self.assertEqual(self.program_changes(start), [])
+            c.rhythm.pack = c.card.pack = 7
+            c.pump(4500)
+        self.assertIn([0xF0, 0x00, 0x20, 0x29, 0x01, 0x63, 0x49, 0xF7], self.requests(start))
+        self.assertEqual(self.program_changes(start), [], "the pack check gates the delayed send too")
+        self.assertEqual(c.rhythm.applies, applies)
+
     def test_low_program_change_alone_does_not_confirm(self):
         """The Renode 7474 sent no Program Change back, so one arriving after a
         rejected load is no proof of it."""
