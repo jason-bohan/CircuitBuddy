@@ -1125,6 +1125,138 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(len(set(other)),1)
         self.assertNotEqual(pads[expected],other[0],"target must be the unique highlighted pad")
 
+    def save_guide_fixture(self, full=False, arm_only=False, old_mask=0):
+        c=self.c
+        c.rhythm.pack=c.card.pack=7
+        c.rhythm.apply_project(5);c._hub_in([0xcf,5]);c.pump(1200)
+        image=bytearray(project("Source",[0]*8))
+        image[8:12]=(1).to_bytes(4,"little")
+        image[pattern_offset(0,0)+3*8+2]=old_mask
+        files={5:image}
+        rows={i:f"Project {i+1}" for i in range(64)} if full else {0:"Other",5:"Source"}
+        entries=c.card.entries
+        original=c.card.file
+        c.card.entries=lambda kind,pack: sorted(rows.items()) if (kind,pack)==(3,7) else entries(kind,pack)
+        c.card.file=lambda kind,pack,slot: bytes(files[slot]) if (kind,pack)==(3,7) and slot in files else original(kind,pack,slot)
+        self.open_songs()
+        c.fm1_turn("SELECT",5 if full else 1);c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_project"),5)
+        c.fm1_tap("SEL");c.fm1_tap("EDIT");c.pump(1800)
+        self.assertEqual(c.fm1_value("songs_test_dep_ready"),1)
+        c.fm1_turn("K4",1);c.pump(100)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),10)
+        if not arm_only:
+            c.fm1_tap("SEL");c.pump(3500)
+            self.assertEqual(c.fm1_value("songs_test_guide_stage"),20 if full else 14)
+        return rows,files
+
+    def test_native_save_as_guide_checks_actual_destination_bytes_without_writing(self):
+        c=self.c
+        start=len(c.hub_log)
+        rows,files=self.save_guide_fixture()
+        # A separate owner gesture saves into the discovered first free slot.
+        # The harness represents its independent file service output, not proof
+        # that a physical native SAVE command was issued.
+        new=bytearray(files[5])
+        new[pattern_offset(0,0)+3*8+2]=1
+        rows[1]="Saved B";files[1]=new
+        c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"),1)
+        c.fm1_tap("SEL");c.pump(4500)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),19)
+        self.assertIn((3,7,1),c.card.reads)
+        self.assertFalse(c.card.writes)
+        self.assertFalse(any(m and m[0] in (0xcf,0xfa,0xfb,0xfc) for m in self.requests(start)))
+        self.assertFalse(c.card.session)
+
+    def test_native_save_as_guide_refuses_wrong_native_bytes_or_directory(self):
+        for damage in ("no toggle","other mask","source","extra slot","missing destination","bad format"):
+            with self.subTest(damage=damage):
+                self.c.close();self.setUp()
+                c=self.c
+                rows,files=self.save_guide_fixture()
+                new=bytearray(files[5])
+                if damage!="no toggle":new[pattern_offset(0,0)+3*8+2]=1
+                if damage=="other mask":new[pattern_offset(7,7)+31*8+2]=1
+                if damage=="source":files[5][20]^=1
+                if damage=="bad format":new[8]=2
+                if damage!="missing destination":
+                    rows[1]="Saved B";files[1]=new
+                if damage=="extra slot":rows[3]="Other new file"
+                c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1000)
+                c.fm1_tap("SEL");c.pump(4500)
+                self.assertNotEqual(c.fm1_value("songs_test_guide_stage"),19)
+                self.assertFalse(c.card.writes)
+                self.assertFalse(c.card.session)
+
+    def test_native_save_as_guide_refuses_full_project_directory(self):
+        self.save_guide_fixture(full=True)
+        self.assertFalse(self.c.card.writes)
+        self.assertFalse(self.c.card.session)
+
+    def test_native_save_as_guide_waits_for_applied_destination_and_checks_hit_removal(self):
+        c=self.c
+        rows,files=self.save_guide_fixture(old_mask=4)
+        new=bytearray(files[5]);new[pattern_offset(0,0)+3*8+2]=0
+        rows[1]="Saved B";files[1]=new
+        reads=len(c.card.reads)
+        c.fm1_tap("SEL");c.pump(500)
+        self.assertEqual(c.card.reads[reads:],[])
+        c._hub_in([0xcf,65]);c.pump(100)
+        c.fm1_tap("SEL");c.pump(500)
+        self.assertEqual(c.fm1_value("songs_test_guide_queued"),1)
+        self.assertEqual(c.card.reads[reads:],[])
+        c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1000)
+        c.fm1_tap("SEL");c.pump(4500)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"),19)
+        self.assertFalse(c.card.writes)
+
+    def test_native_save_as_guide_rechecks_pack_before_showing_empty_slot(self):
+        c=self.c
+        self.save_guide_fixture(arm_only=True)
+        answer=c.card.answer
+        changed=[]
+        def switch(msg):
+            replies=answer(msg)
+            if msg[:8]==FILES+[1] and msg[16:20]==[3,7,5,2] and not changed:
+                changed.append(True)
+                c.rhythm.pack=12  # the old addressed file is still readable
+            return replies
+        c.card.answer=switch
+        c.fm1_tap("SEL");c.pump(4500)
+        self.assertTrue(changed)
+        self.assertNotEqual(c.fm1_value("songs_test_guide_stage"),14)
+        self.assertFalse(c.card.writes)
+        self.assertFalse(c.card.session)
+
+    def test_native_save_as_guide_clock_cancels_late_destination_read(self):
+        c=self.c
+        rows,files=self.save_guide_fixture()
+        new=bytearray(files[5]);new[pattern_offset(0,0)+3*8+2]=1
+        rows[1]="Saved B";files[1]=new
+        c.rhythm.apply_project(1);c._hub_in([0xcf,1]);c.pump(1000)
+        held=[]
+        answer=c.card.answer
+        def delay(msg):
+            replies=answer(msg)
+            if msg[:8]==FILES+[1] and msg[16:20]==[3,7,1,2] and not held:
+                held.extend(r for r in replies or [] if r[:8]==FILES+[3])
+                return [r for r in replies or [] if r[:8]!=FILES+[3]]
+            return replies
+        c.card.answer=delay
+        c.fm1_tap("SEL")
+        for _ in range(400):
+            c.pump(20)
+            if held:break
+        self.assertTrue(held,c.hub_log_text(20))
+        c._hub_in([0xfa]);c._hub_in([0xfc]);c.pump(100)
+        c.card.answer=answer
+        for packet in held:c._hub_in(packet)
+        c.pump(1000)
+        self.assertNotEqual(c.fm1_value("songs_test_guide_stage"),19)
+        self.assertFalse(c.card.writes)
+        self.assertFalse(c.card.session)
+
     def test_manual_guide_locator_boundaries(self):
         for pack,slot in ((0,31),(1,32),(31,63)):
             with self.subTest(pack=pack,slot=slot):

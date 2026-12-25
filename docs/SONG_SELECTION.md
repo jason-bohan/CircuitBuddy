@@ -315,6 +315,34 @@ those edits. The currently selected preset is a playing aid, not song
 identity. `BuddyPlayProjectFollow` exercises this on the compiled hub,
 not physical dock and not an automatic manifest-based Open.
 
+### FM-1 native Save As readback guide (software rehearsal)
+
+From Songs, highlight the currently selected native source, tap SEL and EDIT
+to inspect it, then turn **K4** toward Check. The separate read-only guide
+requires SEL to acknowledge the backed-up disposable-pack condition. It
+checks the actual stopped pack and observed source slot, finds the first
+unlisted native project destination, rereads the source, and rechecks the
+pack before giving instructions. It asks the owner to toggle Track 1 /
+Pattern 1 / Step 4 in native Note View, then from native Projects arm
+SAVE **once** and tap the indicated project page/pad **only if still empty**.
+Never press SAVE twice or select an occupied destination. If SAVE has already
+succeeded but the guide has no new notice, reselect B while stopped, never
+press SAVE again. If the pack or slot
+is not what the guide expects, cancel rather than proceed.
+
+After an observed new destination notice, SEL initiates independent reads:
+the current pack, native project directory (only the announced destination
+may have been added), source exact file CRC, destination valid RUSE v1 and
+the specified hit-mask toggle with the checksum of all 2,047 other step
+masks unchanged. It checks the pack again before reporting the result.
+No Program Change, transport Start or SAVE/upload command is issued by
+this guide. The preflight is a bounded observation, not a reservation:
+the owner must confirm the destination is still empty. The result verifies
+native file/mask evidence only, not the physical SAVE gesture, all native
+parameters, card identity, a cold restart, Buddy sidecars or a saved whole
+song. Keep the copied-directory positive and negative controls below for
+full independent acceptance.
+
 ### Owner-only native SAVE positive control (pending)
 
 For #1014/#1017, use a backed-up disposable card, stopped Rhythm, browser

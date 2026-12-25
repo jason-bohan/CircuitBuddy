@@ -9,6 +9,7 @@
 #include "song-pcm-check.h"
 #include "song-pcm-scan.h"
 #include "song-take-check.h"
+#include "song-native-save-guide.h"
 enum { SB_WAIT=1, SB_READING, SB_READY, SB_FAILED, SB_CLOSING, SB_QUERY_MAX=24 };
 struct sb_state {
     uint8_t phase,kind,pack,rows,expected,last,error;
@@ -19,7 +20,11 @@ struct sb_state {
 };
 _Static_assert(sizeof(struct sb_state)<=TRACK_BLOCK*2,"song directory fits one pool page");
 enum { SG_PACK=1,SG_PROJECT,SG_RECHECK,SG_NATIVE,SG_MATCH,SG_CHANGED,SG_PCM,SG_DIRECTORY,SG_NAMES_CHANGED };
-struct sb_manual_guide { uint8_t stage,observed_pack,reported_slot,queued,busy,directory_crc[4],directory_rows; };
+struct sb_manual_guide {
+    uint8_t stage,observed_pack,reported_slot,queued,busy,directory_crc[4],directory_rows;
+    struct song_native_save_check save;
+};
+_Static_assert(sizeof(struct sb_manual_guide)<=TRACK_BLOCK*2,"manual guide fits one pool page");
 struct sb_pack_label { uint8_t id; char name[103]; uint8_t row_pack[4]; };
 _Static_assert(sizeof(struct sb_pack_label)<=TRACK_BLOCK*2,"pack label fits one pool page");
 static uint16_t sb_page=HP_NONE;
@@ -29,11 +34,18 @@ static int sb_job(void){return direct.job==DR_SONG_PACKS || direct.job==DR_SONG_
 static struct song_native_deps *sb_deps(const struct sb_state *s){
     return !s || s->deps_page==HP_NONE?0:(struct song_native_deps *)track_pcm[s->deps_page];
 }
+static struct sb_manual_guide *sb_guide(const struct song_native_deps *d);
+static int sb_save_mode(const struct sb_manual_guide *g){return g && g->stage>=SG_SAVE_ARM;}
 static unsigned sb_pack(void){
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
+    if(d && sb_save_mode(sb_guide(d)))return d->pack;
     return (direct.job==DR_SONG_PROJECT || direct.job==DR_SONG_PCM || direct.job==DR_SONG_PCM_READ) && d?d->pack:s?s->pack:0;
 }
-static unsigned sb_slot(void){struct song_native_deps *d=sb_deps(sb());return d?(direct.job==DR_SONG_PCM_READ?d->check_slot:d->project):255;}
+static unsigned sb_slot(void){
+    struct song_native_deps *d=sb_deps(sb());struct sb_manual_guide *g=sb_guide(d);
+    if(g && g->stage==SG_SAVE_POST_DEST)return g->save.target;
+    return d?(direct.job==DR_SONG_PCM_READ?d->check_slot:d->project):255;
+}
 static void sb_check_release(struct song_native_deps *d){
     if(d && d->check_page!=HP_NONE){hp_give(d->check_page);d->check_page=HP_NONE;}
 }
@@ -110,6 +122,14 @@ static void sb_guide_pack_edge(void){
 }
 static void sb_guide_project_edge(unsigned key,unsigned first_beacon){
     struct sb_state *s=sb();struct sb_manual_guide *g=sb_guide(sb_deps(s));
+    if(g && g->stage==SG_SAVE_WAIT && s->phase==SB_READY){
+        if(key<64 && !first_beacon && key!=sb_deps(s)->project && key!=g->save.target){
+            g->save.reason=1;g->stage=SG_SAVE_REFUSED;app_redraw();return;
+        }
+        g->queued=key>=64;
+        g->reported_slot=key>=64 || first_beacon?255:(uint8_t)key;
+        g->busy=0;app_redraw();return;
+    }
     if(!g || s->phase!=SB_READY || (g->stage!=SG_PACK && g->stage!=SG_PROJECT)){
         sb_context_changed();return;
     }
@@ -158,6 +178,19 @@ static void sb_ready(struct sb_state *s){
     if(s->total && s->cursor>=s->total)s->cursor=s->total-1u;
     app_redraw();
 }
+static void sb_save_stage(struct sb_state *s,struct sb_manual_guide *g,unsigned stage){
+    g->stage=(uint8_t)stage;s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();
+}
+static void sb_save_refuse(struct sb_state *s,struct sb_manual_guide *g,unsigned reason){
+    sb_end_read();g->save.reason=(uint8_t)reason;g->stage=SG_SAVE_REFUSED;s->phase=SB_READY;app_redraw();
+}
+static enum direct_job sb_save_job(struct sb_manual_guide *g){
+    switch(g->stage){
+    case SG_SAVE_BASE_DIR:case SG_SAVE_POST_DIR:nsg_dir_reset(&g->save);return DR_SONG_PROJECTS;
+    case SG_SAVE_BASE_SOURCE:case SG_SAVE_POST_SOURCE:case SG_SAVE_POST_DEST:nsg_mask_reset(&g->save);return DR_SONG_PROJECT;
+    default:return DR_SONG_GUIDE_SETTINGS;
+    }
+}
 static void sb_poll(void){
     struct sb_state *s=sb();
     if(!s || s->phase==SB_CLOSING)return;
@@ -187,6 +220,7 @@ static void sb_poll(void){
     if(direct.quiet || direct.close_pending)return;
     s->phase=SB_READING;
     struct sb_manual_guide *g=sb_guide(sb_deps(s));
+    if(sb_save_mode(g)){direct_begin(sb_save_job(g));return;}
     if(g){direct_begin(g->stage==SG_NATIVE?DR_SONG_PROJECT:g->stage==SG_PCM?DR_SONG_PCM_READ:g->stage==SG_DIRECTORY?DR_SONG_PCM:DR_SONG_GUIDE_SETTINGS);return;}
     direct_begin(s->detail && sb_deps(s)?(sb_deps(s)->check_state==1?DR_SONG_PCM_READ:sb_deps(s)->native_ready?DR_SONG_PCM:DR_SONG_PROJECT):s->kind==2?DR_SONG_PACKS:DR_SONG_PROJECTS);
 }
@@ -195,7 +229,10 @@ static void sb_native_byte(unsigned pos,uint8_t b){
     /* Staging only; USB transport edges retire the lease before any
      * late bytes can publish, and the footer rechecks Stop. */
     if(!s || !d || s->phase!=SB_READING || !s->detail)return;
-    if(sb_guide(d)){if(pos<sizeof d->header)d->header[pos]=b;}
+    if(sb_guide(d)){
+        if(pos<sizeof d->header)d->header[pos]=b;
+        if(sb_save_mode(sb_guide(d)))nsg_mask_byte(&sb_guide(d)->save,pos,b);
+    }
     else snd_byte(d,pos,b);
     if(!(pos&16383u))app_redraw();
 }
@@ -207,10 +244,37 @@ static void sb_pcm_begin(struct sb_state *s,struct song_native_deps *d){
     s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();
 }
 static void sb_scan_queue(struct sb_state *s,struct song_native_deps *d,struct song_pcm_scan *scan);
+static int sb_save_binding(const struct song_native_deps *d,unsigned project){
+    return direct.have_pack && direct.pack==d->pack && direct.known_project && direct.project==project &&
+        !direct.parts_parked && sb_stopped();
+}
+static int sb_save_native_done(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g){
+    struct song_native_save_check *v=&g->save;
+    unsigned baseline=g->stage==SG_SAVE_BASE_SOURCE;
+    if(!sb_save_binding(d,baseline?d->project:v->target) || v->masks!=64u*32u){
+        sb_save_refuse(s,g,1);return 1;
+    }
+    if(baseline || g->stage==SG_SAVE_POST_SOURCE){
+        if(direct_le32(d->native_crc)!=~direct.crc){sb_save_refuse(s,g,3);return 1;}
+        sb_end_read();
+        if(baseline){
+            v->old_mask=v->mask;memcpy(v->baseline_masks,v->mask_crc,4);
+            g->reported_slot=255;g->queued=0;
+            sb_save_stage(s,g,SG_SAVE_READY_PACK);
+        }else sb_save_stage(s,g,SG_SAVE_POST_DEST);
+        return 1;
+    }
+    if(g->stage!=SG_SAVE_POST_DEST)return 0;
+    if(!!v->mask==!!v->old_mask || memcmp(v->mask_crc,v->baseline_masks,4)){
+        sb_save_refuse(s,g,4);return 1;
+    }
+    sb_end_read();sb_save_stage(s,g,SG_SAVE_FINISH_PACK);return 1;
+}
 static int sb_native_done(void){
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
     if(!s || !d || s->phase!=SB_READING || !s->detail || !sb_stopped() || !snd_valid(d))return 0;
     struct sb_manual_guide *g=sb_guide(d);
+    if(sb_save_mode(g))return sb_save_native_done(s,d,g);
     if(g){
         if(g->stage!=SG_NATIVE)return 0;
         unsigned same=direct_le32(d->native_crc)==~direct.crc;
@@ -245,6 +309,20 @@ static void sb_native_begin(struct sb_state *s){
 static int sb_guide_settings_done(unsigned pack){
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);struct sb_manual_guide *g=sb_guide(d);
     if(!g || s->phase!=SB_READING || !sb_stopped())return 0;
+    if(sb_save_mode(g)){
+        unsigned initial=g->stage==SG_SAVE_PACK || g->stage==SG_SAVE_READY_PACK;
+        unsigned project=initial?d->project:g->save.target;
+        if((!initial && g->stage!=SG_SAVE_POST_PACK && g->stage!=SG_SAVE_FINISH_PACK) ||
+           pack!=d->pack || !sb_save_binding(d,project) ||
+           (!initial && (g->queued || g->reported_slot!=project))){
+            sb_save_refuse(s,g,1);return 1;
+        }
+        sb_end_read();
+        if(g->stage==SG_SAVE_READY_PACK || g->stage==SG_SAVE_FINISH_PACK){
+            g->stage=initial?SG_SAVE_WAIT:SG_SAVE_MATCH;s->phase=SB_READY;app_redraw();
+        }else sb_save_stage(s,g,initial?SG_SAVE_BASE_DIR:SG_SAVE_POST_DIR);
+        return 1;
+    }
     if(g->stage==SG_PACK){
         g->observed_pack=(uint8_t)pack;g->reported_slot=255;g->queued=g->busy=0;
         g->stage=pack==d->pack?SG_PROJECT:SG_PACK;
@@ -267,9 +345,25 @@ static void sb_guide_begin(struct song_native_deps *d){
     if(!g){sb_scan_release(d);d->guide_error=1;app_redraw();return;}
     d->guide_error=0;*g=(struct sb_manual_guide){.stage=SG_PACK,.observed_pack=255,.reported_slot=255};app_redraw();
 }
+static void sb_save_begin(struct sb_state *s,struct song_native_deps *d){
+    sb_check_release(d);sb_scan_release(d);sb_take_release(d);d->scan_mode=d->check_state=0;
+    d->guide_page=hp_lease();struct sb_manual_guide *g=sb_guide(d);
+    if(!g){d->guide_error=1;app_redraw();return;}
+    d->guide_error=0;memset(g,0,sizeof *g);g->stage=SG_SAVE_ARM;g->reported_slot=255;g->save.target=255;
+    s->phase=SB_READY;app_redraw();
+}
 static void sb_guide_input(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g,uint32_t push,int k3){
     if(k3<0){sb_context_changed();return;}
     if(!(push&(1u<<B_SEL)))return;
+    if(sb_save_mode(g)){
+        unsigned arm=g->stage==SG_SAVE_ARM;
+        if(!arm && (g->stage!=SG_SAVE_WAIT || g->queued || g->reported_slot!=g->save.target ||
+                    !sb_save_binding(d,g->save.target)))return;
+        if(direct.job!=DR_IDLE || direct.kit_pending || direct.wanted || hpf_busy() || ks_saving() || rs_busy()){
+            g->busy=1;app_redraw();return;
+        }
+        g->busy=0;sb_save_stage(s,g,arm?SG_SAVE_PACK:SG_SAVE_POST_PACK);sb_poll();return;
+    }
     if(g->stage!=SG_PACK && g->stage!=SG_PROJECT)return;
     if(g->stage==SG_PROJECT && (g->queued || g->reported_slot!=d->project || !direct.known_project ||
        direct.project!=d->project || direct.parts_parked==PARTS_QUEUED))return;
@@ -506,10 +600,41 @@ static void sb_pcm_directory(struct sb_state *s,const uint8_t *h,unsigned n){
     }
     s->phase=SB_READY;app_redraw();
 }
+static void sb_save_directory(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g,const uint8_t *h,unsigned n){
+    struct song_native_save_check *v=&g->save;
+    unsigned post=g->stage==SG_SAVE_POST_DIR;
+    if(n<10 || h[8]!=3 || h[9]!=d->pack)return;
+    if(h[7]==11){
+        if(n!=12 || v->expected!=255 || h[10]+128u*h[11]>64){sb_save_refuse(s,g,2);return;}
+        v->expected=(uint8_t)(h[10]+128u*h[11]);
+    }else if(h[7]==12){
+        if(n<=11 || n>sizeof direct.header || v->expected==255 || v->rows>=v->expected){sb_save_refuse(s,g,2);return;}
+        unsigned slot=h[10],end=n;while(end>11 && !h[end-1])end--;
+        if(slot>=64 || (v->rows && slot<=v->last) || end==11 || end-11>48){sb_save_refuse(s,g,2);return;}
+        for(unsigned i=11;i<end;i++)if(h[i]<32 || h[i]>=127){sb_save_refuse(s,g,2);return;}
+        v->occupied[slot/8]|=(uint8_t)(1u<<(slot%8));v->last=(uint8_t)slot;v->rows++;
+        if(!post || slot!=v->target)sb_directory_row(v->dir_crc,slot,h+11,end-11);
+    }else return;
+    direct.deadline=plat_ms()+4000;
+    if(v->expected!=v->rows)return;
+    if(!nsg_occupied(v,d->project)){sb_save_refuse(s,g,2);return;}
+    if(post){
+        if(!nsg_occupied(v,v->target) || v->rows!=v->baseline_rows+1u || memcmp(v->dir_crc,v->baseline_dir,4)){
+            sb_save_refuse(s,g,2);return;
+        }
+    }else{
+        unsigned target=0;while(target<64 && nsg_occupied(v,target))target++;
+        if(target==64){sb_save_refuse(s,g,5);return;}
+        v->target=(uint8_t)target;v->baseline_rows=v->rows;memcpy(v->baseline_dir,v->dir_crc,4);
+    }
+    sb_end_read();sb_save_stage(s,g,post?SG_SAVE_POST_SOURCE:SG_SAVE_BASE_SOURCE);
+}
 static void sb_directory(const uint8_t *h,unsigned n){
     struct sb_state *s=sb();
     if(!s || s->phase!=SB_READING || !sb_job())return;
     if(!sb_stopped()){sb_failed(sb_stop_error());return;}
+    struct song_native_deps *d=sb_deps(s);struct sb_manual_guide *g=sb_guide(d);
+    if(sb_save_mode(g) && direct.job==DR_SONG_PROJECTS){sb_save_directory(s,d,g,h,n);return;}
     if(direct.job==DR_SONG_PCM){sb_pcm_directory(s,h,n);return;}
     unsigned packs=s->kind==2,at=packs?9u:10u,limit=packs?32u:64u;
     if(n<9 || h[8]!=s->kind || (!packs && (n<10 || h[9]!=s->pack)))return;
@@ -664,7 +789,7 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
         s=sb();memset(s,0,sizeof *s);s->filter_page=s->label_page=s->deps_page=HP_NONE;
         sb_queue(s,2,255,0,0);sb_poll();return 1;
     }
-    int k3=plat_enc(EN_K3);(void)plat_enc(EN_K4);
+    int k3=plat_enc(EN_K3),k4=plat_enc(EN_K4);
     if(s->phase==SB_CLOSING){if(!buttons)sb_release();return 1;}
     if(s->filter_page!=HP_NONE){sb_filter_input(s,push,sel,k1,k2,k3);return 1;}
     if(push&(1u<<B_HOME)){sb_context_changed();return 1;}
@@ -687,7 +812,8 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
         else if(sb_deps(s) && sb_deps(s)->ready){
             struct song_native_deps *d=sb_deps(s);
             unsigned count=snd_count(d);
-            if(k3>0)sb_guide_begin(d);
+            if(k4>0)sb_save_begin(s,d);
+            else if(k3>0)sb_guide_begin(d);
             else if(k2){
                 if(k2<0){sb_scan_release(d);d->scan_mode=d->scan_error=0;d->check_state=0;}
                 else d->scan_mode=1;
@@ -857,7 +983,62 @@ static void sb_guide_physical(const struct song_native_deps *d,const struct sb_m
     cv_text(12,0,&FONT_XS,first,P_TEXT);cv_text(12,12,&FONT_XS,second,ink);cv_blit(0,184);
     song_list_footer(pack?"SEL Check pack":reported?"SEL Confirm":"Await selection","Open blocked",P_WARN);
 }
+static void sb_save_detail(const struct sb_state *s,const struct song_native_deps *d,const struct sb_manual_guide *g){
+    const struct song_native_save_check *v=&g->save;
+    sb_named_header(s,"SEQ Exit",P_LILAC);
+    cv_begin(240,20,P_STAGE);cv_text(10,1,&FONT_XS,"Native Save As check",P_MINT);
+    cv_text(230-text_w(&FONT_XS,"Read only"),1,&FONT_XS,"Read only",P_WARN);cv_blit(0,68);
+    char line[36];const char *footer="SEQ Exit";
+    for(unsigned i=0;i<5;i++){
+        cv_begin(240,24,C_BLACK);const char *msg=0;uint16_t ink=P_TEXT;
+        if(g->stage==SG_SAVE_ARM){
+            if(i==0)msg="Backed-up disposable pack only";
+            if(i==1){panel_value(line,"Pack ",d->pack+1u," / source ");cb_number(d->project+1u,line+panel_len(line));msg=line;}
+            if(i==2)msg="Exit Grid via Projects, not SAVE";
+            if(i==3)msg="Checks bytes; never saves itself";
+            if(i==4)msg=g->busy?"Rhythm busy - SEL retry":"SEL if safe and source selected";
+            footer=g->busy?"SEL Retry":"SEL Begin";
+        }else if(g->stage==SG_SAVE_WAIT){
+            if(g->reported_slot==v->target && !g->queued){
+                if(i==0){msg="Destination notice received";ink=P_MINT;}
+                if(i==1)msg="Do not press SAVE again";
+                if(i==2)msg="Check native project is stopped";
+                if(i==3)msg=g->busy?"Rhythm busy - SEL retry":"SEL reads source and destination";
+                footer=g->busy?"SEL Retry":"SEL Verify";
+            }else if(g->queued){
+                if(i==0){msg="Queued: await applied notice";ink=P_WARN;}
+                if(i==1)msg="Do not press SAVE again";
+            }else if(i==0)msg=v->old_mask?"Native T1 P1 Step 4: remove":"Native T1 P1 Step 4: add hit";
+            else if(i==1)msg="Native Projects: SAVE once";
+            else if(i==2){
+                panel_value(line,"Page ",v->target/32u+1u,", pad ");cb_number(v->target%32u+1u,line+panel_len(line));msg=line;ink=P_MINT;
+            }
+            else if(i==3)msg="Tap only if still empty/dark";
+            else if(i==4)msg="No notice? Reselect, not SAVE";
+            if(g->reported_slot!=v->target || g->queued)footer="SEQ Cancel";
+        }else if(g->stage==SG_SAVE_MATCH){
+            if(i==0){msg="Destination bytes checked";ink=P_MINT;}
+            if(i==1)msg="Expected step toggled";
+            if(i==2)msg="Other step masks CRC match";
+            if(i==3)msg="Source file CRC unchanged";
+            if(i==4)msg="Cold / whole song unverified";
+        }else if(g->stage==SG_SAVE_REFUSED){
+            if(i==0){msg="Native save not verified";ink=P_WARN;}
+            if(i==1)msg=v->reason==1?"Wrong pack or project":v->reason==2?"Project directory differs":v->reason==3?"Source file changed":v->reason==4?"Expected mask check differs":"No empty project slot";
+            if(i==3)msg="No writes sent by FM-1";
+        }else{
+            if(i==0)msg=g->stage==SG_SAVE_PACK || g->stage==SG_SAVE_POST_PACK || g->stage==SG_SAVE_READY_PACK || g->stage==SG_SAVE_FINISH_PACK?"Checking active pack":
+                g->stage==SG_SAVE_BASE_DIR || g->stage==SG_SAVE_POST_DIR?"Checking native directory":"Reading native file bytes";
+            if(i==2)msg="No writes sent by FM-1";
+            footer="SEQ Cancel";
+        }
+        if(msg)cv_text(12,3,&FONT_XS,msg,ink);
+        cv_blit(0,88+i*24);
+    }
+    song_list_footer(footer,"Whole song unknown",P_WARN);
+}
 static void sb_guide_detail(const struct sb_state *s,const struct song_native_deps *d,const struct sb_manual_guide *g){
+    if(sb_save_mode(g)){sb_save_detail(s,d,g);return;}
     sb_named_header(s,"SEQ Exit",P_LILAC);
     cv_begin(240,20,P_STAGE);cv_text(10,1,&FONT_XS,"Manual Rhythm selection",P_MINT);
     char observed[20];const char *right="Unverified";
@@ -911,7 +1092,7 @@ static void sb_native_detail(const struct sb_state *s){
     const struct song_native_deps *d=sb_deps(s);
     if(!d){song_list_footer(s->error==8?"Track RAM full":"EDIT Inspect","Open blocked",P_WARN);return;}
     if(sb_guide(d)){sb_guide_detail(s,d,sb_guide(d));return;}
-    if(d->ready)sb_named_header(s,d->guide_error?"Track RAM full":d->scan_mode?"K2 Single / K3":"K2 All / K3 Guide",P_LILAC);
+    if(d->ready)sb_named_header(s,d->guide_error?"Track RAM full":d->scan_mode?"K2 Single / K3":"K2 All K3 Guide K4 Check",P_LILAC);
     if(d->scan_mode){sb_scan_detail(d);return;}
     cv_begin(240,20,P_STAGE);
     unsigned check_show=d->check_state==2 && snd_row_slot(d,d->scroll+d->focus)==d->check_slot;
