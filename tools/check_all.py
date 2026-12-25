@@ -139,6 +139,9 @@ def piece_ids(path, k, m):
 def run_piece(path, piece):
     import unittest
     k, m = (int(x) for x in piece.split("/"))
+    # As under `python -m unittest` from the repo root: the root, not tools/, leads the import path
+    # (suites import tools.rhythm_card and the like).
+    sys.path[0] = str(ROOT)
     tests = piece_ids(path, k, m)
     print(f"piece {k} of {m} of {path}: {len(tests)} tests", flush=True)
     result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(tests))
