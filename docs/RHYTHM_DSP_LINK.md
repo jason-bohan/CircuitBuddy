@@ -137,7 +137,7 @@ The DSP works in blocks of 32 frames at 48,046.875 Hz, about 0.666 ms per block.
 
 About every 3.9 s the main chip writes `004189` to Y:`0x0113..0x0115` of the selected core, whatever the input (OBS).
 
-Even when nothing happens the main chip reads Y:`0x002F` of the selected core about 6,600 times a second, and reads shared `0x371D5` and `0x30001` every 9 to 18 ms. The stand-in answers 0 to all of them, and the firmware carries on. During the boot download the main chip also writes PB10, PB11 and PB12 low and PE1, PE7, PE8 and PE9 high (OBS). Which of those reset the DSP or pick the boot mode is not yet known.
+Even when nothing happens the main chip reads Y:`0x002F` of the selected core about 6,600 times a second, and reads shared `0x371D5` and `0x30001` every 9 to 18 ms. The stand-in answers 0 to the first two and the firmware carries on. `0x371D5` is the slot the DSP is recording into: the live cores answer `0x80` (idle) throughout. Answered 0, the main chip saw slot 0 start recording at its first poll (the edge detector at `0x0802F204`, state machine `0x200484F0`) and rewrote slot 0 on the card, which is what `--skip 0x0803cc78` used to hide; the stand-in now answers `0x80` until the main chip writes the word. During the boot download the main chip also writes PB10, PB11 and PB12 low and PE1, PE7, PE8 and PE9 high (OBS). Which of those reset the DSP or pick the boot mode is not yet known.
 
 ### Later downloads and the sample requests
 

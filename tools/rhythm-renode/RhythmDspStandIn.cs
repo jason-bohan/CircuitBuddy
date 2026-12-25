@@ -337,7 +337,7 @@ namespace Antmicro.Renode.Peripherals.SPI
             {
                 return value;
             }
-            return 0;
+            return key == RecordSlot ? RecordIdle : 0;
         }
 
         private void Write(long key, long value)
@@ -384,6 +384,9 @@ namespace Antmicro.Renode.Peripherals.SPI
         // about 6,600 times a second; it read 0 on the first capture and the firmware ran normally.
         private readonly Dictionary<long, long> coreWords = new Dictionary<long, long>();
         private static readonly HashSet<long> DspOwned = new HashSet<long> { BootStatus, 0x00802f, 0x0b72fb, 0x0b7300, 0x0b72fe };
+        // 0B:71D5 is the slot the DSP is recording into, or RecordIdle (the live cores answer 0x80 throughout).
+        // Read 0, the main chip saw slot 0 start recording at its first poll and rewrote slot 0 on the card.
+        private const long RecordSlot = 0x0b71d5, RecordIdle = 0x000080;
         private const long RingBase = 0x0b0410;       // shared 0x30410, 16 entries of two words
         private const long RingProducer = 0x0b07b5;
         private const long RingConsumer = 0x0b07b6;
