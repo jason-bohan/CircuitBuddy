@@ -638,11 +638,72 @@ static void sb_scan_detail(const struct song_native_deps *d){
     }else memcpy(footer,scan?"SEQ Cancel":"SEL Check all",scan?11:14);
     song_list_footer(footer,"Open blocked",P_WARN);
 }
+/* Stock Rhythm Packs: internal memory occupies the first grid position,
+ * SD folder 00 is the second. Native project slots 0..63 span two pages.
+ * Highlight the requested position in mint, NOT the hardware's live white
+ * selection indicator; this is a map, not a mirror of actual LEDs. */
+static unsigned sb_guide_project_page(unsigned project){return project/32u+1u;}
+static void sb_guide_locator(const struct song_native_deps *d,unsigned pack){
+    unsigned slot=pack?d->pack:d->project%32u;
+    cv_begin(240,48,C_BLACK);
+    for(unsigned i=0;i<32;i++)
+        cv_rect(12+(i%8)*12,2+(i/8)*11,10,9,i==slot?P_MINT:P_STAGE);
+    char line[30];panel_value(line,"Target pad ",slot+1u,"");
+    cv_text(116,0,&FONT_XS,line,P_MINT);
+    panel_value(line,"Row ",slot/8u+1u," Col ");cb_number(slot%8u+1u,line+panel_len(line));
+    cv_text(116,15,&FONT_XS,line,P_TEXT);
+    if(pack){
+        if(!d->pack)memcpy(line,"Internal pack",14);
+        else{
+            unsigned folder=d->pack-1u;memcpy(line,"SD folder 00",13);
+            line[10]=(char)('0'+folder/10u);line[11]=(char)('0'+folder%10u);
+        }
+    }else panel_value(line,"Projects page ",sb_guide_project_page(d->project),"");
+    cv_text(116,30,&FONT_XS,line,P_GRAY);
+    cv_blit(0,136);
+}
+static void sb_guide_physical(const struct song_native_deps *d,const struct sb_manual_guide *g){
+    unsigned pack=g->stage==SG_PACK,reported=g->reported_slot!=255 && g->reported_slot==d->project && !g->queued;
+    cv_begin(240,24,C_BLACK);
+    cv_text(12,3,&FONT_XS,pack?"Preserve edits; stop Rhythm":"Rhythm PROJECTS (stopped)",P_TEXT);cv_blit(0,88);
+    cv_begin(240,24,C_BLACK);
+    char line[36];
+    if(pack)cv_text(12,3,&FONT_XS,"Rhythm SHIFT + PROJECTS",P_TEXT);
+    else{
+        panel_value(line,"UP/DOWN: page ",sb_guide_project_page(d->project),"; tap target");
+        cv_text(12,3,&FONT_XS,line,P_TEXT);
+    }
+    cv_blit(0,112);
+    sb_guide_locator(d,pack);
+    cv_begin(240,24,C_BLACK);
+    const char *first,*second;
+    uint16_t ink=P_TEXT;
+    if(pack){
+        first="Not white: tap, PLAY in Packs";
+        second=g->busy?"Busy - SEL retry":!d->pack?"White/no SD internal: FM-1 SEL":"Steady white: skip PLAY; FM-1 SEL";
+    }else{
+        first="No Shift or PLAY in Projects";
+        if(g->busy)second="Busy - SEL retry";
+        else if(g->queued){second="Queued: wait, do not confirm";ink=P_WARN;}
+        else if(g->reported_slot==255)second="Await new project notice";
+        else{
+            panel_value(line,"Reported ",g->reported_slot+1u,reported?": check steady white":": wrong project");
+            second=line;ink=reported?P_MINT:P_WARN;
+        }
+    }
+    cv_text(12,0,&FONT_XS,first,P_TEXT);cv_text(12,12,&FONT_XS,second,ink);cv_blit(0,184);
+    song_list_footer(pack?"SEL Check pack":reported?"SEL Confirm":"Await selection","Open blocked",P_WARN);
+}
 static void sb_guide_detail(const struct sb_state *s,const struct song_native_deps *d,const struct sb_manual_guide *g){
     sb_named_header(s,"SEQ Exit",P_LILAC);
     cv_begin(240,20,P_STAGE);cv_text(10,1,&FONT_XS,"Manual Rhythm selection",P_MINT);
-    cv_text(230-text_w(&FONT_XS,"Unverified"),1,&FONT_XS,"Unverified",P_WARN);cv_blit(0,68);
-    char line[36];const char *footer="SEL Check pack";
+    char observed[20];const char *right="Unverified";
+    if(g->stage==SG_PACK && g->observed_pack!=255){
+        panel_value(observed,"Saw pack ",g->observed_pack+1u,"");right=observed;
+    }
+    cv_text(230-text_w(&FONT_XS,right),1,&FONT_XS,right,P_WARN);cv_blit(0,68);
+    if(s->phase==SB_READY && (g->stage==SG_PACK || g->stage==SG_PROJECT)){sb_guide_physical(d,g);return;}
+    const char *footer="SEL Check pack";
     for(unsigned i=0;i<5;i++){
         cv_begin(240,24,C_BLACK);
         const char *msg=0;uint16_t ink=P_TEXT;
@@ -650,23 +711,6 @@ static void sb_guide_detail(const struct sb_state *s,const struct song_native_de
             if(i==1)msg=g->stage==SG_NATIVE?"Re-reading saved project":"Reading live pack";
             if(i==2)msg="No selection sent";
             footer="SEQ Cancel";
-        }else if(g->stage==SG_PACK){
-            if(i==0)msg="Preserve your edits first";
-            if(i==1)msg="Rhythm Shift + Projects";
-            if(i==2){panel_value(line,"Choose card pack ",d->pack+1u,"");msg=line;}
-            if(i==3 && g->observed_pack!=255){panel_value(line,"Reported pack ",g->observed_pack+1u,"");msg=line;ink=P_WARN;}
-            if(i==4)msg=g->busy?"Busy - SEL retry":"SEL to read live pack";
-        }else if(g->stage==SG_PROJECT){
-            if(i==0)msg="Choose on Rhythm Projects";
-            if(i==1){panel_value(line,"Project ",d->project+1u,"");msg=line;}
-            if(i==2){
-                if(g->queued){msg="Queued - wait for switch";ink=P_WARN;}
-                else if(g->reported_slot==255)msg="Await fresh project notice";
-                else {panel_value(line,"Reported project ",g->reported_slot+1u,"");msg=line;ink=g->reported_slot==d->project?P_MINT:P_WARN;}
-            }
-            if(i==3)msg=g->reported_slot==d->project && !g->queued?"Confirm actual Rhythm view":"Do not confirm a queued slot";
-            if(i==4 && g->busy)msg="Busy - SEL retry";
-            footer=g->reported_slot==d->project && !g->queued?"SEL Confirm":"Await selection";
         }else if(g->stage==SG_MATCH || g->stage==SG_CHANGED){
             if(i==0)msg="Owner confirmed";
             if(i==1)msg="Reported pack / slot match";
