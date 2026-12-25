@@ -26,10 +26,28 @@ static struct { uint8_t pending, pack, project, diff, differs, parts, knobs; uin
 /* Leaving Songs, a context change or a new guide drops the open list,
  * so it can never arm the next guide's first SEL. */
 static void so_open_forget(void){so_open.diff=0;}
+/* Native sample references Inspect could not back with a sample file:
+ * a slot with no file on the card (state 1), or one whose name is a
+ * Parts/Knobs archive or other non-audio file (state 3). The Rhythm
+ * plays nothing useful for either, so Open says so (#1016 missing
+ * media). Bit set in out[16]; returns the count. */
+static unsigned so_missing_refs(const struct song_native_deps *d,uint8_t out[16]){
+    uint8_t refs[16];memcpy(refs,d->flips,sizeof refs);
+    for(unsigned i=0;i<8;i++)if(d->base[i]<128)sps_add(refs,d->base[i]);
+    unsigned n=0;memset(out,0,16);
+    for(unsigned slot=0;slot<128;slot++){
+        unsigned state=sps_has(refs,slot)?snd_pcm_state(d,slot):0;
+        if(state==1 || state==3){sps_add(out,slot);n++;}
+    }
+    return n+!!d->unknown_flips;
+}
 /* Everything the guide's result screen shows must be a match: the native
- * CRC and, when the optional scan ran, every PCM, archive and take. */
+ * CRC, every sample the project names present, and, when the optional
+ * scan ran, every PCM, archive and take. */
 static int so_guide_clean(struct song_native_deps *d,const struct sb_manual_guide *g){
     if(!d || !g || g->stage!=SG_MATCH)return 0;
+    uint8_t missing[16];
+    if(so_missing_refs(d,missing))return 0;
     const struct song_pcm_scan *scan=sb_scan(d);
     if(!scan)return 1;
     if(scan->ok!=scan->total || scan->archive_ok!=scan->archive_total || d->take_error)return 0;
@@ -173,8 +191,15 @@ static unsigned so_diff_item(struct song_native_deps *d,const struct sb_manual_g
     out[0]=0;
     if(g->stage==SG_CHANGED){if(want==n)so_copy(out,"Saved project file changed");return 1;}
     if(g->stage==SG_NAMES_CHANGED){if(want==n)so_copy(out,"Sample / archive names changed");return 1;}
+    uint8_t missing[16];
+    so_missing_refs(d,missing);
+    for(unsigned slot=0;slot<128;slot++)if(sps_has(missing,slot)){
+        if(want==n)panel_value(out,"PCM ",slot,snd_pcm_state(d,slot)==1?" missing":" not audio");
+        n++;
+    }
+    if(d->unknown_flips){if(want==n)so_copy(out,"Unknown sample references");n++;}
     const struct song_pcm_scan *scan=sb_scan(d);
-    if(!scan)return 0;
+    if(!scan)return n;
     for(unsigned slot=0;slot<128;slot++)if(sps_has(scan->bad,slot)){
         if(want==n)panel_value(out,sps_has(scan->archives,slot)?"Archive slot ":"PCM ",slot," changed");
         n++;
@@ -208,7 +233,10 @@ static int so_diff_draw(struct song_native_deps *d,const struct sb_manual_guide 
         line[0]=0;
         if(i<4 && (i<count))so_diff_item(d,g,i,line);
         else if(i==4 && count>4)panel_value(line,"+",count-4," more");
-        else if(count<=4 && i==count){msg="Restore from backup, re-inspect";ink=P_TEXT;}
+        else if(count<=4 && i==count){
+            uint8_t missing[16];
+            msg=so_missing_refs(d,missing)?"Put the sample back, re-inspect":"Restore from backup, re-inspect";ink=P_TEXT;
+        }
         cv_begin(240,24,C_BLACK);
         if(msg[0])cv_text(12,3,&FONT_XS,msg,ink);
         cv_blit(0,88+i*24);

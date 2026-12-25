@@ -106,6 +106,8 @@ class SongManagerColdReopen(test_hub_song_open.HubSongOpen):
         c.card.packs = {7: "Pack A", 8: "Pack B"}
         if files is None:
             files = {pack: dict(test_hub_rack_save.HubRackSave.pack_files(pack)) for pack in (7, 8)}
+            for pack in files:   # the sample the native project plays (PCM 0): a project with
+                files[pack][0] = ("00_Kick.wav", test_hub_song_open.KICK)   # missing media can't Open clean
         native = bytearray(project("Same title", [0]*8))
         native[8:12] = (1).to_bytes(4, "little")
         projects = {pack: bytes(native) for pack in files}
