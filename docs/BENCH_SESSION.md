@@ -2,7 +2,7 @@
 
 Claude Code, 12 December 2026. Almost everything left on the roadmap now waits on physical checks. They were spread over eight documents; this page orders them into one session. Each phase keeps the same wiring, safe steps come before risky ones, and anything destructive is last. Each check keeps its ID from its source document, so results land where the agents look for them.
 
-**Time:** phases 0–2 take about 5 hours 10 minutes (including 10 extra minutes each for 1.7a and 2.6) and unblock the most work. Phase 3 needs the Arrhythmia devkit on the Rhythm (about 1 hour). Phase 4 is destructive (20 minutes). Stop anywhere: a partial sheet is still useful.
+**Time:** allow 10 minutes each for 1.7a, 2.4a and 2.6 within phases 0–2. These phases unblock the most work. Phase 3 needs the Arrhythmia devkit on the Rhythm (about 1 hour). Phase 4 is destructive (20 minutes). Stop anywhere: a partial sheet is still useful.
 
 **Hand back:** fill the results sheet at the bottom and save it as `docs/bench/2026-MM-DD.md` (create the `docs/bench/` folder first), or paste it into the chat. Write numbers, not just "OK".
 
@@ -210,7 +210,7 @@ until actually tested.
 | 1.55a | [Metadata-only sample filter (#985)](https://github.com/jason-bohan/CircuitBuddy/issues/985) | Backed-up scratch pack with saved CB Parts/CB Knobs/JQ state files and ordinary samples in mixed slots. Open EDIT → pack → sample list on the FM-1 over the dock and then over the laptop bridge: project-state WAVs are absent; the ordinary sounds have their same names and play from their original slots across pages. Browser Assign kit skips metadata; a metadata-only pack refuses. Reopen existing parts/knobs normally to verify the files remain on the card. Do not delete any slot. | 3 |
 | 1.56 | [Applied project from Buddy Grid (#1048)](https://github.com/jason-bohan/CircuitBuddy/issues/1048), [LAPTOP_FREE.md](LAPTOP_FREE.md) | Powered hub, laptop closed, new `02cbgrid.mod` and FM-1 build, a backed-up card with **two packs** that each hold saved projects with distinct drum samples. Keep Buddy Grid open throughout, transport stopped. Load project A in pack 1, tap Sample, 1 and a drum row: A's sample shows. Unplug the Rhythm's USB for 5 s and plug it back in. Within about a second, without reselecting anything, tap the row: A's sample shows again (no **Reload the Rhythm project**). Unplug, load project B in the same pack, plug in, tap: B's sample, never A's (an unsaved B says **Save the Rhythm project**). Unplug, switch to pack 2 and load its project C, plug in, tap: C's sample, never A's or B's. While playing, queue another project: until it actually starts the FM-1 must not show the new project's samples. Reload the same project: the FM-1 rereads it. Close Buddy Grid and replug: the old manual reselect applies again. No automatic select, Start or card write. | 5 |
 
-## Phase 2 · Toward no laptop (about 45 min)
+## Phase 2 · Toward no laptop (about 65 min)
 
 From [LAPTOP_FREE.md](LAPTOP_FREE.md), "Bench session before any code". **B1 decides whether the FM-1 can host the Rhythm at all:** if it fails, stop the phase and say so.
 
@@ -220,8 +220,16 @@ From [LAPTOP_FREE.md](LAPTOP_FREE.md), "Bench session before any code". **B1 dec
 | 2.2 | B6, B7 | Rhythm as clock master (does it send `F8`/`FC` when internally clocked?), FM-1 follow over 5 minutes, at 40/120/240 BPM | 10 |
 | 2.3 | B3, B4, B5 | Read speeds: a 4 s slot, a 30 s slot, the 169 KB project; then a range read; then the project read during playback | 10 |
 | 2.4 | B2, B15 | Listen for clicks during enumeration and transfers; resampling 48 k ↔ 22.05 k while drums and WTS play (watch the second screen's load and dropouts) | 10 |
+| 2.4a | [#1013](https://github.com/jason-bohan/CircuitBuddy/issues/1013), [#1017](https://github.com/jason-bohan/CircuitBuddy/issues/1017) | Song naming on the powered hub. Check all 32 LEDs, mixed typing, cancellation and reconnect before any card writes. | 10 |
 | 2.5 | B9 | Save to pad end to end, timed | 5 |
 | 2.6 | [#512](https://github.com/jason-bohan/CircuitBuddy/issues/512) | Warm project switch on the direct cable (steps below). Use a separate prepared pack from the save test. | 10 |
+
+**Song naming (2.4a, pending hardware).** Use a disposable backed-up pack, transport stopped, no armed recording, no pending writes and a fresh empty draft. Confirm both builds include [#1108](https://github.com/jason-bohan/CircuitBuddy/pull/1108). Stay in Buddy Grid. Skip this row on older builds. Stock Rhythm Save can write a project.
+
+1. Hold HOME and tap SAVE on the FM-1. Hold Mixer and tap Save on the Rhythm, then release Mixer. Time entry to **CR LIVE**. Stop if the map and lights do not appear. Check all 32 pads against the [keyboard map](SONG_NAME_KEYBOARD_PANEL.md). Text keys are mint and functions lilac. Each press lights the matching pad and LCD key white until release. Check legibility at playing distance. Expect no notes, recording or Parts write.
+2. Cancel with FM-1 HOME and reopen with HOME + SAVE. Wait for CR LIVE. The draft should still be empty. Turn K3 to Save As. Tap **S, Shift, o, n, g, Space, Shift** on the Rhythm. Turn SELECT one click left from A and press SEL for Z. Tap **123** and **1** on the Rhythm. Expect **Song Z1** with one caret.
+3. With both units powered, hold G on the ABC bank and unplug only Rhythm USB. Release G offline, reconnect and reopen the editor. Repeat while holding G through reconnect. Neither trial should leave a stuck highlight or insert a character on reconnect or release. Only a fresh press types.
+4. Re-enter **Song Z1**. While CR LIVE, release every pad and tap Rhythm Save **once** to leave typing. Confirm on the FM-1 with SAVE. Expect **Name ready - RAM only**. Reopen to check the title, cancel and verify fresh pads play normally. This checks the draft only. Do not mark a whole-song save or restore as passed.
 
 **Warm project switch (2.6, #512).** Use a prepared pack with exactly one saved project A and a genuinely empty slot B. On A, identify a kick waveform, a kit override, a later engine assignment and a recognizable FM-1 phrase. Keep both units powered and connected directly. Switch A → B → A without a laptop, Follow, Save or reconnect. Check Sample, Finger Drums and Note at each stop. B must inherit none of A’s sounds, waveform, overrides, assignments or notes. A must restore its own drums and phrase. Record any extra action needed and the exact screen message.
 
@@ -414,6 +422,11 @@ Phase 2
   B3 4 s slot ____ s   30 s slot ____ s   project ____ s      B4 range read? __   B5 __
   B2 clicks? __                  B15 load ___ %  dropouts ___
   B15 clock gate: mid-song F8/no Start refused __  explicit Stop retry __  idle F8 seen? __
+  2.4a #1013/#1017 PENDING   FM-1 build ___  Rhythm firmware ___  Grid build/hash ___
+      CR LIVE ___ s   pads + LCD ___/32   240x240 readable ___   failed positions ___
+      HOME unchanged ___  Song Z1 exact ___  RAM-only reopen ___  elapsed ___ min
+      offline lift ___  continuous hold ___  fresh press only ___  normal play ___
+      unexpected notes / recording / writes ___   exact message or evidence ___
   B9 save to pad ____ s
   2.6 #512 A/B slots ___  B clear (wave/kit/engine/notes) ___  A drums/phrase restored ___
       extra actions or message ___  FM-1 and Rhythm builds ___
@@ -435,6 +448,7 @@ Second screen load/dropouts seen during the session: max ___ %, ___ dropouts
 | Phase 1 all pass | Products 1, 2 and 4 and the panel system marked done on hardware |
 | 1.5 | Choosing the default route for fattening FM-1 synths |
 | 1.7a and 2.6 (#512) | Keep automatic Follow off until a paired device signal distinguishes applied changes, including same-slot reloads, from requests and stale replies. Program Change alone, Stop and saved files cannot prove this. Record missing evidence as unverified. |
+| 2.4a (#1013, #1017) | Sign off direct-hub naming only. If it fails, record the build pair, failing pad or gesture and LCD message. Keep native save and cold recall separate. |
 | B1 pass | Product 6 stage S1 (FM-1 hosts the Rhythm); B1 fail sends Product 6 back to the firmware decision |
 | B3/B4 | Whether the editor fetches whole slots or ranges, and the zoom peak request |
 | B6/B7 | Removing the laptop's clock (Product 6 S2) |

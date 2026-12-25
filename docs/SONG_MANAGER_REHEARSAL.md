@@ -15,10 +15,12 @@ physical applied-project identity. No live runtime files are changed.
 
 ## What is real and what is controlled
 
-- Compiled C **name-editor header**: the host harness opens a title, uses
-  SELECT/SEL and a direct insert (the path a future CR pad adapter calls),
-  confirms once and supplies the UTF-8 title. It does not render a 240×240
-  page or send CR pad events.
+- A separate no-write test hub types **Song Z1** using the shipped Buddy
+  Grid module and FM-1 controls. It checks every typed pad highlight and
+  release, confirms Save As and reads the exact UTF-8 bytes from the host
+  draft. Both test songs receive those bytes. On cold start, a negative
+  search must return nothing and the actual title must return both locations
+  without choosing either. The pre-filter view cannot select a result.
 - Compiled **FM-1 host** and shipped Rhythm Buddy Grid on the test hub: the
   existing assigned Resample fixture captures a short test signal, SAVEs the
   WAV and then SAVEs Parts from its roll. The test copies real, verified
@@ -65,12 +67,12 @@ PYTHONPATH=tests:tests/store:tests/bench:tests/linked:tests/firmware:tests/rhyth
   python -m unittest -v test_song_manager_rehearsal.SongManagerRehearsal
 ```
 
-The driver builds the compiled hub, compiles the name-editor harness,
+The driver builds the compiled hub, enters the title through both devices,
 exports verified temporary artifact copies, and launches
 `tests/linked/song-manager-rehearsal-harness.mjs` in separate Save and cold-rebuild
 Node processes. All operations are confined to a temporary test directory.
-This closes the contract-integration test only. The actual UI, pad typing
-protocol, real native Save and safe applied identity, real storage adapter,
-live recovery writer, device 240×240 readability and owner powered-dock checks still belong to
-SM3–SM8. For physical acceptance use the [owner bench](BENCH_SESSION.md#first-25-minutes-powered-dock-acceptance)
-and explicitly separate physical observations from these software results.
+The host-only draft readback connects these test stages. It does not
+publish a manifest on a real device. Native Save, applied identity and live
+recovery still need independent verification. Record physical keyboard
+results in [bench row 2.4a](BENCH_SESSION.md#phase-2--toward-no-laptop-about-65-min)
+separately from these software results.
