@@ -285,6 +285,30 @@ class HubSongOpen(songs.HubSongBrowser):
         self.assertEqual(c.fm1_value("songs_open_diff_item0"), text_hash("Saved project file changed"))
         self.assertFalse(c.card.writes)
 
+    def test_missing_sample_is_listed_and_open_anyway_still_opens(self):
+        """Pack B's project names a sample slot with no file on the card
+        (missing since before Inspect, so no recheck can see it change).
+        The guide still matches, but Open is not clean: What differs names
+        the slot, and the second SEL opens B's parts anyway."""
+        c = self.c
+        self.start_on_pack_a()
+        native = bytearray(project("Same title", [0, 120] + [0]*6))
+        native[8:12] = (1).to_bytes(4, "little")
+        file = c.card.file
+        c.card.file = lambda kind, pack, slot: bytes(native) if (kind, pack, slot) == (3, 8, 5) else file(kind, pack, slot)
+        self.guide_to_match(8)
+        self.assertEqual(c.fm1_value("songs_open_diff"), 1)
+        self.assertEqual(c.fm1_value("songs_open_diff_item0"), text_hash("PCM 120 missing"))
+        before = len(c.card.reads)
+        c.fm1_tap("SEL"); c.pump(300)
+        self.assertEqual(c.fm1_value("songs_open_diff_view"), 1, "first SEL shows the list")
+        self.assertEqual(c.card.reads[before:], [])
+        c.fm1_tap("SEL"); c.pump(4000)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 0)
+        self.assertIn((5, 8, 2), c.card.reads, "B's parts file")
+        self.assertEqual(c.fm1_value("songs_open_status"), text_hash("Song opened - 1 item differs"))
+        self.assertFalse(c.card.writes)
+
     def test_clean_match_has_nothing_to_list(self):
         c = self.c
         self.guide_with_changed_files(lambda native, samples: None)

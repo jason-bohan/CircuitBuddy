@@ -19,19 +19,20 @@ The FM-1 shows **Opening song**, then **Opening song - checking takes** while th
 
 **Buddy Play knobs.** With Buddy Play tracks chosen in `08blunt.mod`, the Rhythm's project notice puts away the old project's knobs, and before this the player had to turn PRESETS to get the new project's `CB Knobs` file. Open now starts that same preset find itself (as choosing tracks does), so the opened project's knobs are read and sent without a PRESETS turn. The FM-1 shows **Opening song - loading knobs** until they're in, and only then the last line above. If Buddy Play can't load them (tracks deselected, or no answer within 10 s), the last line is **Song opened - knobs not loaded** and Buddy Play keeps its own message.
 
-A full match means every line on the result screen agrees: **Owner confirmed**, **Reported pack / slot match**, **Saved file CRC matches** and, if the optional K2 All scan ran, every native PCM, archive and take CRC matches. **Saved file CRC changed**, **Song file names differ**, any differing PCM, archive or take, or a reference that wasn't checked leads to **What differs** below instead.
+A full match means every line on the result screen agrees: **Owner confirmed**, **Reported pack / slot match**, **Saved file CRC matches**, every sample slot the project plays has a sample file on the card (as Inspect listed it), and, if the optional K2 All scan ran, every native PCM, archive and take CRC matches. **Saved file CRC changed**, **Song file names differ**, any differing PCM, archive or take, or a reference that wasn't checked leads to **What differs** below instead.
 
 ## What differs
 
 When the result isn't a full match, the footer says **SEL What differs** instead. SEL (or EDIT) replaces the result lines with a list of what didn't match, from the guide's own recheck:
 
 - **Saved project file changed** (the native project's CRC changed since Inspect),
+- **PCM N missing** for each sample slot the project plays that has no file on the card, **PCM N not audio** when that slot holds a Parts/Knobs archive or other non-sample file, and **Unknown sample references** for sample changes Inspect can't read (missing media, #1016; these were already missing at Inspect, so no recheck could see them change),
 - **Sample / archive names changed** (a referenced sample or a Parts/Knobs archive was renamed, moved, added or removed; the directory check can't say which),
 - **PCM N changed** for each native sample slot whose bytes differ (the same raw slot numbers as Inspect),
 - **Archive slot N changed** for each Parts/Knobs archive whose bytes differ,
 - **Takes differ: N**, or **Take references unchecked** when a take couldn't be checked.
 
-Up to four lines show, then **+N more**. The last line suggests the fix: **Restore from backup, re-inspect**. EDIT goes back to the result. Nothing is repaired or written.
+Up to four lines show, then **+N more**. The last line suggests the fix: **Put the sample back, re-inspect** when a sample is missing, otherwise **Restore from backup, re-inspect**. EDIT goes back to the result. Nothing is repaired or written.
 
 **Open anyway** (Jason's choice, 2026-12-25): SEL on the list opens the song as above even though something differs, and ends with **Song opened - N items differ**. It is the same recall with the same guards, so a take whose size or CRC changed still comes back empty instead of playing other audio, and a changed Rhythm sample is the Rhythm's own file (Open can only report it). If the guide's project is no longer current (a new applied notice, playback, a pack change), SEL says **Project changed - inspect again** and the footer shows **Open blocked**.
 
@@ -55,6 +56,7 @@ Up to four lines show, then **+N more**. The last line suggests the fix: **Resto
 - Start right after SEL: nothing loads while playing; after Stop the Open finishes.
 - Song opened waits for the take: with the take's read held back, the parts are already restored and the line says **Opening song - checking takes**; once the read lands it says **Song opened**. A take changed on the card (no K2 All scan) ends with **Song opened - 1 take needs WAV**.
 - What differs: two samples changed between selection and recheck are listed as PCM 7 and PCM 99, and the first SEL only shows the list; a changed saved project is named; a clean match lists nothing.
+- Missing media: pack B's project plays sample slot 120, which has no file. The guide still matches, but What differs lists **PCM 120 missing**; the second SEL opens B's parts anyway and ends with **Song opened - 1 item differs**.
 - Open anyway: with a complete K2 All scan, pack B's take changes after the owner's selection; the list says **Takes differ: 1**; the second SEL restores B's rack and parts, and the changed take stays empty. No Program Change, transport or write.
 
     python -B -m unittest discover -s tests/linked -p test_hub_song_open.py
