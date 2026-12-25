@@ -27,7 +27,8 @@ static void spc_byte(struct song_pcm_check *w,uint32_t pos,uint32_t size,uint8_t
         w->length=direct_le32(w->header+4);
         unsigned left=size-pos-1u;
         if(w->length>left || w->length+(w->length&1u)>left){w->bad=1;return;}
-        if(!memcmp(w->header,"cbpt",4)||!memcmp(w->header,"cbks",4)||!memcmp(w->header,"cbSQ",4)){
+        if(!memcmp(w->header,"cbpt",4)||!memcmp(w->header,"cbks",4)||
+           !memcmp(w->header,"cbSQ",4)||!memcmp(w->header,"cbnm",4)){
             w->bad=1;return;
         }
         if(w->chunk==0x20746d66u && (w->length<16 || w->fmt)){w->bad=1;return;}

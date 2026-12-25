@@ -87,7 +87,7 @@ function sampleWrapper(bytes){
     }else if(tag(bytes,at,"data")){
       if(data||!fmt||!len||(len&1))fail("invalid sample PCM");
       data=true;
-    }else if(["cbpt","cbks","cbSQ"].some(s=>tag(bytes,at,s)))fail("sidecar is not a sample");
+    }else if(["cbpt","cbks","cbSQ","cbnm"].some(s=>tag(bytes,at,s)))fail("sidecar is not a sample");
     at=end;
   }
   if(at!==bytes.length||!fmt||!data)fail("incomplete sample");
