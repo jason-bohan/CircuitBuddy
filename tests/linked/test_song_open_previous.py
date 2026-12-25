@@ -97,6 +97,33 @@ class SongOpenPrevious(song_open.HubSongOpen):
         self.assertNotIn((5, 7, 2), c.card.reads[before:], "no parts file read")
         self.assertFalse(c.card.writes)
 
+    def test_tied_generations_are_not_a_previous_version(self):
+        # Pacdot's case on #1201: two saves both named and stamped generation 1.
+        c = self.c
+        files = self.start()
+        name, wav = files[8][2]
+        files[8][4] = ("04_CB Parts 06-0001.wav", newer_generation(wav, 1, 77))
+        self.guide_to_match(8)
+        before = len(c.card.reads)
+        self.open(previous=True)
+        self.assertFalse([r for r in c.card.reads[before:] if r[2] in (2, 4)], "no parts file read")
+        self.assertEqual(c.fm1_value("songs_open_status"), text_hash("Saves not ordered - nothing changed"))
+        self.assertFalse(c.card.writes)
+
+    def test_generations_across_the_wrap_keep_their_order(self):
+        # 9999 then 0001: 0001 is the newer save, so Previous reads 9999.
+        c = self.c
+        files = self.start()
+        name, wav = files[8][2]
+        files[8][2] = ("02_CB Parts 06-9999.wav", newer_generation(wav, 9999, 91))
+        files[8][4] = ("04_CB Parts 06-0001.wav", newer_generation(wav, 1, 77))
+        self.guide_to_match(8)
+        before = len(c.card.reads)
+        self.open(previous=True)
+        self.assertEqual(c.card.reads[before:], [(5, 8, 2), (5, 8, 3)])
+        self.assertEqual(c.fm1_value("hub_rack_35"), 91)
+        self.assertEqual(c.fm1_value("songs_open_status"), text_hash("Previous version opened"))
+
     def test_unreadable_older_generation_does_not_fall_back(self):
         c = self.c
         self.start(older=lambda wav: wav[:60])   # cut short

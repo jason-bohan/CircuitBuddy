@@ -90,7 +90,7 @@ static int so_open_wants_recall(void);   /* song-open.h */
 static void so_open_poll(void);
 static void so_open_loaded(unsigned parts);
 static int so_open_wants_previous(void);
-static void so_open_no_previous(void);
+static void so_open_no_previous(int tied);
 /* The same direct file service also carries an explicitly staged Save As
    copy. Keep its independent state and buffer implementation below. */
 static int sc_active(void);
@@ -742,7 +742,11 @@ static void hpf_list_done(void){
         if(lib_playing()){hpf_pause_recall(f);return;}
         direct.quiet=plat_ms()+250;
         if(so_open_wants_previous()){   /* Songs Open previous: the older generation, never the newest */
-            if(f->slot[1]==HPF_NONE){f->phase=HPF_IDLE;so_open_no_previous();hpf_release();return;}
+            /* Two saves whose generations are distinct and strictly ordered (wrap included);
+               a tie or a gap past half the range proves no older one, so refuse rather than guess. */
+            if(f->slot[1]==HPF_NONE || !hpf_newer(f->gen[0],f->gen[1])){
+                f->phase=HPF_IDLE;so_open_no_previous(f->slot[1]!=HPF_NONE);hpf_release();return;
+            }
             f->tried=1;f->load_pending=2;return;
         }
         if(f->slot[0]==HPF_NONE){f->phase=HPF_IDLE;so_open_loaded(2);hpf_release();return;}   /* nothing saved yet */

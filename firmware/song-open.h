@@ -138,9 +138,9 @@ static int so_open_previous_from_guide(struct sb_state *s,struct song_native_dep
 }
 /* hpf_list_done: the Open in flight wants the older generation. */
 static int so_open_wants_previous(void){return so_open.pending==1 && so_prev_open;}
-static void so_open_no_previous(void){
+static void so_open_no_previous(int tied){
     so_open.pending=0;so_prev_open=0;
-    direct_status("No previous version - nothing changed");
+    direct_status(tied?"Saves not ordered - nothing changed":"No previous version - nothing changed");
 }
 /* hpf_poll: may the waiting recall start without a track in front? */
 static int so_open_wants_recall(void){
