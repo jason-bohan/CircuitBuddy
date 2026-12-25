@@ -107,6 +107,40 @@ both slots recall the rack, notes and take, and checks that altering the
 copy's take cannot damage the original. The saved native project is a
 RUSE v1 fixture, not a physical native SAVE.
 
+## Prepare a whole local copied-pack Save As
+
+Use the same identity and independently expected manifest when you want to
+keep the entire source pack alongside the independent duplicate, rather
+than exporting only the two songs' dependencies:
+
+```sh
+node tools/song_snapshot.mjs duplicate-pack-copy "/path/to/local/copied-pack" "/path/to/expected-manifest.json" "/path/to/new-identity.json" "/path/to/new-local-pack-copy"
+```
+
+This opt-in variant preserves every original regular file, including
+unrelated native sessions, PCM, older archives, metadata, the Grid FX bank,
+and empty directories. Only the new project's native file and independent
+take/Parts/Knobs files are added; no original file is rewritten. The
+same slot allocation and exact A/B dependency verification apply. All
+original and added file lengths and SHA-256 digests are checked against
+the independently enumerated source and destination trees, including files
+outside the song manifest. Empty files are retained. The output must be
+a fresh directory outside the source. Symlinks/nonregular entries,
+case-colliding or nonportable paths, unsupported hosted dependencies and
+trees exceeding 4,096 entries, 16 nested directories or 16 MiB per file
+are refused. Changes detected during the copy also refuse success; a
+failed attempt may leave an incomplete new directory. Do not run against
+a changing source, device, or physical card.
+
+The receipt is `duplicate-pack-copy-verified` with the original entry count
+and number of added files, still `offline-copy-not-live` and `unpublished`.
+Unknown assets are preserved as opaque bytes, not certified as recognized
+features. This is a byte-verified copy of the supplied local directory,
+**not an installable pack or proof of native SAVE**, pack completeness,
+hardware Grid FX precedence, live identity or crash-atomic card writes.
+A compiled-hub test boots the resulting files and recalls the original,
+duplicate and unrelated third song with distinct rack, notes and audio.
+
 ## Separate pack-wide Grid FX evidence
 
 The Rhythm has a pack-wide `GridFx/00_GRIDFX.ncg` file in addition to Grid FX bytes embedded in a native RUSE project. The repository's [known pack layout](../tools/afterglow_pack.py) authors 112 bytes (16 pads × 7) in both locations, at RUSE v1 offset `0x2909C`. The separate file is not a v1 manifest dependency kind. It can affect other songs in the same pack, and which bank the physical Rhythm actually applies is not established.

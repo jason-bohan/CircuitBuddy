@@ -22,9 +22,9 @@ function directory(path){
 function unchanged(a,b){
   return a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeMs===b.mtimeMs&&a.ctimeMs===b.ctimeMs;
 }
-function readRegular(path,limit){
+function readRegular(path,limit,allowEmpty=false){
   const before=lstatSync(path);
-  if(!before.isFile()||before.size<=0||before.size>limit)fail("Invalid or oversized regular file: "+basename(path));
+  if(!before.isFile()||(!allowEmpty&&before.size<=0)||before.size>limit)fail("Invalid or oversized regular file: "+basename(path));
   const fd=openSync(path,constants.O_RDONLY|(constants.O_NONBLOCK??0)|(constants.O_NOFOLLOW??0));
   try{
     const start=fstatSync(fd);
@@ -268,7 +268,52 @@ function exactSourceBytes(source,file){
   if(bytes.length!==file.size||!same(checksum(bytes,file.checksum.algorithm),file.checksum))fail("Copied source bytes changed: "+file.id);
   return bytes;
 }
-export async function duplicateCopiedSong(expected,proposal,pack,destination){
+// Whole-pack copying is opt-in; unknown ordinary assets are preserved as
+// opaque bytes, never interpreted as verified song features. A bounded tree
+// preflight also rejects aliases that would collide on a portable filesystem.
+function portableComponent(name){
+  return name.normalize("NFC")===name&&!/[<>|?*"\\:/\x00-\x1f]/.test(name)&&
+    !/[. ]$/.test(name)&&!/^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i.test(name);
+}
+function wholePackInventory(root){
+  const entries=[];
+  function walk(parent,parts){
+    if(parts.length>16||directory(parent)!==parent)fail("Unsafe copied-pack directory.");
+    const names=readdirSync(parent).sort(),seen=new Set();
+    for(const name of names){
+      const key=name.toLowerCase();
+      if(!portableComponent(name)||seen.has(key)||entries.length>=4096)fail("Unsafe, ambiguous or oversized copied-pack tree: "+name);
+      seen.add(key);
+      const path=join(parent,name),components=[...parts,name],stat=lstatSync(path);
+      if(stat.isDirectory()){
+        entries.push({components,kind:"directory"});
+        walk(path,components);
+      }else if(stat.isFile()){
+        const bytes=readRegular(path,MAX_FILE,true);
+        entries.push({components,kind:"file",size:bytes.length,digest:checksum(bytes,"sha256").value});
+      }else fail("Nonregular copied-pack entry: "+name);
+    }
+  }
+  walk(root,[]);
+  return entries;
+}
+function clonePackTree(source,output,entries){
+  for(const entry of entries){
+    const target=join(output,...entry.components);
+    if(entry.kind==="directory"){mkdirSync(target,{mode:0o700});continue;}
+    const bytes=readRegular(join(source,...entry.components),MAX_FILE,true);
+    if(bytes.length!==entry.size||checksum(bytes,"sha256").value!==entry.digest)
+      fail("Copied-pack entry changed before clone.");
+    writeExclusive(target,bytes);
+  }
+}
+function sortedTree(entries){
+  return [...entries].sort((a,b)=>{
+    const left=JSON.stringify(a.components),right=JSON.stringify(b.components);
+    return left<right?-1:left>right?1:0;
+  });
+}
+export async function duplicateCopiedSong(expected,proposal,pack,destination,{wholePack=false}={}){
   const original=validateSongManifest(expected);requireComplete(original);
   if(!proposal||Object.keys(proposal).length!==3||
      !["songId","name","projectSlot"].every(key=>Object.hasOwn(proposal,key))||
@@ -276,7 +321,10 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination){
      proposal.projectSlot<1||proposal.projectSlot>64||proposal.projectSlot===original.binding.projectSlot||
      typeof proposal.name!=="string"||! /^[A-Za-z0-9][A-Za-z0-9 _-]{0,15}$/.test(proposal.name)||
      proposal.name!==proposal.name.trim())fail("Use a distinct proposed song ID, portable 1–16 character title and project slot.");
-  const source=duplicateInventory(pack),output=join(directory(dirname(resolve(destination))),basename(resolve(destination)));
+  const root=directory(pack),output=join(directory(dirname(resolve(destination))),basename(resolve(destination)));
+  const originalTree=wholePack?wholePackInventory(root):null;
+  const source=duplicateInventory(pack);
+  if(source.root!==root)fail("Copied-pack root changed.");
   if(inside(source.root,output)||inside(output,source.root))fail("Duplicate directory must be outside the copied pack.");
   const current=()=>{
     try{
@@ -328,11 +376,28 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination){
       source:original.files.find(old=>old.id===file.id),bytes:modified.get(file.id)??null})));
   const names=rows.map(row=>{const path=portableSongPath(row.file);return (path.folder+"/"+path.name).toLowerCase();});
   if(new Set(names).size!==names.length||!current())fail("Ambiguous or changed copy plan.");
+  const newRows=rows.slice(original.files.length);
+  const addedEntries=[];
+  if(wholePack){
+    // Include all original opaque files, not just manifest dependencies.
+    // Refuse a colliding portable name before the destination exists.
+    if(originalTree.length+newRows.length>4096)fail("Oversized duplicate pack tree.");
+    const occupiedPaths=new Set(originalTree.map(entry=>entry.components.join("/").toLowerCase()));
+    for(const row of newRows){
+      const {folder,name}=portableSongPath(row.file);
+      if(!portableComponent(name)||occupiedPaths.has((folder+"/"+name).toLowerCase()))
+        fail("Duplicate name collides with copied-pack content.");
+      const bytes=row.bytes??exactSourceBytes(source,row.source);
+      addedEntries.push({components:[folder,name],kind:"file",size:bytes.length,digest:checksum(bytes,"sha256").value});
+    }
+    if(!current()||!same(originalTree,wholePackInventory(source.root)))fail("Copied-pack tree changed before clone.");
+  }
   // No source or existing destination is touched. A partially written
   // new folder cannot count as success; retry only to a new folder.
   mkdirSync(output,{mode:0o700});
-  for(const folder of ["Sessions","PCM"])mkdirSync(join(output,folder),{mode:0o700});
-  for(const row of rows){
+  if(wholePack)clonePackTree(source.root,output,originalTree);
+  else for(const folder of ["Sessions","PCM"])mkdirSync(join(output,folder),{mode:0o700});
+  for(const row of wholePack?newRows:rows){
     const bytes=exactSourceBytes(source,row.source);
     const {folder,name}=portableSongPath(row.file);
     writeExclusive(join(output,folder,name),row.bytes??bytes);
@@ -341,11 +406,16 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination){
   const copyCurrent=()=>{
     try{const next=duplicateInventory(output);return next.root===copied.root&&same(next.inventory,copied.inventory);}catch{return false;}
   };
-  if(copied.inventory.length!==rows.length)fail("Unexpected duplicate work-copy inventory.");
+  if(copied.inventory.length!==(wholePack?source.inventory.length+newRows.length:rows.length))fail("Unexpected duplicate work-copy inventory.");
   const a=await verifyCopiedSong(original,copied,copyCurrent);
   const b=await verifyCopiedSong(candidate,copied,copyCurrent);
   await verifyCopiedSong(original,source,current);
-  return {version:1,state:"duplicate-copy-verified",scope:"offline-copy-not-live",stage:"unpublished",
+  if(wholePack&&(!same(originalTree,wholePackInventory(source.root))||
+     !same(sortedTree([...originalTree,...addedEntries]),sortedTree(wholePackInventory(output)))))
+    fail("Whole copied-pack tree readback mismatch.");
+  return {version:1,state:wholePack?"duplicate-pack-copy-verified":"duplicate-copy-verified",
+    scope:"offline-copy-not-live",stage:"unpublished",
+    ...(wholePack?{originalTreeEntries:originalTree.length,addedFiles:addedEntries.length}:{}),
     original,candidate,originalFiles:a.files,candidateFiles:b.files};
 }
 
@@ -432,11 +502,11 @@ async function main(){
   }else if(command==="export-recovery"&&args.length===3){
     const [manifestPath,snapshot,dest]=args,expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
     console.log(JSON.stringify(await exportRetainedSong(expected,snapshot,dest)));
-  }else if(command==="duplicate-copy"&&args.length===4){
+  }else if(["duplicate-copy","duplicate-pack-copy"].includes(command)&&args.length===4){
     const [pack,manifestPath,identityPath,dest]=args;
     const expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
     const identity=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(readRegular(identityPath,1024*1024)));
-    console.log(JSON.stringify(await duplicateCopiedSong(expected,identity,pack,dest)));
+    console.log(JSON.stringify(await duplicateCopiedSong(expected,identity,pack,dest,{wholePack:command==="duplicate-pack-copy"})));
   }else if(command==="gridfx-evidence"&&args.length===2){
     const [pack,manifestPath]=args,expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
     console.log(JSON.stringify(observeCopiedGridFx(expected,pack)));
@@ -445,6 +515,7 @@ async function main(){
     "       node tools/song_snapshot.mjs verify <expected-manifest.json> <snapshot-folder>\n"+
     "       node tools/song_snapshot.mjs export-recovery <expected-manifest.json> <snapshot-folder> <new-local-folder>\n"+
     "       node tools/song_snapshot.mjs duplicate-copy <LOCAL-COPIED-pack> <expected-manifest.json> <new-identity.json> <new-local-folder>\n"+
+    "       node tools/song_snapshot.mjs duplicate-pack-copy <LOCAL-COPIED-pack> <expected-manifest.json> <new-identity.json> <new-local-folder>\n"+
     "       node tools/song_snapshot.mjs gridfx-evidence <LOCAL-COPIED-pack> <expected-manifest.json>");
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
