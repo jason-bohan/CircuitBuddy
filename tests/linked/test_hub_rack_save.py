@@ -148,6 +148,36 @@ class HubRackSave(unittest.TestCase):
         self.assertEqual(c.fm1_value("take_playing"), 0)
         self.assertEqual(c.card.writes, [])
 
+    def test_cold_recall_prefers_newer_listed_parts_including_generation_wrap(self):
+        # The old file itself remains byte-valid. Merely verifying that file
+        # against an older song manifest would not prove what cold recall plays.
+        for old_generation, new_generation in ((1, 2), (9999, 1)):
+            with self.subTest(old=old_generation, new=new_generation):
+                c = Chain(self.host, {}, pack=7, card=CARD, hub=True, hub_project=False)
+                self.addCleanup(c.close)
+                files = self.pack_files(7)
+                old = bytearray(files[2][1])
+                struct.pack_into("<H", old, 50, old_generation)
+                newer = bytearray(self.pack_files(8)[2][1])
+                struct.pack_into("<H", newer, 50, new_generation)
+                # Give the newer Parts its own independent take slot.
+                body_len = struct.unpack_from("<I", newer, 40)[0]
+                newer[44 + body_len - 48] = 6
+                files[2] = (f"02_CB Parts 06-{old_generation:04}.wav", bytes(old))
+                files[4] = (f"04_CB Parts 06-{new_generation:04}.wav", bytes(newer))
+                files[5] = ("05_CB Take 02.wav", self.pack_files(8)[3][1])
+                self.select_pack(c, 7, files, observe=False)
+                c.pump(1500)
+                c.rhythm.apply_project(5)
+                c.pump(1200)
+                self.focus_resample(c)
+                self.assertEqual(c.card.reads, [(5, 7, 4), (5, 7, 5)])
+                self.assertEqual(c.fm1_value("hub_rack_35"), 91)
+                self.assertEqual(c.fm1_value("hub_part_notes"), 8)
+                self.assertEqual(c.fm1_value("take_frames"), 441)
+                self.assertEqual(c.card.samples[2][1], old)
+                self.assertEqual(c.card.writes, [])
+
     def test_missing_or_corrupt_parts_and_changed_take_do_not_inherit_other_pack(self):
         for damage in ("missing", "corrupt", "take_changed"):
             with self.subTest(damage=damage):
