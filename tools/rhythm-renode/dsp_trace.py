@@ -89,7 +89,8 @@ def card_repl(image: str, size: int) -> str:
 
 def build_resc(stage: Path, out: Path, boot_ms: int, ports: str, wsl: bool, stand_in: bool = False,
                scenario: str = "default", card: bool = False, raw: bool = False, ready_every_boot: bool = False,
-               dsp_words=(), sample_requests: bool = False, core_words=(), link_port: int = 0, hits=(), pots=(), peeks=(), knobs=()) -> str:
+               dsp_words=(), sample_requests: bool = False, core_words=(), link_port: int = 0, hits=(), pots=(), peeks=(),
+               knobs=(), hit_window=None, hit_r0=None, hit_code=None, watches=(), skips=()) -> str:
     p = to_wsl_path if wsl else str
     s, o, h = p(stage), p(out), p(HERE)
     model, log = ("RhythmDspStandIn.cs", "stand-in.txt") if stand_in else ("RhythmDspRecorder.cs", "trace.txt")
@@ -136,6 +137,11 @@ sysbus.cpu SP 0x20050000
 sysbus.cpu PC 0x8069589
 {hooks}python "import sys; sys.path.insert(0, '{s}'); sys.path.insert(0, '{h}')"
 python "HIT_ADDRS = {list(hits)!r}"
+python "HIT_WINDOW = {hit_window!r}"
+python "HIT_R0 = {hit_r0!r}"
+python "HIT_CODE = {hit_code!r}"
+python "WATCH_ADDR = {list(watches)!r}"
+python "SKIP_ADDRS = {list(skips)!r}"
 python "POT_EVENTS = {list(pots)!r}"
 python "PEEK_ADDRS = {list(peeks)!r}"
 python "ADC_LEVELS = {list(knobs)!r}"
@@ -193,6 +199,8 @@ def run(args) -> int:
     if args.raw and not args.stand_in:
         sys.exit("--raw goes with --stand-in (the recorder always writes trace.txt)")
     ports = "" if args.no_gpio or (args.stand_in and not args.raw) else gpio_ports((stage / "panel-board.repl").read_text(encoding="utf-8", errors="replace"))
+    hit_window = tuple(int(v) for v in args.hit_window.split(':')) if args.hit_window else None
+    hit_r0 = int(args.hit_r0, 16) if args.hit_r0 else None
     resc.write_text(build_resc(stage, out, args.boot_ms, ports, wsl, args.stand_in, args.scenario,
                                 bool(args.card), args.raw, args.ready_every_boot,
                                 [parse_dsp_word(w) for w in args.dsp_word], args.sample_requests,
@@ -200,7 +208,9 @@ def run(args) -> int:
                                 [int(x, 16) for x in args.hit],
                                 [tuple(int(v) for v in x.split('=')) for x in args.pot],
                                 [(int(x.split(':')[0], 16), int(x.split(':')[1])) for x in args.peek],
-                                [parse_knob(x) for x in args.knob]), encoding="utf-8")
+                                [parse_knob(x) for x in args.knob],
+                                hit_window, hit_r0, args.hit_code,
+                                [int(x, 16) for x in args.watch_write], [int(x, 16) for x in args.skip]), encoding="utf-8")
     if wsl:
         cmd = ["wsl", "bash", "-c", f"cd {to_wsl_path(stage)} && {args.renode} --disable-xwt --plain --console {to_wsl_path(resc)}"]
     else:
@@ -681,6 +691,18 @@ def main(argv=None) -> int:
                    help="diagnosis: after the boot, call the stock pot event once (0 = Master Filter, 1 = Master Volume, 0..255)")
     r.add_argument("--hit", action="append", default=[], metavar="ADDR",
                    help="count the main chip's executions of this address (hex, repeatable): summary hits")
+    r.add_argument("--hit-window", metavar="FROM:TO",
+                   help="with --hit: record r0..r3, the stack's code addresses and the {size, ptr} buffer r1 names for up to "
+                        "24 hits between these times (ms), in place of the first 8")
+    r.add_argument("--hit-r0", metavar="ADDR", help="with --hit: count and record only hits with this r0 (hex), e.g. one queue")
+    r.add_argument("--hit-code", type=int, metavar="N",
+                   help="with --hit: only hits whose r1 names a {size, ptr} buffer starting with byte N (a message code)")
+    r.add_argument("--watch-write", action="append", default=[], metavar="ADDR",
+                   help="log each write to this main-chip address (hex, repeatable) with the time, value, PC, LR and the "
+                        "stack's code addresses: summary watch (up to 80)")
+    r.add_argument("--skip", action="append", default=[], metavar="ADDR",
+                   help="diagnosis: return from the function at this address (hex, repeatable) as soon as it is entered, "
+                        "to test whether it causes something: summary skips counts each")
     r.add_argument("--link", type=int, default=0, metavar="PORT",
                    help="instead of the recorder or stand-in, link SPI2 live to the emulated DSP "
                         "(tools/rhythm-dsp-emu: rhythm-dsp --serve PORT, started first) through RhythmDspLink.cs")

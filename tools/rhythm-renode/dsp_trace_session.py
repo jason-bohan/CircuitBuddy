@@ -273,22 +273,65 @@ def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=No
             machine["sysbus.panelAdc"].SetLevel(unit, rank, start)
         # --hit: count the main chip's executions of these addresses, with the first time (ms)
         hits = {}
+        win, hit_r0, hit_code = (globals().get(k) for k in ("HIT_WINDOW", "HIT_R0", "HIT_CODE"))
         def _hit_hook(addr):
             def hook(cpu, pc):
+                if hit_r0 is not None and int(cpu.GetRegisterUnsafe(0).RawValue) != hit_r0:   # --hit-r0
+                    return
+                if hit_code is not None:   # --hit-code: r1 names a {size, ptr} buffer whose first byte is the code
+                    d = int(cpu.GetRegisterUnsafe(1).RawValue)
+                    if machine.SystemBus.ReadByte(machine.SystemBus.ReadDoubleWord(d + 4)) != hit_code:
+                        return
                 h = hits.setdefault("%08x" % addr, [0, server.ms, [], {}])
                 h[0] += 1
                 lr = "%08x" % int(cpu.GetRegisterUnsafe(14).RawValue)
                 c = h[3].setdefault(lr, [0, server.ms]); c[0] += 1   # hits per return address (the caller), first ms
-                if len(h[2]) < 8:   # r0..r3 and lr at the first hits, with the time (ms), and code addresses on the stack
+                # r0..r3 and lr at the first hits, with the time (ms), and the stack's code addresses
+                first = not win and len(h[2]) < 8
+                if first or (win and win[0] <= server.ms <= win[1] and len(h[2]) < 24):   # --hit-window: those in the window
                     sp = int(cpu.GetRegisterUnsafe(13).RawValue)
                     bus = machine.SystemBus
                     stack = [bus.ReadDoubleWord(sp + 4 * i) for i in range(48)]
                     h[2].append([server.ms] + ["%08x" % int(cpu.GetRegisterUnsafe(r).RawValue) for r in (0, 1, 2, 3, 14)] +
                                 ["s%08x" % w for w in stack if 0x08010000 <= w < 0x08080000 and w & 1])
                     r0 = int(cpu.GetRegisterUnsafe(0).RawValue)
+                    r1 = int(cpu.GetRegisterUnsafe(1).RawValue)
+                    if win and 0x20000000 <= r1 < 0x20080000:   # --hit-window: the {size, ptr} buffer r1 names, 8 words
+                        ptr = bus.ReadDoubleWord(r1 + 4)
+                        buf = [bus.ReadDoubleWord(ptr + 4 * i) for i in range(8)] if 0x20000000 <= ptr < 0x20080000 else []
+                        h[2][-1].append(["d%08x" % bus.ReadDoubleWord(r1)] + ["b%08x" % w for w in buf])
                     if 0x20000000 <= r0 < 0x20080000 and len(h[2]) <= 2:   # the object r0 points at: 24 words
                         h[2][-1].append(["m%08x" % bus.ReadDoubleWord(r0 + 4 * i) for i in range(24)])
             return hook
+        # --watch-write ADDR: each write to these words, with the time, value, PC, LR and the stack's code addresses
+        watches = globals().get("WATCH_ADDR", [])
+        if watches:
+            from Antmicro.Renode.Peripherals.Bus import SysbusAccessWidth, Access
+            wlog = summary.setdefault("watch", [])
+
+            def _whook(c, address, width, value):
+                if len(wlog) < 80:
+                    cc = machine["sysbus.cpu"]
+                    sp = int(cc.GetRegisterUnsafe(13).RawValue)
+                    st = [machine.SystemBus.ReadDoubleWord(sp + 4 * i) for i in range(64)]
+                    wlog.append([server.ms, "%08x" % int(address), str(width), "%x" % int(value), "%08x" % int(cc.PC.RawValue),
+                                 "%08x" % int(cc.GetRegisterUnsafe(14).RawValue)] +
+                                ["s%08x" % w for w in st if 0x08010000 <= w < 0x08080000 and w & 1])
+            for wa in watches:
+                for wd in (SysbusAccessWidth.DoubleWord, SysbusAccessWidth.Byte, SysbusAccessWidth.Word):
+                    machine.SystemBus.AddWatchpointHook(wa, wd, Access.Write, _whook)
+        # --skip ADDR: return from the function at once (Thumb: back to LR), to test whether it causes something
+        skips = {}
+
+        def _skip_hook(addr):
+            def hook(cpu, pc):
+                from Antmicro.Renode.Peripherals.CPU import RegisterValue
+                skips["%08x" % addr] = skips.get("%08x" % addr, 0) + 1
+                cpu.PC = RegisterValue.Create(int(cpu.GetRegisterUnsafe(14).RawValue) & ~1, 32)
+            return hook
+        for addr in globals().get("SKIP_ADDRS", []):
+            machine["sysbus.cpu"].AddHook(addr, _skip_hook(addr))
+        summary["skips"] = skips
         for addr in globals().get("HIT_ADDRS", []):
             machine["sysbus.cpu"].AddHook(addr, _hit_hook(addr))
         summary["hits"] = hits
