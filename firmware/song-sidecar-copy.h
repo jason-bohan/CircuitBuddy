@@ -5,7 +5,7 @@
  * A/B may share the exact verified take WAVs in this pack. */
 #include "song-title-record.h"
 enum { SC_OFF, SC_ARM, SC_SETTINGS, SC_LIST, SC_SOURCE, SC_TAKE,
-       SC_PREWRITE_SETTINGS, SC_PREWRITE_LIST, SC_OPEN_SETTINGS, SC_WRITE,
+       SC_PREWRITE_SETTINGS, SC_PREWRITE_DIR, SC_PREWRITE_LIST, SC_OPEN_SETTINGS, SC_WRITE,
        SC_VERIFY_SETTINGS, SC_VERIFY_LIST, SC_READBACK, SC_FINAL,
        SC_DONE, SC_REFUSED, SC_PARTIAL };
 #define SC_PAGE_BYTES (TRACK_BLOCK*2u-2u)
@@ -20,6 +20,10 @@ static struct {
     uint16_t src_gen[2],dst_gen[2],cursor;
     struct sc_file file[2];
     uint8_t refs[HPF_REFS];
+    /* Keep the sealed native directory observation even after reusing refs
+       for the source take records. A new listing is required before each
+       allocation; it is not a proof against silent same-name rewrites. */
+    uint8_t project_crc[4],project_count,dir_crc[4],dir_expected,dir_rows,dir_last;
 } sc;
 static int sc_active(void){return sc.stage>=SC_SETTINGS && sc.stage<=SC_FINAL;}
 static int sc_armed(void){return sc.stage==SC_ARM;}
@@ -45,7 +49,8 @@ static void sc_reset(void){
 }
 static void sc_finish(unsigned stage,const char *msg){
     struct hpf_state *f=hpf(0);
-    if(direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE)direct_end();
+    if((direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE) ||
+       (sc.stage==SC_PREWRITE_DIR && direct.job==DR_SONG_PROJECTS))direct_end();
     direct.quiet=plat_ms()+250;
     sc_clear_pages();
     if(f){f->phase=HPF_IDLE;hpf_release();}
@@ -72,7 +77,7 @@ static void sc_arm(unsigned pack,unsigned a,unsigned b){
     if(!pack || a>=64 || b>=64 || a==b || !sc_binding()){sc_status(SC_REFUSED,"Confirm native destination first");return;}
     sc_status(SC_ARM,"Copy saved Buddy files?");
 }
-static void sc_begin(const uint8_t *excluded){
+static void sc_begin(const uint8_t *excluded,const uint8_t *project_crc,unsigned count){
     if(sc.stage!=SC_ARM)return;
     if(!sc_binding()){sc_status(SC_REFUSED,"Rhythm project changed");return;}
     if(direct.job!=DR_IDLE || direct.quiet || direct.close_pending || hpf_busy() ||
@@ -80,6 +85,7 @@ static void sc_begin(const uint8_t *excluded){
     struct hpf_state *f=hpf(1);
     if(!f){sc_status(SC_REFUSED,"Track RAM full");return;}
     memcpy(sc.refs,excluded,16); /* temporary allocation bitmap, not take records */
+    memcpy(sc.project_crc,project_crc,4);sc.project_count=(uint8_t)count;
     f->phase=HPF_SAVE_SETTINGS;f->pack=sc.pack;f->project=sc.dest;
     sc_status(SC_SETTINGS,"Checking Buddy copy pack");direct_begin(DR_PART_SETTINGS);
 }
@@ -208,11 +214,40 @@ static void sc_list_done(void){
     sc_fail();
 }
 static void sc_take_next(void);
+static void sb_directory_row(uint8_t *crc,unsigned slot,const uint8_t *name,unsigned n);
+static void sc_project_relist(void){
+    memset(sc.dir_crc,255,sizeof sc.dir_crc);sc.dir_expected=255;sc.dir_rows=sc.dir_last=0;
+    sc.stage=SC_PREWRITE_DIR;direct_status("Rechecking project directory");
+    direct_begin(DR_SONG_PROJECTS);
+}
+static void sc_project_directory(const uint8_t *h,unsigned n){
+    if(sc.stage!=SC_PREWRITE_DIR || !sc_binding() || sc.cancelled){sc_fail();return;}
+    if(n<10 || h[8]!=3 || h[9]!=sc.pack)return;
+    if(h[7]==11){
+        if(n!=12 || sc.dir_expected!=255 || h[10]+128u*h[11]!=sc.project_count){
+            sc_fail();return;
+        }
+        sc.dir_expected=sc.project_count;
+    }else if(h[7]==12){
+        if(n<=11 || n>sizeof direct.header || sc.dir_expected==255 || sc.dir_rows>=sc.dir_expected){
+            sc_fail();return;
+        }
+        unsigned slot=h[10],end=n;while(end>11 && !h[end-1])end--;
+        if(slot>=64 || (sc.dir_rows && slot<=sc.dir_last) || end==11 || end-11>48){sc_fail();return;}
+        for(unsigned i=11;i<end;i++)if(h[i]<32 || h[i]>=127){sc_fail();return;}
+        sb_directory_row(sc.dir_crc,slot,h+11,end-11);
+        sc.dir_last=(uint8_t)slot;sc.dir_rows++;
+    }else return;
+    direct.deadline=plat_ms()+4000;
+    if(sc.dir_expected!=sc.dir_rows)return;
+    if(memcmp(sc.project_crc,sc.dir_crc,4)){sc_fail();return;}
+    sc.stage=SC_PREWRITE_LIST;direct_begin(DR_PART_LIST);
+}
 static void sc_settings_done(void){
     if(!sc_binding() || sc.cancelled){sc_fail();return;}
     switch(sc.stage){
     case SC_SETTINGS:sc.stage=SC_LIST;direct_begin(DR_PART_LIST);return;
-    case SC_PREWRITE_SETTINGS:sc.stage=SC_PREWRITE_LIST;direct_begin(DR_PART_LIST);return;
+    case SC_PREWRITE_SETTINGS:sc_project_relist();return;
     case SC_OPEN_SETTINGS:sc_start_write();return;
     case SC_VERIFY_SETTINGS:sc.stage=SC_VERIFY_LIST;direct_begin(DR_PART_LIST);return;
     case SC_FINAL:
@@ -337,7 +372,8 @@ static int sc_copy_knobs(void){return sc_active() && !sc.title && sc.which==1;}
 static int sc_copy_title(void){return sc_active() && sc.title;}
 /* The caller froze a title and exact native CRC after inspection. No occupied
  * marker is replaced. All write stages share the existing copy lease. */
-static int sc_title_start(unsigned pack,unsigned project,const uint8_t *crc,const uint8_t *refs,const char *name,unsigned n){
+static int sc_title_start(unsigned pack,unsigned project,const uint8_t *crc,const uint8_t *refs,
+                          const uint8_t *project_crc,unsigned count,const char *name,unsigned n){
     if(sc_active() || !pack || project>=64 || !song_name_valid(name,n,1))return 0;
     memset(&sc,0,sizeof sc);sc.title=1;sc.pack=(uint8_t)pack;sc.dest=(uint8_t)project;
     for(unsigned i=0;i<2;i++)sc.file[i].head=sc.file[i].tail=HP_NONE;
@@ -353,6 +389,7 @@ static int sc_title_start(unsigned pack,unsigned project,const uint8_t *crc,cons
     struct st_record *r=(struct st_record *)track_pcm[p];st_init(r,pack,project,crc,name,n);
     sc.file[0].gen=1;sc.file[0].size=ST_SIZE;
     memcpy(sc.refs,refs,16);  /* do not fill a missing native sample reference */
+    memcpy(sc.project_crc,project_crc,4);sc.project_count=(uint8_t)count;
     uint32_t sum=~0u;for(unsigned i=0;i<ST_SIZE;i++)sum=cb_crc32_byte(sum,st_byte(r,i));
     sc.file[0].crc=~sum;
     f->phase=HPF_SAVE_SETTINGS;f->pack=sc.pack;f->project=sc.dest;
@@ -360,7 +397,8 @@ static int sc_title_start(unsigned pack,unsigned project,const uint8_t *crc,cons
 }
 static void sc_started_write(void){sc.started=1;}
 static int sc_poll_guard(void){
-    if(direct.job<DR_PART_SETTINGS || direct.job>DR_PART_WRITE){sc_fail();return 1;}
+    if((direct.job<DR_PART_SETTINGS || direct.job>DR_PART_WRITE) &&
+       !(sc.stage==SC_PREWRITE_DIR && direct.job==DR_SONG_PROJECTS)){sc_fail();return 1;}
     if(!sc_binding()){
         sc_cancel();
         if(!sc_active())return 1;

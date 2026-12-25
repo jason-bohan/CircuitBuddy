@@ -1730,6 +1730,98 @@ class HubSongBrowser(unittest.TestCase):
                 self.assertEqual(c.card.samples, before)
                 self.assertFalse(c.card.session)
 
+    def test_native_save_as_copy_rechecks_new_native_reference_before_each_write(self):
+        for after_first in (False, True):
+            with self.subTest(after_first=after_first):
+                self.c.close(); self.setUp()
+                c = self.c
+                rows, files = self.copy_fixture()
+                before = dict(c.card.samples)
+                answer = c.card.answer
+                changed = []
+
+                def change(msg, changed=changed, after_first=after_first, c=c, rows=rows, files=files, answer=answer):
+                    if not changed and ((after_first and c.card.written and msg[:8] == FILES+[11]) or
+                                        (not after_first and (5,7,3) in c.card.reads
+                                         and not c.card.written)):
+                        slot = 6 if after_first else 5
+                        native = bytearray(project("New native project", [slot]+[0]*7))
+                        native[8:12] = (1).to_bytes(4, "little")
+                        rows[10] = "New native project"; files[10] = native
+                        changed.append(slot)
+                    return answer(msg)
+
+                c.card.answer = change
+                c.fm1_tap("SAVE"); c.pump(100); c.fm1_tap("SEL"); c.pump(15000)
+                self.assertTrue(changed)
+                self.assertEqual(len(c.card.written), int(after_first))
+                self.assertFalse(changed[0] in c.card.samples)
+                self.assertEqual(c.fm1_value("songs_test_copy_result"), 2 if after_first else 3)
+                self.assertTrue(all(c.card.samples[k] == v for k,v in before.items()))
+                self.assertFalse(c.card.session)
+
+    def test_native_save_as_copy_relist_refuses_same_count_change_or_clock(self):
+        for fault in ("rename", "clock"):
+            with self.subTest(fault=fault):
+                self.c.close(); self.setUp()
+                c = self.c
+                rows, _ = self.copy_fixture()
+                before = dict(c.card.samples)
+                answer = c.card.answer
+                dirs, held = [], []
+
+                def intervene(msg, dirs=dirs, fault=fault, rows=rows, held=held, answer=answer):
+                    if msg == FILES+[11,3,7,2,247]:
+                        dirs.append(True)
+                        if len(dirs) == 3:
+                            if fault == "rename":
+                                rows[0] = "Renamed other"
+                            else:
+                                held.extend(answer(msg))
+                                return []
+                    return answer(msg)
+
+                c.card.answer = intervene
+                c.fm1_tap("SAVE"); c.pump(100); c.fm1_tap("SEL")
+                for _ in range(1000):
+                    c.pump(20)
+                    if len(dirs) >= 3:
+                        break
+                self.assertEqual(len(dirs), 3)
+                if fault == "clock":
+                    self.assertTrue(held)
+                    c._hub_in([0xfa]); c._hub_in([0xfc]); c.pump(100)
+                    for reply in held:
+                        c._hub_in(reply)
+                c.pump(1500)
+                self.assertEqual(len(c.card.writes), 0)
+                self.assertEqual(c.card.samples, before)
+                self.assertEqual(c.fm1_value("songs_test_copy_result"), 3)
+                self.assertFalse(c.card.session)
+
+    def test_native_title_refuses_new_native_reference_after_initial_scan(self):
+        c = self.c
+        self.title_pack_neighbor()
+        before = dict(c.card.samples)
+        answer = c.card.answer
+        changed = []
+
+        def change(msg):
+            if msg == FILES+[11,5,7,2,247] and not changed:
+                native = bytearray(project("New native project", [6]+[0]*7))
+                native[8:12] = (1).to_bytes(4, "little")
+                c.card.projects[10] = ("New native project", bytes(native))
+                changed.append(True)
+            return answer(msg)
+
+        c.card.answer = change
+        c.fm1_turn("K4", -1); c.pump(100); c.fm1_tap("SEL"); c.fm1_tap("SAVE"); c.pump(10000)
+        self.assertTrue(changed)
+        self.assertEqual(len(c.card.writes), 0)
+        self.assertEqual(c.card.samples, before)
+        self.assertEqual(c.fm1_value("songs_test_copy_result"), 3)
+        self.assertFalse(c.card.session)
+
     def test_native_save_as_sidecar_copy_rechecks_first_file_after_second_write(self):
         c = self.c
         self.copy_fixture()
