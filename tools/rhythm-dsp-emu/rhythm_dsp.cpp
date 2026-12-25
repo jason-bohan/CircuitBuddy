@@ -1217,7 +1217,7 @@ int main(int argc, char** argv)
 			probeLastWrites.clear();
 			if(stepLog.is_open())
 			{
-				stepLog << static_cast<uint64_t>(nowUs) << " " << hex6(pc);
+				stepLog << static_cast<uint64_t>(nowUs) << " " << hex6(pc) << " sr " << hex6(dsp.getSR().var & 0xffffff) << " ic " << dsp.getInstructionCounter() << " sp " << (regs.sp.var & 0xff);
 				for(const auto& op : decode(pc).ops)
 				{
 					if(op.area == 'p') continue;
