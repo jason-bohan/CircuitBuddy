@@ -46,6 +46,183 @@ class BuddyPlayKnobHub(unittest.TestCase):
             c.pump(300)
         return c
 
+    def joined_rig(self, prepare_knobs=True, unsaved_take=False):
+        c = Chain(self.host, {}, card=BP_CARD, hub=True)
+        self.addCleanup(c.close)
+        c.card.accept_writes = True
+        name, raw = c.card.projects[5]
+        native = bytearray(raw); native[8:12] = (1).to_bytes(4, "little")
+        c.card.projects[5] = (name, bytes(native))
+        c.pump(1500)
+        c.to_bridge("rhythm", [0xcf, 5]); c.pump(100)
+        # Populate the live rack through the real Grid module, then switch
+        # Track 8 to Buddy Play in this synthetic pack, without a project load.
+        c.rhythm_tap(8); c.rhythm_tap(2); c.fm1_turn("SELECT", 2)
+        c.pump(100); c.fm1_tap("SEL"); c.pump(600)
+        c.rhythm_tap(9)
+        for pad in (0, 4):
+            c.rhythm_pad(pad); c.pump(80); c.rhythm_pad(pad, 0)
+        c.pump(300)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 2)
+        if unsaved_take:
+            c.rhythm_tap(8); c.rhythm_tap(3); c.fm1_turn("SELECT", 1)
+            c.pump(100); c.fm1_tap("SEL"); c.pump(200)
+            self.assertEqual(c.fm1_value("track_kind4"), 3)
+            c.fm1_tap("ENV"); c.pump(70); c.fm1_key(0, 100); c.pump(350)
+            c.fm1_key(0, 0); c.fm1_tap("ENV"); c.pump(100)
+            self.assertGreater(c.fm1_value("take_frames"), 100)
+        if prepare_knobs:
+            c.rhythm = RhythmStandin(image=BLUNT.read_bytes(), pack=7)
+            for i in (3, 4, 5):
+                c.rhythm_tap(i)
+            c.pump(3000)
+            self.assertEqual(c.fm1_value("bp_ready"), 2, c.hub_log_text(35))
+            c.fm1_turn("K1", -12); c.pump(300)
+            c.join_cutoff = c.fm1_value("bp_focus_value")
+        c._hub_in([0xfc]); c.pump(100)
+        c.fm1_buttons("HOME"); c.pump(40)
+        c.fm1_buttons("HOME", "SEQ"); c.pump(40); c.fm1_buttons()
+        c.pump(1200)
+        self.assertEqual(c.fm1_value("songs_project"), 5, (c.fm1_value("songs_state"), c.fm1_value("songs_error"), c.fm1_value("cb_band_hash"), c.fm1_value("cb_page"), c.hub_log_text(30)))
+        c.fm1_tap("SEL"); c.fm1_tap("EDIT"); c.pump(1800)
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertEqual(c.fm1_value("songs_state"), 3)
+        self.assertEqual(c.fm1_value("songs_error"), 0)
+        return c
+
+    def test_song_detail_save_joins_parts_and_knobs(self):
+        c = self.joined_rig()
+        original = dict(c.card.samples)
+        native = dict(c.card.projects)
+        c.fm1_tap("SAVE"); c.pump(100)
+        initial = (c.fm1_value("cb_band_hash"), c.fm1_value("songs_state"), c.fm1_value("songs_error"), c.fm1_value("bp_ready"), c.fm1_value("direct_job"))
+        for _ in range(650):
+            c.pump(10)
+            if len(c.card.written) == 2 and c.fm1_value("direct_job") == 0:
+                break
+        self.assertEqual(len(c.card.written), 2, (initial, c.fm1_value("cb_band_hash"), c.hub_log_text(40)))
+        self.assertIn("CB Parts 06-0001.wav", c.card.written[0][1])
+        self.assertIn("CB Knobs 06-0001.wav", c.card.written[1][1])
+        self.assertTrue(all(ok for _, _, ok in c.card.written))
+        self.assertTrue(all(c.card.samples[k] == value for k, value in original.items()))
+        self.assertEqual(c.card.projects, native)
+        self.assertEqual(c.fm1_value("cb_band_hash"), text_hash("Buddy parts + knobs saved"))
+        self.assertEqual(c.fm1_value("direct_job"), 0)
+        for slot, _, _ in c.card.written:
+            self.assertIn((5, 7, slot), c.card.reads)
+        knob_slot = c.card.written[1][0]
+        self.assertEqual(c.card.samples[knob_slot][1][54] & 127, c.join_cutoff)
+        # Reopen the actual saved Parts bytes on a fresh Grid host.
+        restored = Chain(self.host, {}, card=BP_CARD, hub=True)
+        self.addCleanup(restored.close)
+        restored.card.samples = dict(c.card.samples)
+        restored.pump(1500); restored.to_bridge("rhythm", [0xcf, 5]); restored.pump(100)
+        restored.rhythm_tap(8); restored.rhythm_tap(2); restored.pump(3000)
+        self.assertEqual(restored.fm1_value("hub_part_notes"), 2)
+        restored.rhythm = RhythmStandin(image=BLUNT.read_bytes(), pack=7)
+        for i in (3, 4, 5):
+            restored.rhythm_tap(i)
+        restored.pump(3000)
+        self.assertEqual(restored.fm1_value("bp_ready"), 2)
+        self.assertEqual(restored.fm1_value("bp_focus_value"), c.join_cutoff)
+        self.assertFalse(restored.card.writes)
+
+    def test_song_detail_save_stops_after_first_failed_writer(self):
+        for damage in (1, 2):
+            with self.subTest(damage=damage):
+                c = self.joined_rig()
+                before = dict(c.card.samples); native = dict(c.card.projects)
+                answer = c.card.answer
+                corrupted = []
+
+                def corrupt(msg, c=c, answer=answer, damage=damage, corrupted=corrupted):
+                    replies = answer(msg)
+                    if msg[:8] == FILES + [7] and len(c.card.written) == damage and not corrupted:
+                        slot = c.card.written[-1][0]
+                        name, raw = c.card.samples[slot]
+                        c.card.samples[slot] = name, raw[:-1] + bytes([raw[-1] ^ 1])
+                        corrupted.append(True)
+                    return replies
+
+                c.card.answer = corrupt
+                c.fm1_tap("SAVE")
+                for _ in range(700):
+                    c.pump(10)
+                    if corrupted and c.fm1_value("direct_job") == 0:
+                        c.pump(50)
+                        break
+                self.assertTrue(corrupted)
+                self.assertEqual(len(c.card.written), damage)
+                expected = "Buddy SAVE: parts unverified" if damage == 1 else "Parts saved; knobs unverified"
+                self.assertEqual(c.fm1_value("cb_band_hash"), text_hash(expected))
+                self.assertTrue(all(c.card.samples[k] == v for k, v in before.items()))
+                self.assertEqual(c.card.projects, native)
+                c.pump(1000)
+                self.assertEqual(len(c.card.written), damage, "never retry the failed writer")
+                self.assertFalse(c.card.session)
+                c.close()
+
+    def test_song_detail_save_clock_or_exit_cancels_pending_knobs(self):
+        for fault in ("clock", "exit"):
+            with self.subTest(fault=fault):
+                c = self.joined_rig()
+                answer = c.card.answer
+                held = []
+                read = []
+
+                def hold(msg, c=c, answer=answer, held=held, read=read):
+                    replies = answer(msg)
+                    if c.card.written and len(msg) >= 20 and msg[7] == 1 and msg[19] == 2:
+                        read.append(True)
+                    if read and msg == [240, 0, 32, 41, 1, 99, 73, 247] and not held:
+                        held.extend(c.rhythm.receive(msg) if replies is None else replies)
+                        return []
+                    return replies
+
+                c.card.answer = hold
+                c.fm1_tap("SAVE")
+                for _ in range(700):
+                    c.pump(10)
+                    if held:
+                        break
+                self.assertTrue(held)
+                self.assertEqual(len(c.card.written), 1)
+                if fault == "exit":
+                    c.fm1_tap("SEQ")
+                else:
+                    c._hub_in([0xfa]); c._hub_in([0xfc]); c.pump(50)
+                for msg in held:
+                    c._hub_in(msg)
+                c.pump(1500)
+                self.assertEqual(len(c.card.written), 1)
+                self.assertNotEqual(c.fm1_value("cb_band_hash"), text_hash("Buddy parts + knobs saved"))
+                self.assertFalse(c.card.session)
+                c.close()
+
+    def test_song_detail_save_refuses_unloaded_knobs_and_silent_pack_switch(self):
+        for fault in ("unloaded knobs", "silent pack switch"):
+            with self.subTest(fault=fault):
+                c = self.joined_rig(prepare_knobs=fault != "unloaded knobs")
+                original = dict(c.card.samples)
+                c.rhythm.pack = 8 if fault == "silent pack switch" else 7
+                c.fm1_tap("SAVE"); c.pump(200)
+                self.assertEqual(c.card.writes, [])
+                self.assertEqual(c.card.samples, original)
+                self.assertNotEqual(c.fm1_value("cb_band_hash"), text_hash("Buddy parts + knobs saved"))
+                c.pump(1200)
+                self.assertEqual(c.card.writes, [])
+                self.assertFalse(c.card.session)
+                c.close()
+
+    def test_song_detail_save_refuses_unsaved_assigned_audio(self):
+        c = self.joined_rig(unsaved_take=True)
+        original = dict(c.card.samples)
+        c.fm1_tap("SAVE"); c.pump(200)
+        self.assertEqual(c.fm1_value("cb_band_hash"), text_hash("Save assigned takes first"))
+        self.assertFalse(c.card.writes)
+        self.assertEqual(c.card.samples, original)
+        self.assertFalse(c.card.session)
+
     def verify(self, c, original, readback=True):
         self.assertEqual(c.card.written, [(2, "02_CB Knobs 06-0001.wav", True)])
         self.assertTrue({k: v for k, v in c.card.samples.items() if k != 2} == original)
