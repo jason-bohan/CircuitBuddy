@@ -1020,6 +1020,10 @@ static void hub_formant_cc(unsigned status,unsigned cc,unsigned v);
 static int direct_event(uint32_t pkt){
     unsigned cin=pkt&15,status=(pkt>>8)&255,key=(pkt>>16)&127,v=pkt>>24;
     if((pkt&0xf0)!=0)return 1; /* the Rhythm's USB MIDI port is cable zero */
+    if(cin==10 && status==CB_GRID_CTRL_STATUS && key>=32 && key<=38){
+        if(direct.connected && v<128)song_grid_receive(key,v);
+        return 1;
+    }
     if(cin==15){
         if(status==CB_MIDI_RT_STOP){direct.explicit_stop=1;direct.transport_wait=0;}
         else if(!hub_transport_lead()){

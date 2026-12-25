@@ -22,7 +22,7 @@ static inline const char *song_keyboard_key_label(enum song_key_role role){
    use song_panel_input for the FM-1 controls with the same destination gate.
    Physical pad and LED routing are separate from display state. */
 static inline void song_keyboard_panel_draw(const struct song_name_editor *e,
-        const struct song_name_keys *keys,uint32_t epoch,int destination_blocked){
+        const struct song_name_keys *keys,uint32_t epoch,int destination_blocked,int grid_live){
     static const char *const actions[]={"Save","Rename","Save As","Duplicate"};
     static const char *const banks[]={"ABC","abc","123","Symbols"};
     if(!song_name_active(e,epoch))return;
@@ -73,6 +73,8 @@ static inline void song_keyboard_panel_draw(const struct song_name_editor *e,
     const char *insert=selected==' '?"SEL: Space":choice;
     cv_text(232-text_w(&FONT_XS,insert),-2,&FONT_XS,insert,P_MINT);
     cv_text(8,11,&FONT_T,"SEQ Delete",P_GRAY);
+    const char *hint=grid_live?"CR LIVE":"CR MIX+SAVE";
+    cv_text(120-text_w(&FONT_T,hint)/2,11,&FONT_T,hint,grid_live?P_MINT:P_LILAC);
     cv_text(232-text_w(&FONT_T,"HOME Cancel"),11,&FONT_T,"HOME Cancel",P_GRAY);
     cv_blit(0,187);
     cv_begin(240,31,C_BLACK);

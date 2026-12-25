@@ -31,7 +31,11 @@ This does not intercept the Rhythm's stock native project SAVE.
 | HOME | Cancel and leave the last confirmed draft intact |
 | SAVE | Confirm a valid name and return to the underlying page |
 
-Both views share the same name, cursor, bank and action. The map is available even without a Rhythm connected. Physical pad input still needs the Buddy Grid transport in #1013.
+Both views share the same name, cursor, bank and action. The map is available even without a Rhythm connected. On a direct FM-1 USB hub, hold **Mixer** and tap **Save** on the updated
+Rhythm Buddy Grid. Wait for **CR LIVE** before typing. Release all pads and
+tap Rhythm **Save** once to leave typing. Confirm or cancel on the FM-1.
+[Keyboard instructions and bench checks](SONG_NAME_KEYBOARD_PANEL.md) cover
+the one-way link and recovery.
 
 **Name ready - RAM only** means the FM-1 has a pending name and action.
 Reopen the editor to edit that title. Powering off loses it. This step does
@@ -48,7 +52,7 @@ The panel and the Rhythm keyboard (#1013) must serialize edits through
 the same `song_edit` and epoch in `song-name-session.h`. Call `app_redraw()`
 after external edits. HOME wins over other panel controls. Bank, selection
 and cursor changes precede SEQ, SEL or SAVE, in that priority order.
-The app continues polling USB and processing key releases while naming. Local FM-1 touch keys release through the ordinary musical routes on entry; new presses stay silent while naming and are quarantined through physical release after Confirm or HOME. A fresh touch then plays normally. This is the FM-1 touch guard, not a claim to suppress native Rhythm pads; the Rhythm naming-mode transport remains separate.
+The app continues polling USB and processing key releases while naming. Local FM-1 touch keys release through the ordinary musical routes on entry; new presses stay silent while naming and are quarantined through physical release after Confirm or HOME. A fresh touch then plays normally. Rhythm pads belong to the typing session only after the separate Buddy Grid gesture.
 
 The session consumes each confirmation once into `song_draft`. Save and
 Rename retain the ID. Save As and Duplicate request a new ID. The storage
