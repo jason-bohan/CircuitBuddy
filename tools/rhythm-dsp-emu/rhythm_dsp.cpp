@@ -753,7 +753,9 @@ int main(int argc, char** argv)
 			const TWord back = shi.exchange(f.word);
 			shiRequests();
 			++sent;
-			if(f.command && ((f.word >> 21) & 1)) modeWant = ((f.word >> 8) & 1) ? 1 : 2;
+			// a mode word is any word with bit 21 that core 0 sees as a command (pc8 high): with --strobe-whole that is every
+			// word of a command transfer, so the 16-bit request inside a bulk transfer counts, not only the first word
+			if((strobeWhole ? accCommand : f.command) && ((f.word >> 21) & 1)) modeWant = ((f.word >> 8) & 1) ? 1 : 2;
 			if(f.command) { lastCmds[lastCmdAt % 8] = {f.us, f.word, static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3)}; ++lastCmdAt; }
 			if(wordLogFrom >= 0 && f.us >= wordLogFrom && f.us <= wordLogTo)
 				std::cerr << "WORD " << std::fixed << std::setprecision(3) << f.us << " ic " << dsp.getInstructionCounter() << " pc " << hex6(dsp.getPC().toWord())
@@ -1424,7 +1426,7 @@ int main(int argc, char** argv)
 			TWord romAcc[2] = {0, 0}; int romN[2] = {0, 0};
 			TWord c1Acc = 0; int c1N = 0;
 			TWord txSnap = 0;                        // the word the SHI shift register was loaded with at this word's start
-			bool xferFirst = false; int wpos = 0, wsize = 3;   // core 0: the transfer's first byte; the byte's place in its word
+			bool xferFirst = false; int wpos = 0, wsize = 3; uint64_t modeWaits = 0;   // core 0: the transfer's first byte; the byte's place in its word
 			uint64_t romSkipped = 0;
 			uint64_t loadsAtReset0 = 0;
 			uint64_t lateStrobes = 0, midStrobes = 0, msgs = 0, bytesIn = 0, resets = 0, loads0 = 0, loads1 = 0, cmdXfers = 0, xfers = 0, unselected = 0;
@@ -1616,15 +1618,24 @@ int main(int argc, char** argv)
 							// Without it the read after leaving bulk mode went in as 16-bit words and came back as noise.
 							// the ready pin: core 0's SHI handler raises port C pin 9 when a mode word comes in, and its main loop drops it
 							// once it has set the SHI's word size; the main chip holds the next transfer until it falls
-							if(xferFirst && readyMode == "pc9" && ((periphX.getPortC().dspRead() >> 9) & 1))
+							// A mode word the core has not applied yet holds the next word too, inside a transfer as well: a bulk
+							// upload sends its 16-bit mode word and the data under one select, so without this the data went in
+							// as 24-bit words while core 0's main loop had not yet switched the SHI, it switched later, and the
+							// read after the leave-bulk word went in as 16-bit words (0B:71D5 read 0, so the main chip saw slot 0
+							// start recording mid-song). pc9 rises only once the SHI handler runs, so it cannot cover this alone.
+							auto modeHeld = [&] { return modeWant >= 0 && static_cast<int>((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) != modeWant; };
+							const bool atStart = xferFirst;
+							auto readyHeld = [&] { return (atStart && ((periphX.getPortC().dspRead() >> 9) & 1)) || modeHeld(); };
+							if(readyMode == "pc9" && readyHeld())
 							{
 								++readyWaits;
+								if(modeHeld()) ++modeWaits;
 								const double t0 = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips;
-								for(int k = 0; k < readyCapUs && !stalled && ((periphX.getPortC().dspRead() >> 9) & 1); ++k)
+								for(int k = 0; k < readyCapUs && !stalled && readyHeld(); ++k)
 									runUntil(tStart + static_cast<double>(dsp.getInstructionCounter()) / mips + 1);
 								const double w = tStart + static_cast<double>(dsp.getInstructionCounter()) / mips - t0;
 								readyWaitUs += w; readyWaitMax = std::max(readyWaitMax, w);
-								if((periphX.getPortC().dspRead() >> 9) & 1)
+								if(readyHeld())
 								{
 									++readyTimeouts;
 									o << "READY_TIMEOUT us " << static_cast<uint64_t>(tNow) << " pc9 hm " << ((shi.read(SHI::HCSR) >> SHI::HCSR_HM0) & 3) << " pc " << hex6(dsp.getPC().toWord()) << "\n";
@@ -1677,7 +1688,7 @@ int main(int argc, char** argv)
 				else throw std::runtime_error("--serve: unknown message type " + std::to_string(hdr[0]));
 			}
 			close(cs);
-			o << "SERVE messages " << msgs << " ticks " << ticks << " ready_waits " << readyWaits << " ready_wait_us " << static_cast<uint64_t>(readyWaitUs) << " ready_wait_max_us " << static_cast<uint64_t>(readyWaitMax) << " ready_timeouts " << readyTimeouts << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " level_holds " << levelHolds << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
+			o << "SERVE messages " << msgs << " ticks " << ticks << " ready_waits " << readyWaits << " mode_waits " << modeWaits << " ready_wait_us " << static_cast<uint64_t>(readyWaitUs) << " ready_wait_max_us " << static_cast<uint64_t>(readyWaitMax) << " ready_timeouts " << readyTimeouts << " bytes " << bytesIn << " transfers " << xfers << " command_transfers " << cmdXfers << " level_holds " << levelHolds << " late_strobes " << lateStrobes << " mid_strobes " << midStrobes
 			  << " unselected_bytes " << unselected << " resets " << resets << " loads core0 " << loads0 << " core1 " << loads1
 			  << " rom_entries " << serveRomEntries << " first_us " << static_cast<uint64_t>(tFirst) << " last_us " << static_cast<uint64_t>(tNow) << " link_offset_us " << static_cast<uint64_t>(linkOffset) << "\n";
 			o << "SERVE_LOADS" << loadLog << "\n";
