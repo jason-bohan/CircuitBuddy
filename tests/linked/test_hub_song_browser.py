@@ -52,6 +52,33 @@ class HubSongBrowser(unittest.TestCase):
     else if(!strcmp(what,"songs_test_dep_count")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready?snd_count(d):0;}
     else if(!strcmp(what,"songs_test_dep_hits")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready?d->flip_hits:0;}
     else if(!strcmp(what,"songs_test_dep_unknown")){struct song_native_deps *d=sb_deps(sb());*got=d && d->ready?d->unknown_flips:0;}
+    else if(!strcmp(what,"songs_test_scan_total")){
+        struct song_pcm_scan *b=sb_scan(sb_deps(sb()));*got=b?b->total:-1;
+    }
+    else if(!strcmp(what,"songs_test_scan_done")){
+        struct song_pcm_scan *b=sb_scan(sb_deps(sb()));*got=b?b->done:-1;
+    }
+    else if(!strcmp(what,"songs_test_scan_ok")){
+        struct song_pcm_scan *b=sb_scan(sb_deps(sb()));*got=b && !b->active?b->ok:-1;
+    }
+    else if(!strcmp(what,"songs_test_scan_skips")){
+        struct song_pcm_scan *b=sb_scan(sb_deps(sb()));*got=b && !b->active?256u*b->missing+2u*b->reserved+b->unknown:-1;
+    }
+    else if(!strcmp(what,"songs_test_scan_crc7_high")||!strcmp(what,"songs_test_scan_crc7_low")){
+        struct song_pcm_scan *b=sb_scan(sb_deps(sb()));*got=-1;
+        if(b && !b->active && (sps_has(b->good,7)||sps_has(b->bad,7))){
+            uint32_t crc=direct_le32(sps_crc(b,7));*got=!strcmp(what,"songs_test_scan_crc7_high")?crc>>16:crc&65535u;
+        }
+    }
+    else if(!strcmp(what,"songs_test_scan_crc127_high")||!strcmp(what,"songs_test_scan_crc127_low")){
+        struct song_pcm_scan *b=sb_scan(sb_deps(sb()));*got=-1;
+        if(b && !b->active && sps_has(b->good,127)){
+            uint32_t crc=direct_le32(sps_crc(b,127));*got=!strcmp(what,"songs_test_scan_crc127_high")?crc>>16:crc&65535u;
+        }
+    }
+    else if(!strcmp(what,"songs_test_scan_error")){
+        struct song_native_deps *d=sb_deps(sb());*got=d?d->scan_error:0;
+    }
     else if(!strcmp(what,"songs_test_check_state")){
         struct song_native_deps *d=sb_deps(sb());*got=d?d->check_state:0;
     }
@@ -606,7 +633,7 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.fm1_value("track_pages_used"), pages)
         self.assertFalse(c.card.writes)
 
-    def native_fixture(self):
+    def native_fixture(self, batch=False):
         c = self.c
         image = bytearray(project("Same", [7, 7, 3, 255, 200, 0, 1, 2]))
         image[8:12] = (1).to_bytes(4, "little")
@@ -620,6 +647,9 @@ class HubSongBrowser(unittest.TestCase):
                                                (1, 2, 4, 1, 200)):
             at = pattern_offset(track, pat) + step * 8
             image[at+2], image[at+5] = hits, slot
+        if batch:
+            at = pattern_offset(7, 7) + 30*8
+            image[at+2], image[at+5] = 1, 7
         original_entries = c.card.entries
         c.card.entries = lambda kind, pack: [(0, "Kick.wav"), (3, "03_CB Parts 02-0001.wav"),
                                                (7, "Kit seven.wav"), (99, "Flip.wav")] if (kind, pack) == (5, 12) else original_entries(kind, pack)
@@ -702,8 +732,8 @@ class HubSongBrowser(unittest.TestCase):
         self.assertFalse(c.card.writes)
         self.assertFalse(c.card.session)
 
-    def pcm_fixture(self):
-        self.native_fixture()
+    def pcm_fixture(self, batch=False):
+        self.native_fixture(batch=batch)
         c = self.c
         # A silence-only PCM fixture: RIFF header and two zero frames.
         wave = bytearray.fromhex("524946462800000057415645666d7420100000000100010080bb00000077010002001000646174610400000000000000")
@@ -743,6 +773,171 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.fm1_value("track_pages_used"), pages)
         self.assertFalse(c.card.writes)
         self.assertFalse(c.card.session)
+
+    def batch_fixture(self):
+        wave = self.pcm_fixture(batch=True)
+        c = self.c
+        # Current pack's slot 7 is deliberately a different file; only
+        # inactive pack 12 may be queried. Two base rows share 7, and
+        # a late Flip shares 7 as well.
+        original = c.card.file
+        c.card.file = lambda kind, pack, slot: bytes(wave) if kind==5 and pack==12 and slot in (0,7,99) else original(kind,pack,slot)
+        return wave
+
+    def test_pcm_scan_deduplicates_the_inactive_pack_read_plan(self):
+        c = self.c
+        wave = self.batch_fixture()
+        before = len(c.card.reads)
+        pages = c.fm1_value("track_pages_used")
+        active_map = c.fm1_value("songs_test_native_map_hash")
+        self.assertEqual(c.fm1_value("songs_test_seed_take"), 4)
+        pages = c.fm1_value("track_pages_used")
+        take = c.fm1_value("take_frames"), c.fm1_value("take_pcm_hash")
+        c.fm1_turn("K2", 1)
+        c.pump(100)
+        self.assertEqual(c.card.reads[before:], [])
+        c.fm1_tap("SEL")
+        c.pump(2500)
+        self.assertEqual(c.card.reads[before:], [(5,12,0),(5,12,7),(5,12,99)])
+        self.assertEqual(c.fm1_value("songs_test_scan_total"), 3)
+        self.assertEqual(c.fm1_value("songs_test_scan_done"), 3)
+        self.assertEqual(c.fm1_value("songs_test_scan_ok"), 3)
+        self.assertEqual(c.fm1_value("songs_test_scan_skips"), 3*256+2+1)
+        crc = crc32(wave)
+        self.assertGreater(crc, 0x7fffffff)
+        self.assertEqual(c.fm1_value("songs_test_scan_crc7_high"), crc>>16)
+        self.assertEqual(c.fm1_value("songs_test_scan_crc7_low"), crc&65535)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages+3)
+        # Scroll through duplicate reference rows without rereading anything.
+        c.fm1_turn("SELECT", 7)
+        c.pump(400)
+        self.assertEqual(c.card.reads[before:], [(5,12,0),(5,12,7),(5,12,99)])
+        # Same slot, same filename, same byte length, changed bytes.
+        wave[-1] ^= 1
+        c.fm1_tap("SEL")
+        c.pump(2500)
+        self.assertEqual(c.card.reads[before:], [(5,12,0),(5,12,7),(5,12,99)]*2)
+        self.assertNotEqual(crc32(wave),crc)
+        self.assertEqual(c.fm1_value("songs_test_scan_crc7_high"), crc32(wave)>>16)
+        self.assertEqual(c.fm1_value("songs_test_scan_crc7_low"), crc32(wave)&65535)
+        c.fm1_turn("K2", -1)
+        c.pump(50)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages)
+        self.assertEqual(c.fm1_value("songs_test_scan_ok"), -1)
+        self.assertEqual(c.fm1_value("songs_test_native_map_hash"), active_map)
+        self.assertEqual((c.fm1_value("take_frames"),c.fm1_value("take_pcm_hash")), take)
+        self.assertFalse(c.card.writes)
+        self.assertFalse(c.card.session)
+
+    def test_pcm_scan_full_128_slots_and_last_crc(self):
+        c=self.c
+        image=self.native_fixture()
+        # Every native PCM slot occurs in an active stored Flip; the eight
+        # base rows remain independently displayed, not extra transfers.
+        for slot in range(128):
+            at=pattern_offset(0,slot//32)+(slot%32)*8
+            image[at+2],image[at+5]=1,slot
+        entries=c.card.entries
+        c.card.entries=lambda kind,pack: [(slot,f"PCM {slot}.wav") for slot in range(128)] if (kind,pack)==(5,12) else entries(kind,pack)
+        wave=bytes.fromhex("524946462800000057415645666d7420100000000100010080bb00000077010002001000646174610400000000000000")
+        files=c.card.file
+        c.card.file=lambda kind,pack,slot: wave if kind==5 and pack==12 else files(kind,pack,slot)
+        self.select_global_native_row()
+        c.fm1_tap("EDIT")
+        c.pump(2400)
+        before=len(c.card.reads)
+        c.fm1_turn("K2",1)
+        c.pump(50)
+        c.fm1_tap("SEL")
+        c.pump(55000,step=100)
+        self.assertEqual(c.card.reads[before:],[(5,12,slot) for slot in range(128)])
+        self.assertEqual(c.fm1_value("songs_test_scan_total"),128)
+        self.assertEqual(c.fm1_value("songs_test_scan_done"),128)
+        self.assertEqual(c.fm1_value("songs_test_scan_ok"),128)
+        self.assertEqual(c.fm1_value("songs_test_scan_crc127_high"),crc32(wave)>>16)
+        self.assertEqual(c.fm1_value("songs_test_scan_crc127_low"),crc32(wave)&65535)
+        self.assertFalse(c.card.writes)
+        self.assertFalse(c.card.session)
+
+    def test_pcm_scan_bad_wav_continues_and_partial_crc_never_publishes(self):
+        c = self.c
+        wave = self.batch_fixture()
+        orig = c.card.file
+        invalid = bytearray(wave);invalid[28] ^= 1
+        c.card.file = lambda kind,pack,slot: bytes(invalid) if (kind,pack,slot)==(5,12,0) else orig(kind,pack,slot)
+        c.fm1_turn("K2", 1)
+        c.pump(50)
+        c.fm1_tap("SEL")
+        c.pump(2500)
+        self.assertEqual(c.fm1_value("songs_test_scan_ok"), 2)
+        self.assertEqual(c.fm1_value("songs_test_scan_done"), 3)
+        c.card.bad_crc.add((5,12,7))
+        c.fm1_tap("SEL")
+        c.pump(1800)
+        self.assertEqual(c.fm1_value("songs_state"), 4)
+        self.assertEqual(c.fm1_value("songs_test_scan_ok"), -1)
+        start = len(c.card.reads)
+        c.pump(1000)
+        self.assertEqual(c.card.reads[start:], [])
+        self.assertFalse(c.card.session)
+        self.assertFalse(c.card.writes)
+
+    def test_pcm_scan_start_or_cancel_retire_entire_partial_attempt(self):
+        for button in ("SEQ","START"):
+            with self.subTest(button=button):
+                if button=="START":
+                    self.c.close()
+                    self.setUp()
+                c=self.c
+                self.batch_fixture()
+                pages=c.fm1_value("track_pages_used")
+                answer=c.card.answer
+                held=[]
+                def delay(msg, answer=answer, held=held):
+                    replies=answer(msg)
+                    if msg[:8]==FILES+[1] and msg[16:19]==[5,12,7]:
+                        held[:]=[replies[-1]]
+                        return replies[:-1]
+                    return replies
+                c.card.answer=delay
+                c.fm1_turn("K2",1)
+                c.pump(50)
+                c.fm1_tap("SEL")
+                c.pump(1800)
+                self.assertTrue(held)
+                self.assertEqual(c.fm1_value("songs_test_scan_done"),1)
+                self.assertEqual(c.fm1_value("songs_test_scan_ok"),-1)
+                if button=="SEQ":c.fm1_tap("SEQ")
+                else:
+                    c._hub_in([0xfa])
+                    c._hub_in([0xfc])
+                c.pump(400)
+                c._hub_in(held[0])
+                c.pump(300)
+                before=len(c.card.reads)
+                c.pump(1000)
+                self.assertEqual(c.card.reads[before:],[])
+                self.assertEqual(c.fm1_value("songs_test_scan_done"),-1)
+                self.assertEqual(c.fm1_value("songs_test_scan_ok"),-1)
+                self.assertLess(c.fm1_value("track_pages_used"),pages)
+                self.assertFalse(c.card.writes)
+                self.assertFalse(c.card.session)
+
+    def test_pcm_scan_partial_pool_lease_rolls_back(self):
+        c=self.c
+        self.batch_fixture()
+        self.assertGreater(c.fm1_value("songs_test_fill_pool"),1)
+        pages=c.fm1_value("track_pages_used")
+        before=len(c.card.reads)
+        c.fm1_turn("K2",1)
+        c.pump(50)
+        c.fm1_tap("SEL")
+        c.pump(900)
+        self.assertEqual(c.fm1_value("songs_test_scan_error"),1)
+        self.assertEqual(c.fm1_value("songs_test_scan_total"),-1)
+        self.assertEqual(c.fm1_value("track_pages_used"),pages)
+        self.assertEqual(c.card.reads[before:],[])
+        self.assertFalse(c.card.writes)
 
     def test_pcm_check_reserved_and_missing_ref_refuse_no_read(self):
         c = self.c

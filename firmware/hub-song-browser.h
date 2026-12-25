@@ -7,6 +7,7 @@
 #include "song-browser-panel.h"
 #include "song-native-deps.h"
 #include "song-pcm-check.h"
+#include "song-pcm-scan.h"
 enum { SB_WAIT=1, SB_READING, SB_READY, SB_FAILED, SB_CLOSING, SB_QUERY_MAX=24 };
 struct sb_state {
     uint8_t phase,kind,pack,rows,expected,last,error;
@@ -33,8 +34,16 @@ static unsigned sb_slot(void){struct song_native_deps *d=sb_deps(sb());return d?
 static void sb_check_release(struct song_native_deps *d){
     if(d && d->check_page!=HP_NONE){hp_give(d->check_page);d->check_page=HP_NONE;}
 }
+static struct song_pcm_scan *sb_scan(const struct song_native_deps *d){
+    return !d || d->scan_page==HP_NONE?0:(struct song_pcm_scan *)track_pcm[d->scan_page];
+}
+static void sb_scan_release(struct song_native_deps *d){
+    struct song_pcm_scan *scan=sb_scan(d);
+    if(!scan)return;
+    hp_give(scan->crc_page[0]);hp_give(scan->crc_page[1]);hp_give(d->scan_page);d->scan_page=HP_NONE;
+}
 static void sb_deps_release(struct sb_state *s){
-    if(s && s->deps_page!=HP_NONE){sb_check_release(sb_deps(s));hp_give(s->deps_page);s->deps_page=HP_NONE;}
+    if(s && s->deps_page!=HP_NONE){sb_check_release(sb_deps(s));sb_scan_release(sb_deps(s));hp_give(s->deps_page);s->deps_page=HP_NONE;}
 }
 static int sb_has(const uint8_t *m,unsigned id){return !!(m[id/8]&(1u<<(id%8)));}
 static void sb_end_read(void){
@@ -144,7 +153,7 @@ static void sb_native_byte(unsigned pos,uint8_t b){
     if(!(pos&16383u))app_redraw();
 }
 static void sb_pcm_begin(struct sb_state *s,struct song_native_deps *d){
-    sb_check_release(d);d->check_state=0;d->focus=0;d->ready=0;d->pcm_count=255;d->pcm_rows=d->pcm_last=0;
+    sb_check_release(d);sb_scan_release(d);d->scan_mode=d->scan_error=0;d->check_state=0;d->focus=0;d->ready=0;d->pcm_count=255;d->pcm_rows=d->pcm_last=0;
     memset(d->listed,0,sizeof d->listed);memset(d->reserved,0,sizeof d->reserved);
     memset(d->names,0,sizeof d->names);
     s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();
@@ -158,15 +167,18 @@ static void sb_native_begin(struct sb_state *s){
     if(s->cursor>=s->total)return;
     unsigned index=s->cursor%4u;
     if(s->deps_page==HP_NONE)s->deps_page=hp_lease();
+    else {sb_check_release(sb_deps(s));sb_scan_release(sb_deps(s));}
     struct song_native_deps *d=sb_deps(s);
     if(!d){s->error=8;app_redraw();return;}
-    s->error=0;memset(d,0,sizeof *d);d->check_page=HP_NONE;
+    s->error=0;memset(d,0,sizeof *d);d->check_page=d->scan_page=HP_NONE;
     d->pack=(uint8_t)sb_row_pack(s,index);d->project=s->id[index];
     s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();sb_poll();
 }
 /* One explicitly selected reference, not an audio load or persistent
  * identity receipt. Keep the directory while the scratch observer runs. */
 static struct song_pcm_check *sb_pcm_checker(struct song_native_deps *d){
+    struct song_pcm_scan *scan=sb_scan(d);
+    if(scan && scan->active)return &scan->checker;
     return !d || d->check_page==HP_NONE?0:(struct song_pcm_check *)track_pcm[d->check_page];
 }
 static void sb_pcm_read_begin(struct sb_state *s,struct song_native_deps *d){
@@ -179,6 +191,27 @@ static void sb_pcm_read_begin(struct sb_state *s,struct song_native_deps *d){
     memset(w,0,sizeof *w);d->check_state=1;
     s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();sb_poll();
 }
+static void sb_scan_queue(struct sb_state *s,struct song_native_deps *d,struct song_pcm_scan *scan){
+    unsigned slot=sps_next(scan);
+    if(slot>=128){
+        scan->active=0;d->check_state=0;s->phase=SB_READY;app_redraw();return;
+    }
+    d->check_slot=(uint8_t)slot;d->check_state=1;scan->active=1;
+    memset(&scan->checker,0,sizeof scan->checker);
+    s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();
+}
+static void sb_scan_begin(struct sb_state *s,struct song_native_deps *d){
+    sb_scan_release(d);sb_check_release(d);d->check_state=0;d->scan_error=0;
+    d->scan_page=hp_lease();
+    struct song_pcm_scan *scan=sb_scan(d);
+    if(!scan){d->scan_error=1;app_redraw();return;}
+    memset(scan,0,sizeof *scan);
+    scan->crc_page[0]=hp_lease();scan->crc_page[1]=HP_NONE;
+    if(scan->crc_page[0]!=HP_NONE)scan->crc_page[1]=hp_lease();
+    if(scan->crc_page[1]==HP_NONE){sb_scan_release(d);d->scan_error=1;app_redraw();return;}
+    sps_plan(scan,d);
+    sb_scan_queue(s,d,scan);sb_poll();
+}
 static void sb_pcm_read_byte(unsigned pos,uint8_t b){
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
     struct song_pcm_check *w=sb_pcm_checker(d);
@@ -190,7 +223,16 @@ static int sb_pcm_read_done(void){
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
     struct song_pcm_check *w=sb_pcm_checker(d);
     if(!s || !w || s->phase!=SB_READING || d->check_state!=1 || !sb_stopped())return 0;
-    d->check_state=spc_valid(w,direct.declared)?2:3;
+    unsigned valid=spc_valid(w,direct.declared);
+    struct song_pcm_scan *scan=sb_scan(d);
+    if(scan && scan->active){
+        unsigned slot=d->check_slot;
+        sps_add(valid?scan->good:scan->bad,slot);scan->done++;scan->ok+=valid;
+        uint8_t *crc=sps_crc(scan,slot);
+        for(unsigned i=0;i<4;i++)crc[i]=(uint8_t)(~direct.crc>>(8*i));
+        sb_end_read();sb_scan_queue(s,d,scan);return 1;
+    }
+    d->check_state=valid?2:3;
     for(unsigned i=0;i<4;i++)d->check_crc[i]=(uint8_t)(~direct.crc>>(8*i));
     sb_check_release(d);sb_end_read();s->phase=SB_READY;app_redraw();return 1;
 }
@@ -407,14 +449,24 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
     if(s->detail){
         /* Read-only inspection, not the SEL/Open command. */
         if(push&(1u<<B_EDIT))sb_native_begin(s);
-        else if(sel && sb_deps(s) && sb_deps(s)->ready){
+        else if(sb_deps(s) && sb_deps(s)->ready){
             struct song_native_deps *d=sb_deps(s);
             unsigned count=snd_count(d);
-            unsigned scroll=cb_bound((int)d->scroll+(sel<-128?-128:sel>128?128:sel),count>5?count-5:0);
-            if(scroll!=d->scroll){d->scroll=(uint8_t)scroll;sb_pcm_begin(s,d);sb_poll();}
-        }else if(sb_deps(s) && sb_deps(s)->ready){
-            struct song_native_deps *d=sb_deps(s);
-            if(k1){d->focus=(uint8_t)cb_bound((int)d->focus+(k1<-5?-5:k1>5?5:k1),4);app_redraw();}
+            if(k2){
+                if(k2<0){sb_scan_release(d);d->scan_mode=d->scan_error=0;d->check_state=0;}
+                else d->scan_mode=1;
+                app_redraw();
+            }else if(d->scan_mode){
+                struct song_pcm_scan *scan=sb_scan(d);
+                if(push&(1u<<B_SEL))sb_scan_begin(s,d);
+                else if(scan && sel){
+                    scan->scroll=(uint8_t)cb_bound((int)scan->scroll+(sel<-128?-128:sel>128?128:sel),count>5?count-5:0);
+                    scan->focus=0;app_redraw();
+                }else if(scan && k1){scan->focus=(uint8_t)cb_bound((int)scan->focus+(k1<-5?-5:k1>5?5:k1),4);app_redraw();}
+            }else if(sel){
+                unsigned scroll=cb_bound((int)d->scroll+(sel<-128?-128:sel>128?128:sel),count>5?count-5:0);
+                if(scroll!=d->scroll){d->scroll=(uint8_t)scroll;sb_pcm_begin(s,d);sb_poll();}
+            }else if(k1){d->focus=(uint8_t)cb_bound((int)d->focus+(k1<-5?-5:k1>5?5:k1),4);app_redraw();}
             else if(push&(1u<<B_SEL))sb_pcm_read_begin(s,d);
         }
         return 1;
@@ -447,11 +499,71 @@ static void sb_native_row(const struct sb_state *s,struct song_list_row *row){
     unsigned at=s->cursor%4u;
     *row=(struct song_list_row){s->name[at],sb_row_pack(s,at),s->id[at]+1,SONG_UNVERIFIED,0,0};
 }
+static void sb_scan_crc_label(char *label,const uint8_t *crc){
+    static const char hex[]="0123456789ABCDEF";
+    memcpy(label,"CRC ",4);
+    for(unsigned i=0;i<4;i++){unsigned b=crc[3-i];label[4+i*2]=hex[b>>4];label[5+i*2]=hex[b&15];}
+    label[12]=0;
+}
+static void sb_scan_detail(const struct song_native_deps *d){
+    const struct song_pcm_scan *scan=sb_scan(d);
+    cv_begin(240,20,P_STAGE);
+    char summary[28];
+    if(scan){
+        panel_value(summary,scan->active?"Read ":"WAV OK ",scan->active?scan->done:scan->ok,"/");
+        cb_number(scan->total,summary+panel_len(summary));
+    }else memcpy(summary,"Check all PCM",14);
+    cv_text(10,1,&FONT_XS,summary,P_MINT);
+    const char *right="Revision unknown";
+    cv_text(230-text_w(&FONT_XS,right),1,&FONT_XS,right,P_GRAY);cv_blit(0,68);
+    for(unsigned i=0;i<5;i++){
+        cv_begin(240,24,C_BLACK);
+        if(!scan || scan->active){
+            if(i==1 && scan && scan->active){
+                char msg[32];panel_value(msg,"Reading PCM ",d->check_slot,"");
+                cv_text(15,3,&FONT_S,msg,P_SKY);
+            }
+            if(i==2)cv_text(15,3,&FONT_S,scan?"One read per slot":d->scan_error?"Track RAM full":"SEL to check all",scan?P_GRAY:P_TEXT);
+            if(i==3 && !scan)cv_text(15,3,&FONT_XS,"No playback or load",P_GRAY);
+        }else{
+            unsigned index=scan->scroll+i,slot=snd_row_slot(d,index);
+            if(index<snd_count(d)){
+                char name[36];const char *state="Unsupported";
+                unsigned pcm=snd_pcm_state(d,slot);
+                if(index<8){
+                    panel_value(name,"T",index+1,": ");
+                    unsigned n=panel_len(name);
+                    if(slot==255){memcpy(name+n,"Empty/unobserved",17);state="Unverified";}
+                    else panel_value(name+n,"PCM ",slot,"");
+                }else if(slot<128)panel_value(name,"Flip PCM ",slot,"");
+                else panel_value(name,"Unknown flips ",d->unknown_flips,"");
+                int good=pcm==2 && sps_has(scan->good,slot);
+                if(pcm==1)state="Missing";else if(pcm==3)state="Reserved name";
+                else if(pcm==2)state=good?"WAV CRC OK":"Bad WAV";
+                int x=231-text_w(&FONT_XS,state);
+                uint16_t ink=good?P_MINT:P_WARN;
+                if(i==scan->focus)cv_rect(5,1,2,22,P_MINT);
+                cv_rect(9,5,4,4,ink);song_list_text(19,0,x-24,&FONT_XS,name,P_TEXT);cv_text(x,0,&FONT_XS,state,ink);
+                if(pcm==2){char crc[13];sb_scan_crc_label(crc,sps_crc(scan,slot));cv_text(19,12,&FONT_XS,crc,P_GRAY);}
+            }
+        }
+        cv_blit(0,88+i*24);
+    }
+    /* No result rows while a partial attempt is active. On completion, show
+     * the skip count separately so OK/total cannot imply full dependency proof. */
+    char footer[36];
+    if(scan && !scan->active){
+        panel_value(footer,"Skip ",scan->missing+scan->reserved,scan->unknown?" + unknown":"");
+    }else memcpy(footer,scan?"SEQ Cancel":"SEL Check all",scan?11:14);
+    song_list_footer(footer,"Open blocked",P_WARN);
+}
 static void sb_native_detail(const struct sb_state *s){
     struct song_list_row row;sb_native_row(s,&row);
     song_detail_draw(&row,0,0,0,0);sb_named_header(s,"SEQ  Back",P_LILAC);
     const struct song_native_deps *d=sb_deps(s);
     if(!d){song_list_footer(s->error==8?"Track RAM full":"EDIT Inspect","Open blocked",P_WARN);return;}
+    if(d->ready)sb_named_header(s,d->scan_mode?"K2 Single":"K2 All / SEQ",P_LILAC);
+    if(d->scan_mode){sb_scan_detail(d);return;}
     cv_begin(240,20,P_STAGE);
     unsigned check_show=d->check_state==2 && snd_row_slot(d,d->scroll+d->focus)==d->check_slot;
     char crc_label[17]="WAV CRC ";
