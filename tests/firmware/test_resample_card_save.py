@@ -49,6 +49,17 @@ def confirm(pack=1, rows=None):
     return script
 
 
+def confirm_new(rows):
+    """These scripted packs have samples but no saved projects. Answer both
+    independent native directory queries before the final settings/PCM check.
+    The linked tests additionally exercise full nonempty native project reads."""
+    native_empty = frame(PREFIX + [4]) + frame(PREFIX + [11, 3, 1, 0, 0])
+    return (confirm(rows=rows) + ["wait 300", "expect direct_job 30"] + native_empty
+            + ["wait 300", "expect direct_job 30"] + native_empty
+            + ["wait 300", "expect direct_job 12"] + pack_settings(1) + ["wait 40", "expect direct_job 13"]
+            + pack_listing(rows) + ["wait 40", f"expect direct_job {DR_TAKE_WRITE}"])
+
+
 def write_acks(target):
     handle = [5, 1, target]
     script = ack() + ["wait 40"] + ack(*nib(0), *handle)
@@ -118,9 +129,12 @@ class ResampleCardSave(unittest.TestCase):
     def test_first_save_writes_a_new_take_into_the_first_empty_slot(self):
         rows = [(0, "00_Kick.wav"), (1, "01_Snare.wav"), (3, "03_Ember Bass.wav")]
         script = open_list(rows) + ["expect take_phase 2", "expect take_choices 1", "expect take_pick 0",
-                                     *confirm(rows=rows), f"expect direct_job {DR_TAKE_WRITE}"] + write_acks(2)
+                                     *confirm_new(rows), f"expect direct_job {DR_TAKE_WRITE}"] + write_acks(2)
         _, midi = self.play(self.verified(script, 2) + ["expect direct_job 0"])
-        self.check_file(midi, 2, "02_CB Take 01.wav")
+        sent = self.check_file(midi, 2, "02_CB Take 01.wav")
+        header = next(i for i,m in enumerate(sent) if m[:1] == [1] and m[12:13] == [1])
+        self.assertEqual([m for m in sent[:header] if m[:2] == [11,3]], [[11,3,1,2]]*2)
+        self.assertEqual([m for m in sent[:header] if m[:2] == [11,5]], [[11,5,1,2]]*3)
 
     def test_sel_picks_an_earlier_cb_take_and_save_rewrites_it_in_place(self):
         rows = [(0, "00_CB Take 03.wav"), (1, "01_Snare.wav"), (4, "04_cb take 07.WAV")]
@@ -133,7 +147,7 @@ class ResampleCardSave(unittest.TestCase):
     def test_the_next_save_starts_on_the_take_saved_last(self):
         rows = [(0, "00_Kick.wav"), (1, "01_CB Take 01.wav")]
         after = rows + [(2, "02_CB Take 02.wav")]
-        first = self.verified(open_list(rows) + ["expect take_choices 2", *confirm(rows=rows)] + write_acks(2), 2, 2)
+        first = self.verified(open_list(rows) + ["expect take_choices 2", *confirm_new(rows)] + write_acks(2), 2, 2)
         second = first + ["wait 300"] + TAKE + open_list(after) + ["expect take_choices 3", "expect take_pick 2", *confirm(rows=after)] + write_acks(2)
         _, midi = self.play(self.verified(second, 2, 2))
         names = [bytes(m[4:]).decode() for m in sent_messages(midi) if m[:1] == [7]]
@@ -142,9 +156,9 @@ class ResampleCardSave(unittest.TestCase):
     def test_local_redo_does_not_follow_changed_take_number(self):
         rows = [(0, "00_Kick.wav"), (1, "01_CB Take 01.wav")]
         changed = rows + [(2, "02_CB Take 07.wav")]
-        first = self.verified(open_list(rows) + confirm(rows=rows) + write_acks(2), 2, 2)
+        first = self.verified(open_list(rows) + confirm_new(rows) + write_acks(2), 2, 2)
         second = first + ["wait 300"] + TAKE + open_list(changed) + ["expect take_pick 0",
-                                                                    *confirm(rows=changed)] + write_acks(3)
+                                                                    *confirm_new(changed)] + write_acks(3)
         _, midi = self.play(self.verified(second, 3, 8))
         names = [bytes(m[4:]).decode() for m in sent_messages(midi) if m[:1] == [7]]
         self.assertEqual(names, ["02_CB Take 02.wav", "03_CB Take 08.wav"])
@@ -152,7 +166,7 @@ class ResampleCardSave(unittest.TestCase):
     def test_new_number_is_unique_beyond_the_replacement_window(self):
         rows = [(i, f"{i:02}_CB Take {i+1:02}.wav") for i in range(17)]
         script = open_list(rows) + ["expect take_choices 17", "expect take_pick 0",
-                                    *confirm(rows=rows)] + write_acks(17)
+                                    *confirm_new(rows)] + write_acks(17)
         _, midi = self.play(self.verified(script, 17, 18))
         self.check_file(midi, 17, "17_CB Take 18.wav")
 
@@ -174,7 +188,7 @@ class ResampleCardSave(unittest.TestCase):
     def test_rec_is_ignored_while_the_take_streams(self):
         acks = write_acks(1)
         mid = acks.index("wait 400")
-        script = open_list([(0, "00_Kick.wav")]) + confirm(rows=[(0, "00_Kick.wav")]) + acks[:mid]
+        script = open_list([(0, "00_Kick.wav")]) + confirm_new([(0, "00_Kick.wav")]) + acks[:mid]
         script += ["wait 100", "tap REC", "wait 100", f"expect take_frames {FRAMES}", "expect take_phase 6"] + acks[mid:]
         _, midi = self.play(self.verified(script, 1))
         self.check_file(midi, 1, "01_CB Take 01.wav")
@@ -226,13 +240,13 @@ class ResampleCardSave(unittest.TestCase):
 
     def test_explicit_stop_with_idle_clock_permits_save(self):
         rows = [(0, "00_Kick.wav")]
-        script = ["usbh pkt 0ffc0000", "usbh pkt 0ff80000", "wait 20"] + open_list(rows) + confirm(rows=rows) + write_acks(1)
+        script = ["usbh pkt 0ffc0000", "usbh pkt 0ff80000", "wait 20"] + open_list(rows) + confirm_new(rows) + write_acks(1)
         _, midi = self.play(self.verified(script, 1) + ["expect direct_job 0"])
         self.check_file(midi, 1, "01_CB Take 01.wav")
 
     def test_pack_switch_after_confirmation_but_before_header_refuses(self):
         rows = [(0, "00_Kick.wav")]
-        _, midi = self.play(open_list(rows) + confirm(rows=rows) + pack_settings(2) + ack()
+        _, midi = self.play(open_list(rows) + confirm_new(rows) + pack_settings(2) + ack()
                             + ["wait 80", "expect direct_job 0", "expect take_phase 0"])
         self.assertFalse([m for m in sent_messages(midi) if m[:1] in ([1], [2], [3], [7])])
 
@@ -253,7 +267,7 @@ class ResampleCardSave(unittest.TestCase):
     def test_a_pack_switch_during_save_cannot_retarget_a_block(self):
         old = [5, 1, 1]
         new = [5, 2, 1]
-        script = open_list([(0, "00_Kick.wav")]) + confirm(rows=[(0, "00_Kick.wav")])
+        script = open_list([(0, "00_Kick.wav")]) + confirm_new([(0, "00_Kick.wav")])
         script += ack() + ["wait 40"] + pack_settings(2) + ["wait 40"] + ack(*nib(0), *new)
         script += ["wait 40"] + ack(*nib(0), *old)
         for block in range(1, BLOCKS + 1):
@@ -264,7 +278,7 @@ class ResampleCardSave(unittest.TestCase):
 
     def test_a_refused_header_stops_and_never_names(self):
         rows = [(0, "00_Kick.wav")]
-        _, midi = self.play(open_list(rows) + confirm(rows=rows) + ack() + ["wait 40"]
+        _, midi = self.play(open_list(rows) + confirm_new(rows) + ack() + ["wait 40"]
                             + frame(PREFIX + [5, *([0] * 11), 9]) + ["wait 40", "expect direct_job 0", "expect take_phase 0"])
         self.assertFalse([m for m in sent_messages(midi) if m[:1] in ([2], [7])])
 

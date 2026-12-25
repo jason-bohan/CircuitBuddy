@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: MPL-2.0 */
+#ifndef CB_SONG_NATIVE_DEPS_H
+#define CB_SONG_NATIVE_DEPS_H
 /* A bounded RUSE v1 reference observer, not the live project map. The file
  * service must validate complete size, packet order and CRC before publishing.
  * Offsets follow tools/rhythm_project_format.py and web/song-file-evidence.js. */
@@ -59,3 +61,5 @@ static unsigned snd_pcm_state(const struct song_native_deps *d,unsigned slot){
     if(!(d->listed[slot/8]&bit))return 1;
     return d->reserved[slot/8]&bit?3:2;
 }
+
+#endif

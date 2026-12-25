@@ -63,14 +63,25 @@ class ResampleHubTarget(unittest.TestCase):
         start = len(c.hub_log)
         count = len(c.card.written)
         reads = len(c.card.reads)
+        new_slot = 3 not in c.card.samples
         c.fm1_tap("SAVE")
         c.pump(5000)
         messages = [m for _, way, m in c.hub_log[start:] if way == "F->R"]
         header = next(m for m in messages if m[:8] == FILES + [1] and m[19] == 1)
         self.assertLess(messages.index(SETTINGS), messages.index(header))
         self.assertEqual(header[16:19], [5, 7, 3])
-        transfer = [m for m in messages if m[:7] == FILES and m[7] in (1, 2, 3, 7)]
-        # Every write packet must precede the sole read of the same handle.
+        all_transfers = [m for m in messages if m[:7] == FILES and m[7] in (1, 2, 3, 7)]
+        # A New save must read the native project before opening the actual
+        # PCM writer. Replacing an already named take skips that scan.
+        native = [m for m in all_transfers if m[7] == 1 and m[16:19] == [3,7,5] and m[19] == 2]
+        self.assertEqual(len(native), int(new_slot))
+        if new_slot:
+            self.assertLess(messages.index(native[0]), messages.index(header))
+            project_listing = FILES + [11,3,7,2,247]
+            self.assertEqual(messages[:messages.index(header)].count(project_listing), 2)
+            self.assertIn(SETTINGS, messages[messages.index(native[0])+1:messages.index(header)])
+        transfer = [m for m in all_transfers if m not in native]
+        # Every PCM write packet must precede the sole read of the same handle.
         # Rename is still last among writes, but not last on the wire.
         self.assertEqual([m[7] for m in transfer][-3:], [3, 7, 1])
         self.assertEqual(sum(m[7] == 1 for m in transfer), 2)
@@ -81,7 +92,7 @@ class ResampleHubTarget(unittest.TestCase):
         self.assertEqual(read[19], 2)
         listing = FILES + [11, 5, 7, 2, 247]
         self.assertIn(listing, messages[messages.index(rename) + 1:messages.index(read)])
-        self.assertEqual(c.card.reads[reads:], [(5, 7, 3)])
+        self.assertEqual(c.card.reads[reads:], ([(3,7,5)] if new_slot else []) + [(5,7,3)])
         self.assertEqual(c.card.written[count:], [(3, "03_CB Take 01.wav", True)])
         self.assertEqual(c.fm1_value("take_phase"), 0)
         self.assertTrue({k: v for k, v in c.card.samples.items() if k != 3} == neighbors)
