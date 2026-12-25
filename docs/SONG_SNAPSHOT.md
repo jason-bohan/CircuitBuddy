@@ -75,11 +75,11 @@ node tools/song_snapshot.mjs duplicate-copy "/path/to/local/copied-pack" "/path/
 ```
 
 The command checks the entire observed source slot inventory before
-creating anything. An occupied project, orphan Parts/Knobs, title marker
-(even malformed), or bridge archive for that destination, ambiguous or
-unmapped native filenames, hosted engine dependency, stale expected bytes
-or insufficient PCM slots
-blocks the copy. It reserves distinct unused PCM slots for the duplicate's
+creating anything. An occupied project or any orphan Parts, Knobs, title
+or bridge archive family for that destination blocks the copy, even when
+the archive name or payload is malformed, matching the native Save As
+guide. Ambiguous or unmapped native filenames, hosted engine dependencies,
+stale expected bytes or insufficient PCM slots also block the copy. It reserves distinct unused PCM slots for the duplicate's
 assigned takes and Parts/Knobs archives. It excludes every occupied slot
 and every supported native base/active Sample Flip reference in every saved
 project, even when the referenced sample file is missing. Unreadable/unsupported
@@ -126,7 +126,7 @@ This opt-in variant preserves every original regular file, including
 unrelated native sessions, PCM, older archives, metadata, the Grid FX bank,
 and empty directories. Only the new project's native file and independent
 take/Parts/Knobs files are added; no original file is rewritten. The
-same slot allocation (including missing references and orphan titles) and
+same slot allocation (including missing references and orphan archive families) and
 exact A/B dependency verification apply. All original and added file lengths and SHA-256 digests are checked against
 the independently enumerated source and destination trees, including files
 outside the song manifest. Empty files are retained. The output must be
