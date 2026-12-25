@@ -111,6 +111,19 @@ test("format validity is independent of a matching hash and size",async()=>{
     assert.notEqual(byId(result,id).state,"verified",id);
   }
 });
+test("duplicate knob hashes cannot verify even when exact bytes and generation match",async()=>{
+  const f=fixture();
+  const body=Buffer.alloc(8+19*2);body.write("CBK1");body[4]=1;body[5]=2;body.writeUInt16LE(1,6);
+  body.writeUInt16LE(1234,8);body.writeUInt16LE(1234,27);body[10]=55;body[29]=91;
+  body[25]=128;body[44]=128;
+  replace(f,"knobs",wav(2400,"cbks",body));
+  const result=await observeSongFiles(f.manifest,source(f));
+  assert.notEqual(byId(result,"knobs").state,"verified");
+  body.writeUInt16LE(1235,27);
+  replace(f,"knobs",wav(2400,"cbks",body));
+  const unique=await observeSongFiles(f.manifest,source(f));
+  assert.equal(byId(unique,"knobs").state,"verified");
+});
 test("matching file hash must not hide mismatched Parts take length/CRC or missing referenced audio",async()=>{
   for(const mutate of [
     f=>{const b=Buffer.from(f.bytes.get("take"));b[44]^=1;replace(f,"take",b);},

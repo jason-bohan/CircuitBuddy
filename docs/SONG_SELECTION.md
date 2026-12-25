@@ -448,6 +448,8 @@ with SEL. This does not issue a native SAVE. It independently lists both
 project sidecars, rejects missing or ambiguous source generations, refuses
 any existing destination sidecar, leases RAM for both exact source files,
 and independently verifies any Parts-referenced take WAVs before writing.
+Duplicate preset hashes inside a Knobs archive refuse the entire copy even
+if its transport CRC matches, consistent with offline song-file verification.
 Both copied files get names scoped to the already-selected new project,
 in free PCM slots not referenced by any listed saved native project in the pack.
 Before opening a write, the FM-1 checks all complete supported native files
