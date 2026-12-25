@@ -231,8 +231,12 @@ pack-select commands.
    a durable expected song revision. Actual project selection is entirely
    the owner's operation using normal Rhythm controls. Ordinary deferred
    rack/parts/take recall waits until the guide is exited, so repeated
-   selection notices cannot reload the sidecars behind the guide. After
-   exit, select a Buddy Track 2–8 or Kit to use the normal recall path.
+   selection notices cannot reload the sidecars behind the guide. When
+   every result line matches, the footer offers **SEL Open**: it leaves
+   Songs and runs that recall at once for the checked pack and project
+   ([SONG_OPEN.md](SONG_OPEN.md), #1016). Otherwise **Open blocked**
+   stays, and after HOME/SEQ exit a Buddy Track 2–8 or Kit in front uses
+   the normal recall path.
 
 While the guide is awaiting the owner's action, ordinary pack/project
 edges may update the target observation, but a changed pack resets the
@@ -242,7 +246,8 @@ unsafe recording state retire the attempt; late packets cannot publish.
 SEQ/HOME exits, K3 left cancels including during PCM recheck, and there
 is no automatic retry or save.
 A read error or no memory leaves Open blocked. The guide is not an SM6
-verified handoff and does not implement full SM7 restoration.
+verified handoff; SEL Open recalls the Buddy sidecars, not the native
+project's contents, so it is not full SM7 restoration.
 
 Sources: Novation's [SD folder layout and pack position diagram](https://support.novationmusic.com/hc/en-gb/articles/4402771846930-Manually-setting-up-Circuit-Rhythm-SD-card-packs), [pack loading and card handling](https://userguides.novationmusic.com/hc/en-gb/articles/26207088302482-Managing-your-data-on-the-Circuit-Rhythm), and [Projects view instructions](https://userguides.novationmusic.com/hc/en-gb/articles/25494352325138-Circuit-Rhythm-Learning-the-basics). The LCD uses a mint target instead of white because it is a locator, not a live LED observation; the actual white/queued state is checked by the owner.
 

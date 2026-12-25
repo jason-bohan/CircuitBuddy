@@ -86,6 +86,9 @@ struct hpf_snapshot {
 };
 _Static_assert(sizeof(struct hpf_snapshot)<=TRACK_BLOCK*2,"SAVE snapshot fits one leased page");
 static uint16_t hpf_page = HP_NONE;
+static int so_open_wants_recall(void);   /* song-open.h */
+static void so_open_poll(void);
+static void so_open_loaded(unsigned parts);
 /* The same direct file service also carries an explicitly staged Save As
    copy. Keep its independent state and buffer implementation below. */
 static int sc_active(void);
@@ -535,6 +538,7 @@ static int hpf_read_done(void){
         }
     }
     direct_status(hp_total()?"Parts loaded":"No parts in this project");
+    so_open_loaded(hp_total()?1:0);
     hpf_release();
     if(hp_plays(hub_focus) && cb_page==CB_ROLL)hp_show(hub_focus,127);
     return 1;
@@ -735,7 +739,7 @@ static void hpf_list_done(void){
         }
         if(lib_playing()){hpf_pause_recall(f);return;}
         direct.quiet=plat_ms()+250;
-        if(f->slot[0]==HPF_NONE){f->phase=HPF_IDLE;hpf_release();return;}   /* nothing saved yet */
+        if(f->slot[0]==HPF_NONE){f->phase=HPF_IDLE;so_open_loaded(2);hpf_release();return;}   /* nothing saved yet */
         f->tried=0;f->load_pending=2;               /* read from hpf_poll */
         return;
     }
@@ -881,6 +885,7 @@ static int sb_guide_active(void);
 static int sb_title_busy(void);
 /* Each frame: stream the current block, or start a load the project change left waiting. */
 static void hpf_poll(void){
+    so_open_poll();
     struct hpf_state *f=hpf(0);
     if(!f || hpf_retire_clock_read())return;
     if(sc_active() && sc_poll_guard())return;
@@ -934,7 +939,7 @@ static void hpf_poll(void){
        Keep recall pending rather than restore repeatedly behind the guide.
        This is only the deferred live recall path, not a confirmed SAVE. */
     if(!f->load_pending || sb_guide_active() || direct.job!=DR_IDLE || direct.quiet || direct.kit_pending || direct.wanted || !direct.known_project ||
-       ((hub_focus<1 || hub_focus>7) &&
+       (!so_open_wants_recall() && (hub_focus<1 || hub_focus>7) &&
         !(hub_layout_in_front() && (cb_page==CB_KIT || direct.have_map))))return;
     if(lib_playing()){
         if(!f->defer_notice){f->defer_notice=1;direct_status("Stop the Rhythm to load parts");}
