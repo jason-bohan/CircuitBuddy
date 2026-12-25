@@ -180,7 +180,7 @@ Other candidate messages include a recording-complete event with the pack and sl
 
 ## Run the host check
 
-**One command for everything:** `python tools/check_all.py` runs every Node, C and Python suite and builds the native simulator. On Windows the C and Python parts run in WSL automatically. Add `--quick` to skip the simulator build. GitHub Actions runs the same command on every push and pull request to main, with a read-only token, split into five parts that run side by side (`--shard K/5`, balanced by `tools/check_times.json`; [workflow](.github/workflows/check.yml)). The individual commands follow.
+**One command for everything:** `python tools/check_all.py` runs every Node, C and Python suite and builds the native simulator. On Windows the C and Python parts run in WSL automatically. Add `--quick` to skip the simulator build. GitHub Actions runs the same command on every push and pull request to main, with a read-only token, split into twelve parts that run side by side (`--shard K/12`, balanced by `tools/check_times.json`, refreshed with `tools/update_check_times.py`; [workflow](.github/workflows/check.yml)). The individual commands follow.
 
 Run these from the repository root. They use POSIX paths and a C compiler, and the native simulator tests need the **Linux host build** (`python platform/fm1-base/tools/build.py firmware --host`); on Windows, run them in WSL.
 
