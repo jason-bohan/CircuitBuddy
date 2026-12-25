@@ -1,0 +1,39 @@
+# Song Manager · joined Buddy SAVE: one reference scan, both slots first
+
+Part of [SM5 #1014](https://github.com/jason-bohan/CircuitBuddy/issues/1014). Code: `hpf_join_save` and the Parts allocation in [`firmware/hub-parts-file.h`](../firmware/hub-parts-file.h), and the joined slot proof in [`firmware/buddy-play-knob-file.h`](../firmware/buddy-play-knob-file.h). Test: [`tests/linked/test_hub_joined_save_preflight.py`](../tests/linked/test_hub_joined_save_preflight.py).
+
+## What it does
+
+**SAVE** on a song's detail page in Songs runs two writers in a row: the Buddy Parts archive, then the Buddy Play knob file. A writer that has fewer than two saved generations needs a new PCM slot. That slot must be free, and no saved native project may point at it, because a missing sample a project still uses must stay missing, not be filled with a Buddy file (#1162, #1171).
+
+Before this change, each writer checked every saved project on its own, so a joined SAVE read the whole pack twice (about 220 simulated seconds each at 64 projects). With only one safe slot, Parts took it and Knobs then refused, which left half a song saved.
+
+Now:
+
+- When Parts needs a new slot, its one scan of every saved project serves the whole joined SAVE. If the knob file also needs a new slot, the FM-1 counts the safe slots in a fresh, strict PCM listing. If there are fewer than two, it writes nothing and says **Need 2 unreferenced slots: nothing saved**.
+- If there are enough, Parts takes the first safe slot. The scan's result is kept only for this SAVE, tied to its pack and project.
+- Knobs then reads the applied settings again and lists the PCM folder again. It picks a slot that is neither listed nor referenced in that scan, so it skips a file that appeared after Parts was written. It does not scan the projects a second time.
+- The kept result is dropped as soon as the joined SAVE ends in any way (done, partial, failed, refused, stopped, exit). It is never reused by a later SAVE.
+- When only one writer needs a new slot, that writer runs the one scan as before.
+
+## What it doesn't do
+
+- It proves only the references seen during the scan. If the Rhythm rewrites a native project in place between the scan and the knob write without changing the project list, slot inventory, applied project or clock, the FM-1 can't see it. Every change it *can* observe (project, pack, Start/Stop, a new file in the slot, unplug) still stops the knob write, leaving **Parts saved; knobs not saved** with the previous generations in place.
+- It does not save the native Rhythm project.
+- No physical media were used. The test uses the synthetic card in `tools/rhythm_card.py`, which commits a file only at rename.
+
+## Test
+
+`test_hub_joined_save_preflight.py` runs on the compiled FM-1 host as the hub, with the shipped Buddy Grid and Blunt modules, starting from the existing joined-SAVE rig in `test_buddy_play_knob_hub.py`. Every other PCM slot is filled, and a second saved project, "Other", points at chosen missing slots. The test records every FM-1 status line through a test-only probe.
+
+| Case | Expected |
+| --- | --- |
+| One safe slot, one referenced missing slot, both writers first-time | No write, card unchanged, a "slot" refusal |
+| Only the referenced slot free | Parts refuses (the #1162 guard); nothing written |
+| Two safe slots | Parts and Knobs land in them; each saved project read once; every leased page returned |
+| Second joined SAVE | Generation 2 of each goes into new safe slots; generation 1 of each kept; still one scan |
+| A file appears in the reserved slot after Parts | Knobs doesn't overwrite it; no "saved" line |
+| Project change after Parts | Knobs not written; **Parts saved; knobs …** |
+| Power lost during the knob stream | Parts committed; nothing half-written listed |
+
+    python -B -m unittest discover -s tests/linked -p test_hub_joined_save_preflight.py

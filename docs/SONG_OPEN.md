@@ -17,6 +17,8 @@ Now, when the result is a full match, the footer says **SEL Open**.
 
 The FM-1 shows **Opening song**, then **Opening song - checking takes** while the takes the parts file names are read and checked, then **Song opened**, **Song opened - no parts** or **Song opened - no Buddy parts** (no `CB Parts` file in that project). **Song opened** never shows before every take has passed its size and CRC check (an early cue was found by the cold-reopen rehearsal, PR 1168). A take that fails its check stays empty and the last line is **Song opened - 1 take needs WAV**. A parts failure keeps the recall's own message (for example **Parts file unreadable**).
 
+**Buddy Play knobs.** With Buddy Play tracks chosen in `08blunt.mod`, the Rhythm's project notice puts away the old project's knobs, and before this the player had to turn PRESETS to get the new project's `CB Knobs` file. Open now starts that same preset find itself (as choosing tracks does), so the opened project's knobs are read and sent without a PRESETS turn. The FM-1 shows **Opening song - loading knobs** until they're in, and only then the last line above. If Buddy Play can't load them (tracks deselected, or no answer within 10 s), the last line is **Song opened - knobs not loaded** and Buddy Play keeps its own message.
+
 A full match means every line on the result screen agrees: **Owner confirmed**, **Reported pack / slot match**, **Saved file CRC matches** and, if the optional K2 All scan ran, every native PCM, archive and take CRC matches. **Saved file CRC changed**, **Song file names differ**, any differing PCM, archive or take, or a reference that wasn't checked leads to **What differs** below instead.
 
 ## What differs
@@ -41,7 +43,6 @@ Up to four lines show, then **+N more**. The last line suggests the fix: **Resto
 - It is not an applied-state proof. The result screen keeps **Whole restore unverified**: the native project's own contents (patterns, mixer, FX) are whatever the Rhythm loaded.
 - It is the existing recall path, run now instead of later. That path keeps its guards: stopped transport (a Start before the read waits until Stop, then the Open finishes), the bound pack and project (a new applied notice or pack change before the read ends the Open with **Project changed - song not opened**), CRC and the backup generation.
 - If no recall is waiting (the project was already recalled and nothing changed since), Open keeps the parts in RAM, including unsaved edits, and says **Song open - parts kept**.
-- Buddy Play knob files (`CB Knobs`, with `08blunt.mod`) still load on PRESETS, as before.
 - It is the legacy manual-selection route, not the manifest-based SM6 handoff in [SONG_BROWSER.md](SONG_BROWSER.md).
 
 ## Test
@@ -57,6 +58,8 @@ Up to four lines show, then **+N more**. The last line suggests the fix: **Resto
 - Open anyway: with a complete K2 All scan, pack B's take changes after the owner's selection; the list says **Takes differ: 1**; the second SEL restores B's rack and parts, and the changed take stays empty. No Program Change, transport or write.
 
     python -B -m unittest discover -s tests/linked -p test_hub_song_open.py
+
+[`test_buddy_play_song_open.py`](../tests/linked/test_buddy_play_song_open.py) runs the same Open on the shipped `08blunt.mod` with Buddy Play tracks chosen and two projects in one pack whose `CB Knobs` files hold different Cutoff values. After the guide's match on project 6 (the notice has already put away project 5's knobs), SEL says **Opening song - loading knobs**, reads project 6's knob file, sends its Cutoff and ends ready to play, with no PRESETS turn and no write.
 
 ## Warm reopen (SM8, #1017)
 

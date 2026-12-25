@@ -21,6 +21,7 @@ PROBES = r"""
         struct song_native_deps *d=sb_deps(sb());*got=sb_guide(d)?(int)so_diff_count(d,sb_guide(d)):-1;
     }
     else if(!strcmp(what,"songs_open_diff_view"))*got=so_open.diff;
+    else if(!strcmp(what,"songs_open_pending"))*got=so_open.pending;
     else if(!strcmp(what,"songs_open_status")){
         uint32_t h=0;for(const char *p=direct.status?direct.status:"";*p;p++)h=31u*h+(uint8_t)*p;*got=(int)(h&0x7fffffffu);
     }

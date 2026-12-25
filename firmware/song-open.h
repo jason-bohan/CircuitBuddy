@@ -14,9 +14,14 @@
  * to the Rhythm (no Program Change, transport or write); the recall keeps
  * its own guards (stopped transport, bound pack/project, CRC, backup).
  * If no recall is waiting, the parts in RAM already belong to this
- * project (or are the player's own edits), and Open keeps them. */
+ * project (or are the player's own edits), and Open keeps them.
+ *
+ * With Buddy Play tracks chosen in 08blunt.mod, Open also finds the
+ * presets and reads the opened project's CB Knobs file, as the first
+ * PRESETS turn would (buddy-play-direct.h), instead of waiting for one.
+ * Song opened then waits for those knobs. */
 
-static struct { uint8_t pending, pack, project, diff, differs, parts; } so_open;   /* pending: 1 parts, 2 takes; diff: the What differs view; differs: items an Open anyway accepted */
+static struct { uint8_t pending, pack, project, diff, differs, parts, knobs; uint32_t knobs_until; } so_open;   /* pending: 1 parts, 2 takes, 3 Buddy Play knobs; diff: the What differs view; differs: items an Open anyway accepted; parts 3: kept */
 
 /* Leaving Songs, a context change or a new guide drops the open list,
  * so it can never arm the next guide's first SEL. */
@@ -40,6 +45,20 @@ static int so_guide_can_open(struct song_native_deps *d,const struct sb_manual_g
     return so_guide_clean(d,g) && so_guide_current(d,g);
 }
 static unsigned so_diff_count(struct song_native_deps *d,const struct sb_manual_guide *g);
+/* Buddy Play tracks are chosen but this project's knobs aren't loaded
+ * (a project notice retires them): ask for the same preset find a track
+ * choice starts, so the knob file is read without a PRESETS turn.
+ * Returns 1 when Open should wait for it. */
+static int so_open_knobs(void){
+    if(!bp_live() || direct.bp_ready==2 || direct.bp_auto==3)return 0;
+    if(!direct.bp_auto)direct.bp_auto=1;
+    return 1;
+}
+#define SO_KNOBS_MS 10000u
+static void so_open_knobs_wait(void){
+    so_open.pending=3;so_open.knobs_until=plat_ms()+SO_KNOBS_MS;
+    direct_status("Opening song - loading knobs");
+}
 /* SEL on a clean guide result, or on the What differs list (Open anyway,
  * Jason's choice 2026-12-25). Returns 1 when the press was taken. */
 static int so_open_from_guide(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g){
@@ -58,8 +77,11 @@ static int so_open_from_guide(struct sb_state *s,struct song_native_deps *d,stru
     const int waiting=f && (f->load_pending || (f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING));
     sb_context_changed();          /* leaves Songs; releases the guide's pages */
     so_open.diff=0;
-    if(!waiting){direct_status(differs?"Song open - parts kept, differs":"Song open - parts kept");return 1;}
-    so_open.pending=1;so_open.pack=(uint8_t)pack;so_open.project=(uint8_t)project;so_open.differs=(uint8_t)(differs>255?255:differs);
+    so_open.knobs=so_open_knobs();
+    if(!waiting && !so_open.knobs){direct_status(differs?"Song open - parts kept, differs":"Song open - parts kept");return 1;}
+    so_open.pack=(uint8_t)pack;so_open.project=(uint8_t)project;so_open.differs=(uint8_t)(differs>255?255:differs);
+    if(!waiting){so_open.parts=3;so_open_knobs_wait();return 1;}
+    so_open.pending=1;
     direct_status("Opening song");
     return 1;
 }
@@ -86,15 +108,18 @@ static unsigned so_takes_missing(void){
         if(track_kind[i]==3 && r[0] && !track_clips[i].frames && !(r[3]&TAKE_REF_PENDING))n++;}
     return n;
 }
-/* The final line, once the parts and every take have been checked. */
+/* The final line, once the parts, every take and the knobs have been checked. */
 static void so_open_finish(void){
     static char line[32];
     unsigned missing=so_takes_missing();
+    if(so_open.knobs && so_open.pending!=3){so_open_knobs_wait();return;}
     so_open.pending=0;
-    if(missing){panel_value(line,"Song opened - ",missing,missing==1?" take needs WAV":" takes need WAV");direct_status(line);}
+    if(so_open.knobs && direct.bp_ready!=2)direct_status("Song opened - knobs not loaded");
+    else if(missing){panel_value(line,"Song opened - ",missing,missing==1?" take needs WAV":" takes need WAV");direct_status(line);}
     else if(so_open.differs){panel_value(line,"Song opened - ",so_open.differs,so_open.differs==1?" item differs":" items differ");direct_status(line);}
+    else if(so_open.parts==3)direct_status("Song open - parts kept");
     else direct_status(so_open.parts==2?"Song opened - no Buddy parts":so_open.parts?"Song opened":"Song opened - no parts");
-    so_open.differs=0;
+    so_open.differs=0;so_open.knobs=0;
 }
 /* The parts file was read (or there was none). Song opened waits for
  * the takes it names to pass their own size and CRC check (#1016: an
@@ -109,6 +134,15 @@ static void so_open_loaded(unsigned parts){
  * after the parts, once no take is waiting. */
 static void so_open_poll(void){
     if(!so_open.pending)return;
+    if(so_open.pending==3){
+        if(!direct.connected || !direct.known_project || direct.pack!=so_open.pack || direct.project!=so_open.project){
+            so_open.pending=0;so_open.differs=0;so_open.knobs=0;direct_status("Project changed - song not opened");return;
+        }
+        /* Done when the knobs are in, or when Buddy Play can't load them:
+           tracks deselected, or no answer in time (its own status stays). */
+        if(direct.bp_ready==2 || !bp_live() || (int32_t)(plat_ms()-so_open.knobs_until)>=0)so_open_finish();
+        return;
+    }
     if(so_open.pending==2){
         if(!direct.connected || !direct.known_project || direct.pack!=so_open.pack || direct.project!=so_open.project){
             so_open.pending=0;so_open.differs=0;return;   /* the take recall reports its own cancel */
@@ -118,7 +152,7 @@ static void so_open_poll(void){
     }
     struct hpf_state *f=hpf(0);
     if(f && (f->load_pending || (f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING)))return;
-    so_open.pending=0;so_open.differs=0;
+    so_open.pending=0;so_open.differs=0;so_open.knobs=0;
 }
 /* ---- What differs (slice 2) ----
  * A guide result that isn't clean lists what didn't match, from the

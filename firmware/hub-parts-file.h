@@ -751,6 +751,17 @@ static void hpf_list_done(void){
             f->load_pending=0;f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
             direct_status("Parts allocation changed - save again");return;
         }
+        /* A joined SAVE whose knob file also needs a new slot reserves both
+           from this one scan, or writes nothing (#1014). */
+        const unsigned need=1u+(bs_join_state==BS_PARTS && bs_knobs_need_slot());
+        unsigned safe=0;
+        for(unsigned id=0;id<128;id++)safe+=!((direct.seen[id/8]|g->refs[id/8])&(1u<<(id%8)));
+        if(safe && safe<need){
+            f->load_pending=0;f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
+            bp_store_drop_snapshot();
+            bs_join_status(BS_REFUSED,"Need 2 unreferenced slots: nothing saved");return;
+        }
+        if(bs_join_state==BS_PARTS)bs_proof_keep(g->refs,f->pack,f->project);
         for(unsigned id=0;id<128;id++){
             if((direct.seen[id/8]|g->refs[id/8])&(1u<<(id%8)))continue;
             f->target=(uint8_t)id;

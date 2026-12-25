@@ -96,9 +96,30 @@ enum { BS_NONE, BS_PARTS, BS_PARTS_STOPPED, BS_WAIT_KNOBS, BS_KNOBS,
 static uint8_t bs_join_state,ks_rows_observed;
 /* Playback readiness is cleared when leaving Buddy Play, but the rows
    still belong to the bound project. Track independent recall evidence. */
+/* Joined SAVE slot proof (#1014). When Parts needs a new slot it runs the
+   one pack-reference scan for the whole SAVE and keeps the sealed result
+   here, bound to this transaction's pack and project. Knobs then picks
+   from a fresh strict PCM listing against this proof instead of scanning
+   all saved projects a second time. It is never kept across requests:
+   any state outside an active joined SAVE drops it. It proves only the
+   references observed during that scan, not that no native file was
+   silently rewritten in place afterwards. */
+static int ks_same_project(void);
+static struct { uint8_t refs[16],valid,pack,project; } bs_proof;
 static void bs_join_status(unsigned state,const char *status){
     bs_join_state=(uint8_t)state;direct_status(status);cb_dirty=1;
+    if(state<BS_PARTS || state>BS_KNOBS)bs_proof.valid=0;
 }
+static void bs_proof_keep(const uint8_t *refs,unsigned pack,unsigned project){
+    memcpy(bs_proof.refs,refs,16);bs_proof.pack=(uint8_t)pack;bs_proof.project=(uint8_t)project;
+    bs_proof.valid=1;
+}
+static int bs_proof_current(void){
+    return bs_proof.valid && bs_join_state==BS_KNOBS && ks_same_project() &&
+        bs_proof.pack==direct.pack && bs_proof.project==direct.project;
+}
+/* Will the knob writer need a new slot? It has fewer than two generations. */
+static int bs_knobs_need_slot(void){return bp_ks.slot[1]==KS_NONE;}
 static void bs_join_stop_pending(void){
     if(bs_join_state==BS_PARTS){
         bp_store_drop_snapshot();bs_join_status(BS_PARTS_STOPPED,"Buddy SAVE stopping after parts");
@@ -417,8 +438,10 @@ static void bp_store_list_done(void){
         if(bp_ks.slot[1]!=KS_NONE || bp_ks.newgen!=(bp_ks.slot[0]==KS_NONE?1u:bp_ks.gen[0]%9999u+1u)){
             bp_store_drop_snapshot();direct_status("Knob allocation changed - save again");return;
         }
+        const int joined=bs_proof_current();
         for(unsigned id=0;id<128;id++){
-            if((direct.seen[id/8]&(1u<<(id%8))) || !prg_available(PRG_KNOBS,id))continue;
+            if(direct.seen[id/8]&(1u<<(id%8)))continue;
+            if(joined?(bs_proof.refs[id/8]&(1u<<(id%8))):!prg_available(PRG_KNOBS,id))continue;
             prg_release(PRG_KNOBS);ks_start_write(id);return;
         }
         bp_store_drop_snapshot();direct_status("No unreferenced slot: knobs not saved");direct.quiet=plat_ms()+250;return;
@@ -430,6 +453,11 @@ static void bp_store_list_done(void){
     for(unsigned id=0;id<128;id++)
         if(!(direct.seen[id/8]&(1u<<(id%8)))){
             bp_ks.newgen=(uint16_t)(bp_ks.slot[0]==KS_NONE?1u:bp_ks.gen[0]%9999u+1u);
+            if(bs_proof_current()){
+                /* The joined SAVE already scanned every saved project:
+                   fresh settings and a strict relist, then allocate. */
+                bp_ks.phase=KS_ALLOC_SETTINGS;direct_begin(DR_KNOB_LIST);return;
+            }
             bp_ks.phase=KS_REF_SCAN;
             if(prg_start(PRG_KNOBS,bp_ks.pack))return;
             bp_store_drop_snapshot();direct_status("Track RAM full - knobs not saved");direct.quiet=plat_ms()+250;return;
