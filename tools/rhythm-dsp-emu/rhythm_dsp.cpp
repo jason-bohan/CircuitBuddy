@@ -21,6 +21,8 @@
 //   --peek A:ADDR:N  report core 0's words A:ADDR..ADDR+N-1 (A is x, y or p) when the first frame arrives and at the
 //                  end, and how often they changed (sampled once a simulated millisecond). Repeatable.
 //   --watch A:ADDR:N log every change of those words with its trace time (same sampling), and HCSR's control bits.
+//   --snap [c0|c1]A:ADDR:N  write core 0's or core 1's words there to --snap-out FILE every --snap-ms (default 5)
+//                  between --snap-from-us and --snap-to-us. Repeatable. DSP state: keep the file local.
 //   --shi-level    keep the SHI receive interrupt asserted while HRNE (or HRFF) holds, as the hardware's level request
 //                  does, instead of only when a word arrives (dsp56300's SHI raises it per word)
 //   --no-trace     skip the per-instruction trace while frames arrive (interrupt, peripheral and shared-RAM counts)
@@ -425,6 +427,8 @@ int main(int argc, char** argv)
 	double holdMaxUs = 2e6;         // --hold-max-us: how long the run may go on to drain a held feed
 	double spiHz = 21e6;            // --bytes: SPI2 clock. The recorder stamps a DMA burst's bytes with one time; the wire does not
 	double mips = 245.76;           // 163,840 cycles per 32-frame block at 48,046.875 Hz (Arrhythmia's budget)
+	std::vector<std::string> snapSpecs;   // --snap [c0|c1]A:ADDR:N: those words every --snap-ms, to --snap-out (DSP state, keep local)
+	std::string snapOutPath; double snapMs = 5, snapFromUs = 0, snapToUs = 1e18;
 	long c1AtPc = -1;               // --c1-at PC: from --watch-from-us on, log core 1's r0 and the words around it each time it reaches PC
 	std::string disasmCore1Path;     // --disasm-core1 FILE: core 1's internal P memory at the end of the run, disassembled (keep local)
 	std::string disasmPath;          // --disasm FILE: P memory as loaded, disassembled, then exit (Novation's program: keep the file local)
@@ -480,6 +484,11 @@ int main(int argc, char** argv)
 		else if(a == "--dump") dumpSpecs.push_back(next());
 		else if(a == "--disasm") disasmPath = next();
 		else if(a == "--disasm-core1") disasmCore1Path = next();
+		else if(a == "--snap") snapSpecs.push_back(next());
+		else if(a == "--snap-out") snapOutPath = next();
+		else if(a == "--snap-ms") snapMs = std::stod(next());
+		else if(a == "--snap-from-us") snapFromUs = std::stod(next());
+		else if(a == "--snap-to-us") snapToUs = std::stod(next());
 		else if(a == "--c1-at") c1AtPc = std::stol(next(), nullptr, 16);
 		else if(a == "--ready") readyMode = next();
 		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext [--share-from HEX]] [--strobe-whole] [--split-us T] [--probe FROM_US TO_US] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
@@ -1118,7 +1127,35 @@ int main(int argc, char** argv)
 				}
 			}
 		};
-		uint64_t nextPeek = 0, nextDmaLog = 0;
+		uint64_t nextPeek = 0, nextDmaLog = 0, nextSnap = 0;
+		struct Snap { int core; char name; EMemArea area; TWord addr, count; };
+		std::vector<Snap> snaps;
+		for(auto spec : snapSpecs)
+		{
+			Snap sn{0, 0, MemArea_X, 0, 1};
+			if(spec.size() > 2 && spec[0] == 'c') { sn.core = spec[1] - '0'; spec = spec.substr(2); }
+			sn.name = static_cast<char>(std::tolower(spec.at(0)));
+			sn.area = sn.name == 'x' ? MemArea_X : sn.name == 'y' ? MemArea_Y : MemArea_P;
+			const auto c = spec.find(':', 2);
+			sn.addr = static_cast<TWord>(std::stoul(spec.substr(2, c - 2), nullptr, 16));
+			sn.count = c == std::string::npos ? 1 : static_cast<TWord>(std::stoul(spec.substr(c + 1)));
+			snaps.push_back(sn);
+		}
+		std::ofstream snapOut;
+		if(!snaps.empty() && !snapOutPath.empty()) snapOut.open(snapOutPath);
+		auto snapSample = [&]()
+		{
+			const double nowUs = tStart + dsp.getInstructionCounter() / mips;
+			if(nowUs < snapFromUs || nowUs > snapToUs) return;
+			for(const auto& sn : snaps)
+			{
+				if(sn.core == 1 && !c1) continue;
+				auto& mem = sn.core == 1 ? c1->memory : memory;
+				snapOut << "SNAP " << static_cast<uint64_t>(nowUs) << " c" << sn.core << sn.name << ":" << hex6(sn.addr);
+				for(TWord i = 0; i < sn.count; ++i) snapOut << " " << hex6(mem.get(sn.area, sn.addr + i));
+				snapOut << "\n";
+			}
+		};
 		std::vector<std::string> dmaLog;
 		auto advanceCore1 = [&]()
 		{
@@ -1313,6 +1350,7 @@ int main(int argc, char** argv)
 					}
 					if(dmaLog.size() < 2000) dmaLog.push_back(w.str());
 				}
+				if(snapOut.is_open() && dsp.getInstructionCounter() >= nextSnap) { snapSample(); nextSnap = dsp.getInstructionCounter() + static_cast<uint64_t>(snapMs * 1000 * mips); }
 				if(!peeks.empty() && dsp.getInstructionCounter() >= nextPeek) { peekSample(); nextPeek = dsp.getInstructionCounter() + static_cast<uint64_t>(1000 * mips); }
 				const TWord pc = dsp.getPC().toWord();
 				if(serve && pc >= 0xff0000) { c0Run = false; ++serveRomEntries; break; }   // back in the boot ROM: it takes the next load from the link
