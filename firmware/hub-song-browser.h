@@ -593,8 +593,10 @@ static void sb_save_begin(struct sb_state *s,struct song_native_deps *d){
     d->guide_error=0;memset(g,0,sizeof *g);g->stage=SG_SAVE_ARM;g->reported_slot=255;g->save.target=255;
     s->phase=SB_READY;app_redraw();
 }
+#include "song-open.h"   /* SEL Open on a clean guide result (#1016) */
 static void sb_guide_input(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g,uint32_t push,int k3){
     if(k3<0){sb_context_changed();return;}
+    if((push&(1u<<B_SEL)) && so_open_from_guide(s,d,g))return;
     if(g->stage==SG_SAVE_MATCH && (push&(1u<<B_SAVE))){
         s->copy=1;sc_arm(d->pack,d->project,g->save.target);app_redraw();return;
     }
@@ -1498,7 +1500,8 @@ static void sb_guide_detail(const struct sb_state *s,const struct song_native_de
         if(msg)cv_text(12,3,&FONT_XS,msg,ink);
         cv_blit(0,88+i*24);
     }
-    song_list_footer(footer,"Open blocked",P_WARN);
+    if(s->phase==SB_READY && so_guide_can_open((struct song_native_deps *)d,g))song_list_footer(footer,"SEL Open",P_MINT);
+    else song_list_footer(footer,"Open blocked",P_WARN);
 }
 static void sb_native_detail(const struct sb_state *s){
     struct song_list_row row;sb_native_row(s,&row);
