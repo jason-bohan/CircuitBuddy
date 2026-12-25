@@ -1172,6 +1172,96 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.fm1_value("songs_test_dep_ready"), 1)
         return bytes(native)
 
+    def test_saved_title_list_search_and_exact_binding(self):
+        c = self.c
+        def native(name):
+            result = bytearray(project(name, [0]*8))
+            result[8:12] = (1).to_bytes(4, "little")
+            return bytes(result)
+
+        def marker(pack, slot, title, data):
+            name = title.encode()
+            body = b"CBN1" + bytes((1, pack, slot, len(name))) + crc32(data).to_bytes(4, "little") + name.ljust(64, b"\0")
+            body += crc32(body).to_bytes(4, "little")
+            fmt = b"\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0"
+            rest = b"WAVEfmt " + (16).to_bytes(4, "little") + fmt + b"cbnm" + len(body).to_bytes(4, "little") + body + b"data" + (4800).to_bytes(4, "little") + bytes(4800)
+            return b"RIFF" + len(rest).to_bytes(4, "little") + rest
+
+        projects = {(7, i): native(f"Native {i}") for i in range(6)}
+        projects[12, 1] = native("Other native")
+        samples = {
+            (7, 0): ("CB Title 01-0001.wav", marker(7, 0, "Same saved", projects[7, 0])),
+            (7, 1): ("CB Title 02-0001.wav", marker(7, 1, "Stale", projects[7, 0])),
+            (7, 2): ("CB Title 03-0001.wav", marker(7, 2, "Duplicate marker", projects[7, 2])),
+            (7, 3): ("CB Title 03-0001.wav", marker(7, 2, "Duplicate marker", projects[7, 2])),
+            (7, 4): ("CB Title 04-0001.wav", marker(7, 3, "Corrupt", projects[7, 3])[:-1]+b"x"),
+            (7, 5): ("CB Title 07-0001.wav", marker(7, 6, "Unlisted", projects[7, 0])),
+            (7, 6): ("CB Title 05-0001.wav", marker(7, 4, "X"*49+"Second saved", projects[7, 4])),
+            (12, 0): ("CB Title 02-0001.wav", marker(12, 1, "Same saved", projects[12, 1])),
+        }
+
+        def entries(kind, pack):
+            if kind == 2: return sorted(c.card.packs.items())
+            if kind == 3: return [(slot, f"Native {slot}") for p, slot in sorted(projects) if p == pack]
+            if kind == 5: return [(slot, val[0]) for (p, slot), val in sorted(samples.items()) if p == pack]
+            return []
+
+        def file(kind, pack, slot):
+            if kind == 3: return projects.get((pack, slot))
+            if kind == 5: return samples.get((pack, slot), (None, None))[1]
+            return None
+
+        c.card.entries, c.card.file = entries, file
+        self.open_songs()
+        self.assertEqual(c.fm1_value("songs_total"), 6)
+        before = len(c.card.reads)
+        c.fm1_turn("K2", 1); c.pump(9000)
+        self.assertEqual(c.fm1_value("songs_state"), 3)
+        self.assertEqual(c.fm1_value("songs_total"), 2, "only exact, unique saved titles")
+        self.assertEqual(c.fm1_value("songs_name_hash"), title_hash("Same saved"))
+        self.assertEqual(c.fm1_value("songs_project"), 0)
+        self.assertEqual([x for x in c.card.reads[before:] if x[0] == 3], [(3,7,0), (3,7,1), (3,7,4)])
+        c.fm1_turn("SELECT", 1); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_name_hash"), title_hash("X"*48))
+        self.assertEqual(c.fm1_value("songs_project"), 4)
+        self.search_all(query_s=True, settle=12000)
+        self.assertEqual(c.fm1_value("songs_total"), 3)
+        c.fm1_turn("SELECT", 2); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_test_row_pack"), 12)
+        self.assertEqual(c.fm1_value("songs_name_hash"), title_hash("Same saved"))
+        # A fresh inspection of a previously selected title must not
+        # silently accept a different title with the same native bytes.
+        samples[12, 0] = ("CB Title 02-0001.wav", marker(12, 1, "Replacement", projects[12, 1]))
+        c.fm1_tap("SEL"); c.fm1_tap("EDIT"); c.pump(5000)
+        self.assertEqual(c.fm1_value("songs_test_title_state"), 3)
+        self.assertEqual(c.fm1_value("songs_test_detail_title_hash"), title_hash("Title needs recheck"))
+        c.fm1_turn("K3", 1); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 0)
+        c.fm1_tap("SEQ"); c.pump(10000)
+        self.assertEqual(c.fm1_value("songs_total"), 2)
+        c.fm1_turn("K2", -1); c.pump(4000)
+        self.assertEqual(c.fm1_value("songs_total"), 0, "native name search remains independent")
+        self.assertFalse(c.card.writes)
+
+        # Directory membership must not silently shift during the scan.
+        c.fm1_tap("HOME"); c.pump(100)
+        self.open_songs()
+        answer = c.card.answer
+        lists = []
+        def changed_listing(msg):
+            if msg == FILES + [11, 5, 7, 2, 247]:
+                lists.append(True)
+                if len(lists) == 2:
+                    samples[7, 7] = ("CB Title 01-0001.wav", samples[7, 0][1])
+            return answer(msg)
+        c.card.answer = changed_listing
+        c.fm1_turn("K2", 1); c.pump(9000)
+        self.assertEqual(len(lists), 2)
+        self.assertEqual(c.fm1_value("songs_state"), 4)
+        self.assertEqual(c.fm1_value("songs_total"), 0)
+        self.assertFalse(c.card.writes)
+        self.assertFalse(c.card.session)
+
     def test_native_title_saved_explicitly_and_cold_read(self):
         c = self.c
         native = self.title_fixture()
@@ -1212,6 +1302,10 @@ class HubSongBrowser(unittest.TestCase):
         fresh._hub_in([0xfc]);fresh.pump(100)
         self.c = fresh
         self.open_songs()
+        fresh.fm1_turn("K2", 1); fresh.pump(4000)
+        self.assertEqual(fresh.fm1_value("songs_total"), 1)
+        self.assertEqual(fresh.fm1_value("songs_name_hash"), title_hash("AA"))
+        self.assertEqual(fresh.fm1_value("songs_project"), 5)
         fresh.fm1_tap("SEL"); fresh.fm1_tap("EDIT"); fresh.pump(2500)
         self.assertEqual(fresh.fm1_value("songs_test_title_state"), 2,
                          f"state={fresh.fm1_value('songs_state')} error={fresh.fm1_value('songs_error')} pack={fresh.fm1_value('songs_pack')} slot={fresh.fm1_value('songs_project')} reads={fresh.card.reads}")
