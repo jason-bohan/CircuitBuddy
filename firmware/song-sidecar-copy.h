@@ -72,13 +72,14 @@ static void sc_arm(unsigned pack,unsigned a,unsigned b){
     if(!pack || a>=64 || b>=64 || a==b || !sc_binding()){sc_status(SC_REFUSED,"Confirm native destination first");return;}
     sc_status(SC_ARM,"Copy saved Buddy files?");
 }
-static void sc_begin(void){
+static void sc_begin(const uint8_t *excluded){
     if(sc.stage!=SC_ARM)return;
     if(!sc_binding()){sc_status(SC_REFUSED,"Rhythm project changed");return;}
     if(direct.job!=DR_IDLE || direct.quiet || direct.close_pending || hpf_busy() ||
        ks_saving() || rs_busy()){sc_status(SC_ARM,"Rhythm busy - SEL retry");return;}
     struct hpf_state *f=hpf(1);
     if(!f){sc_status(SC_REFUSED,"Track RAM full");return;}
+    memcpy(sc.refs,excluded,16); /* temporary allocation bitmap, not take records */
     f->phase=HPF_SAVE_SETTINGS;f->pack=sc.pack;f->project=sc.dest;
     sc_status(SC_SETTINGS,"Checking Buddy copy pack");direct_begin(DR_PART_SETTINGS);
 }
@@ -187,10 +188,11 @@ static void sc_list_done(void){
         if(sc.bad || !sc_binding() || !sc.src_count[0] || !sc.src_count[1] || sc.dst_count[0] || sc.dst_count[1]){sc_fail();return;}
         unsigned slot=0;
         for(unsigned i=0;i<2;i++){
-            while(slot<128 && (direct.seen[slot/8]&(1u<<(slot%8))))slot++;
+            while(slot<128 && ((direct.seen[slot/8]|sc.refs[slot/8])&(1u<<(slot%8))))slot++;
             if(slot==128){sc_fail();return;}
             sc.file[i].target=(uint8_t)slot++;sc.file[i].source=sc.src_id[i];sc.file[i].gen=sc.src_gen[i];
         }
+        memset(sc.refs,0,sizeof sc.refs); /* reuse for validated source take records */
         sc_start_source(0);return;
     }
     if(sc.stage==SC_PREWRITE_LIST){
