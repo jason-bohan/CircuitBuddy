@@ -296,3 +296,69 @@ test("active flip cannot resolve an invalid slot, a sidecar or unverified sample
   assert.notEqual(byId(result,"native").state,"verified");
   assert.equal(result.sampleFlips[0].state,"incomplete");
 });
+
+function competingArchive(f,kind,generation,slot=20,project=6){
+  const label=kind==="cbpt"?"Parts":"Knobs";
+  f.inventory.push({space:"pcm",slot,name:`${String(slot).padStart(2,"0")}_CB ${label} ${String(project).padStart(2,"0")}-${String(generation).padStart(4,"0")}.wav`});
+}
+
+test("listed newer or duplicate same-project archives cannot certify the older exact revision",async()=>{
+  for(const [id,kind] of [["parts","cbpt"],["knobs","cbks"]]){
+    for(const generation of [1,2]){
+      const f=fixture();
+      competingArchive(f,kind,generation);
+      const result=await observeSongFiles(f.manifest,source(f));
+      assert.notEqual(byId(result,id).state,"verified",id+" shadow "+generation);
+      assert.ok(result.diagnostics.some(d=>d.id===id&&d.reason==="sidecar-generation-shadowed"));
+      const featureClaims=Object.fromEntries(Object.entries(f.manifest.features).map(([name,feature])=>[name,feature.state]));
+      assert.equal(verifySongRevision({stage:"committed",manifest:f.manifest,readback:structuredClone(f.manifest),
+        evidence:{...result,features:featureClaims}}).state,"incomplete");
+    }
+    const f=fixture();
+    // Firmware uses the mod-9999 forward half-range, so 1 supersedes 9999.
+    const bytes=id==="parts"?parts(f.bytes.get("take"),9999):knobs(9999);
+    replace(f,id,bytes);
+    const file=f.manifest.files.find(x=>x.id===id);
+    file.generation=9999;
+    file.locator.name=file.locator.name.replace("0001.wav","9999.wav");
+    f.inventory=f.manifest.files.map(x=>({...x.locator}));
+    competingArchive(f,kind,1);
+    assert.notEqual(byId(await observeSongFiles(f.manifest,source(f)),id).state,"verified");
+  }
+});
+
+test("older backup and another project's archive do not shadow current archive",async()=>{
+  const f=fixture();
+  for(const kind of ["cbpt","cbks"]){
+    competingArchive(f,kind,9999,kind==="cbpt"?20:21);
+    competingArchive(f,kind,2,kind==="cbpt"?22:23,7);
+  }
+  const result=await observeSongFiles(f.manifest,source(f));
+  assert.ok(result.files.every(file=>file.state==="verified"));
+});
+
+test("omitted current-project Parts or Knobs cannot certify native-only coverage",async()=>{
+  for(const kind of ["cbpt","cbks"]){
+    const f=fixture();
+    if(kind==="cbpt"){
+      f.manifest.files=f.manifest.files.filter(file=>!["parts","take"].includes(file.id));
+      f.manifest.features.takes={state:"absent",files:[]};
+    }else{
+      f.manifest.files=f.manifest.files.filter(file=>file.id!=="knobs");
+      f.manifest.features.buddyPlayKnobs={state:"absent",files:[]};
+    }
+    const result=await observeSongFiles(f.manifest,source(f));
+    assert.notEqual(byId(result,"native").state,"verified",kind);
+    assert.ok(result.diagnostics.some(d=>d.id==="native"&&d.reason==="project-sidecar-omitted"));
+  }
+});
+
+test("device-compatible listed names still compete before their bytes are read",async()=>{
+  for(const name of ["CB PARTS 06-0002.WAV","007_CB Parts 06-0002.wav"]){
+    const f=fixture();
+    f.inventory.push({space:"pcm",slot:20,name});
+    const result=await observeSongFiles(f.manifest,source(f));
+    assert.notEqual(byId(result,"parts").state,"verified");
+    assert.ok(result.diagnostics.some(d=>d.reason==="sidecar-generation-shadowed"));
+  }
+});

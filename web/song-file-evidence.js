@@ -123,6 +123,20 @@ function readFormat(kind,bytes){
   return null;
 }
 const supported=kind=>["ncs","cbpt","cbks","take","sample"].includes(kind);
+// Match the actual recall listings in hub-parts-file.h and
+// buddy-play-knob-file.h, including their optional numeric prefix. A slot
+// with a noncanonical prefix can still compete in the device's read path.
+function currentSidecar(row,project){
+  if(row.space!=="pcm")return null;
+  const m=/^(?:\d+_)?CB (Parts|Knobs) (\d{2})-(\d{4})\.wav$/i.exec(row.name);
+  if(!m||Number(m[2])!==project||Number(m[3])===0)return null;
+  return {row,kind:m[1].toLowerCase()==="parts"?"cbpt":"cbks",generation:Number(m[3])};
+}
+const newerGeneration=(a,b)=>{
+  const delta=(a+9999-b)%9999;
+  return delta>0&&delta<5000;
+};
+
 
 export async function observeSongFiles(value,source){
   const manifest=validateSongManifest(value);
@@ -181,6 +195,26 @@ export async function observeSongFiles(value,source){
     diagnostics.push({id:file.id,reason});
   };
   if(manifest.route==="dock"){
+    // Exact old bytes are not the archive a fresh FM-1 would necessarily
+    // select. Guard the full observed pack listing, not only manifest names.
+    // A newer *listed* candidate may be corrupt; until independently proven
+    // fallback, do not assume it will be skipped. An isolated retained export
+    // deliberately contains only its own dependency files and is not live
+    // application evidence.
+    const candidates=inventory.map(row=>currentSidecar(row,manifest.binding.projectSlot)).filter(Boolean);
+    for(const kind of ["cbpt","cbks"]){
+      const expected=manifest.files.filter(file=>file.kind===kind);
+      const listed=candidates.filter(c=>c.kind===kind);
+      if(!expected.length&&listed.length){
+        for(const native of manifest.files.filter(file=>file.kind==="ncs"))
+          unverify(native,"project-sidecar-omitted");
+      }
+      for(const file of expected){
+        if(listed.some(c=>!sameLocator(c.row,file.locator)&&
+          (c.generation===file.generation||newerGeneration(c.generation,file.generation))))
+          unverify(file,"sidecar-generation-shadowed");
+      }
+    }
     const referenced=new Set();
     for(const part of manifest.files.filter(f=>f.kind==="cbpt")){
       const parsed=decoded.get(part.id);
