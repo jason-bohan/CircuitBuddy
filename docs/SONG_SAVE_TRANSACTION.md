@@ -12,6 +12,15 @@ SAVE yet.
 
 ## Runtime Buddy Play knob SAVE readback
 
+The explicit Buddy Play SAVE gesture first freezes the session knob rows in
+temporary leased pool pages. A failed newest-backup read can leave a short
+reply-drain window before the older backup is verified; any new knob edit
+during that window stays live but is not inserted into the accepted SAVE.
+The file header, rows and CRC all derive from the same frozen bytes.
+The lease is returned on CRC submission, cancelled preflight, failed save
+or disconnect, and low pool capacity refuses the SAVE without opening a
+file. The later edit can be saved with another explicit gesture.
+
 The standalone FM-1 knob writer first queries fresh active-pack settings
 before opening a SAVE directory session, then checks settings again after
 the listing and any prior-generation read, immediately before opening the

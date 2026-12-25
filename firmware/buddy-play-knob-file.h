@@ -16,7 +16,8 @@
  * SAVE success requires a fresh settings/list/read verification. Loading reads
  * the newest; if that read fails it reads the other.
  *
- * SAVE on the Buddy Play page writes; nothing writes on its own. Before writing, a
+ * SAVE on the Buddy Play page freezes the session rows in temporary pool pages;
+ * nothing writes on its own. Later edits stay live for another SAVE. Before writing, a
  * fresh listing of the pack picks the slot: one of this project's two files, or a
  * slot the listing shows empty. With no confirmed project (no Program Change from
  * the Rhythm since connecting) nothing is saved or loaded and the session's values
@@ -50,7 +51,40 @@ static int ks_saving(void){
     return direct.job==DR_KNOB_LIST || direct.job==DR_KNOB_WRITE ||
         (bp_ks.verify && (direct.job==DR_KNOB_READ || bp_ks.retry));
 }
-static int ks_row_set(unsigned k){return (bp_session_knobs[k][BP_SESSION_CORE_BYTES-1]&128u)!=0;}
+/* The read parser never uses its row scratch while verifying a backup.
+   Reuse that scratch for page indices while a frozen SAVE is pending;
+   rowpos is then tagged with its high bit (normal parse positions are 0..19).
+   This preserves the fixed 8 KiB pool reserve and avoids a static row copy. */
+#define KS_SNAPSHOT_BYTES (BP_NAMES*BP_SESSION_BYTES)
+#define KS_SNAPSHOT_PAGE (TRACK_BLOCK*2u)
+#define KS_SNAPSHOT_PAGES ((KS_SNAPSHOT_BYTES+KS_SNAPSHOT_PAGE-1u)/KS_SNAPSHOT_PAGE)
+_Static_assert(KS_SNAPSHOT_PAGES*2u<=sizeof bp_ks.row,"snapshot indices fit read scratch");
+static unsigned ks_snapshot_pages(void){return bp_ks.rowpos&128u?bp_ks.rowpos&127u:0u;}
+static unsigned ks_snapshot_page(unsigned i){return bp_ks.row[i*2u]|(unsigned)bp_ks.row[i*2u+1u]<<8;}
+static void bp_store_drop_snapshot(void){
+    if(!(bp_ks.rowpos&128u))return;
+    while(ks_snapshot_pages()){bp_ks.rowpos--;hp_give(ks_snapshot_page(ks_snapshot_pages()));}
+    bp_ks.rowpos=0;
+}
+static int ks_capture_snapshot(void){
+    bp_store_drop_snapshot();
+    bp_ks.rowpos=128u;
+    const uint8_t *rows=(const uint8_t *)bp_session_knobs;
+    for(unsigned i=0;i<KS_SNAPSHOT_PAGES;i++){
+        unsigned page=hp_lease();
+        if(page==HP_NONE){bp_store_drop_snapshot();return 0;}
+        bp_ks.row[i*2u]=(uint8_t)page;bp_ks.row[i*2u+1u]=(uint8_t)(page>>8);
+        bp_ks.rowpos++;
+        unsigned remain=KS_SNAPSHOT_BYTES-i*KS_SNAPSHOT_PAGE;
+        memcpy(track_pcm[page],rows+i*KS_SNAPSHOT_PAGE,remain<KS_SNAPSHOT_PAGE?remain:KS_SNAPSHOT_PAGE);
+    }
+    return 1;
+}
+static uint8_t ks_snapshot_byte(unsigned k,unsigned b){
+    unsigned pos=k*BP_SESSION_BYTES+b,i=pos/KS_SNAPSHOT_PAGE;
+    return i<ks_snapshot_pages()?((const uint8_t *)track_pcm[ks_snapshot_page(i)])[pos%KS_SNAPSHOT_PAGE]:0;
+}
+static int ks_row_set(unsigned k){return (ks_snapshot_byte(k,BP_SESSION_CORE_BYTES-1)&128u)!=0;}
 
 /* ---- listing: "NN_CB Knobs PP-GGGG.wav" for the loaded project ---- */
 static void bp_store_name(unsigned id,const uint8_t *s,unsigned len){
@@ -90,6 +124,7 @@ static void ks_stop_save(void);
 /* A pending SAVE owns only its listing/backup read or unopened write. Do
    not fall back to another backup or keep a queued write after Start/clock. */
 static void ks_unverified(void){
+    bp_store_drop_snapshot();
     bp_ks.verify=bp_ks.retry=0;
     direct_end();direct.quiet=plat_ms()+250;
     direct_status("Knob SAVE not verified");cb_dirty=1;
@@ -101,7 +136,7 @@ static int bp_store_settings_pending(void){
 static void bp_store_settings_done(void){
     if(!ks_same_project()){
         if(bp_ks.verify==KS_CONFIRM)ks_unverified();
-        else {direct_end();direct.quiet=plat_ms()+250;direct_status("Reload the Rhythm project to save");}
+        else {bp_store_drop_snapshot();direct_end();direct.quiet=plat_ms()+250;direct_status("Reload the Rhythm project to save");}
         return;
     }
     if(lib_playing()){ks_stop_save();return;}
@@ -111,7 +146,7 @@ static void bp_store_settings_done(void){
 }
 static void ks_stop_save(void){
     if(bp_ks.verify==KS_CONFIRM){ks_unverified();return;}
-    bp_ks.verify=bp_ks.retry=0;
+    bp_store_drop_snapshot();bp_ks.verify=bp_ks.retry=0;
     if(direct.job==DR_KNOB_LIST || direct.job==DR_KNOB_READ || direct.job==DR_KNOB_WRITE)direct_end();
     direct.quiet=plat_ms()+250;
     direct_status("Stop the Rhythm to save knobs");cb_dirty=1;
@@ -131,13 +166,14 @@ static void bp_store_cancel_recall(void){
     memset(bp_session_knobs,0,sizeof bp_session_knobs);
 }
 static void ks_start_read(unsigned which){
-    bp_ks.tried=(uint8_t)which;bp_ks.bad=0;bp_ks.rowpos=0;bp_ks.rows=0;bp_ks.size=0;bp_ks.readgen=0;
+    bp_ks.tried=(uint8_t)which;bp_ks.bad=0;if(!ks_snapshot_pages())bp_ks.rowpos=0;bp_ks.rows=0;bp_ks.size=0;bp_ks.readgen=0;
     if(!bp_ks.verify)memset(bp_session_knobs,0,sizeof bp_session_knobs);
     direct_begin(DR_KNOB_READ);
 }
 /* PRESETS found the pack's presets. Load this project's knobs if they aren't loaded
  * yet: 1 if a read started (bp_ready follows it), 0 to go on as before. */
 static int bp_store_names_done(void){
+    if(ks_snapshot_pages()){bp_store_drop_snapshot();bp_ks.verify=bp_ks.retry=0;}
     if(!direct.known_project){
         if(bp_ks.loaded==2){
             /* Do not reuse the previous project, pack or link's knobs while
@@ -194,7 +230,7 @@ static int bp_store_read_done(void){
         /* The footer was checked by direct-rhythm: preserve this copy, write the other. */
         bp_ks.verify=0;
         if(ks_same_project())ks_start_write(bp_ks.slot[1u-bp_ks.tried]);
-        else {direct_end();direct_status("Project changed - knobs not saved");}
+        else {bp_store_drop_snapshot();direct_end();direct_status("Project changed - knobs not saved");}
         return 1;
     }
     direct_end();
@@ -239,7 +275,7 @@ static uint8_t ks_file_byte(unsigned pos){
         unsigned r=(q-8)/KS_ROW,o=(q-8)%KS_ROW,k=ks_nth_row(r);
         if(k>=BP_NAMES)return 0;
         if(o<2)return ks_le(ks_hash(k),o);
-        return bp_session_knobs[k][o-2];
+        return ks_snapshot_byte(k,o-2);
     }
     pos-=44+p+(p&1u);
     if(pos<4)return (uint8_t)"data"[pos];
@@ -314,6 +350,7 @@ static void ks_start_write(unsigned target){
     direct_begin(DR_KNOB_LIST);
 }
 static void ks_open_write(void){
+    if(ks_snapshot_pages()!=KS_SNAPSHOT_PAGES){direct_fail("Knob snapshot lost - not saved");return;}
     bp_ks.rows=0;
     for(unsigned k=0;k<BP_NAMES;k++)bp_ks.rows+=ks_row_set(k);
     bp_ks.phase=KS_BEGIN;bp_ks.cache_r=bp_ks.cache_k=0;
@@ -327,7 +364,7 @@ static void bp_store_list_done(void){
         direct_status("Verifying saved knobs");ks_start_read(0);return;
     }
     direct_end();
-    if(!ks_same_project()){direct_status("Project changed - knobs not saved");return;}
+    if(!ks_same_project()){bp_store_drop_snapshot();direct_status("Project changed - knobs not saved");return;}
     if(lib_playing()){ks_stop_save();return;}
     if(bp_ks.slot[1]!=KS_NONE){
         bp_ks.verify=1;bp_ks.tried=0;bp_ks.retry=1;
@@ -335,7 +372,7 @@ static void bp_store_list_done(void){
     }
     for(unsigned id=0;id<128;id++)
         if(!(direct.seen[id/8]&(1u<<(id%8)))){ks_start_write(id);return;}
-    direct_status("No free slot: knobs not saved");direct.quiet=plat_ms()+250;
+    bp_store_drop_snapshot();direct_status("No free slot: knobs not saved");direct.quiet=plat_ms()+250;
 }
 static void bp_store_reply(const uint8_t *h,unsigned n){
     if(h[7]==5){direct_fail("Rhythm refused save");return;}
@@ -360,7 +397,7 @@ static void bp_store_reply(const uint8_t *h,unsigned n){
         bp_ks.phase=KS_STREAM;break;
     case KS_BLOCK:
         if(!ks_crc_msg()){direct_fail("USB busy - knobs not saved");return;}
-        bp_ks.phase=KS_CRC;break;
+        bp_store_drop_snapshot();bp_ks.phase=KS_CRC;break;
     case KS_CRC:
         if(!ks_rename()){direct_fail("USB busy - knobs not saved");return;}
         bp_ks.phase=KS_NAME;break;
@@ -386,6 +423,11 @@ static int bp_store_clock_gate(void){
 }
 /* Each frame: stream the data block as room allows, or start a pending read. */
 static void bp_store_poll(void){
+    if(ks_snapshot_pages() && direct.job!=DR_KNOB_LIST && direct.job!=DR_KNOB_WRITE &&
+       !(bp_ks.verify && (direct.job==DR_KNOB_READ || (direct.job==DR_IDLE && bp_ks.retry)))){
+        bp_store_drop_snapshot();bp_ks.verify=bp_ks.retry=0;
+        direct_status("Knob SAVE cancelled");cb_dirty=1;
+    }
     if(bp_ks.verify==KS_CONFIRM && direct.job!=DR_KNOB_LIST && direct.job!=DR_KNOB_READ){
         /* A different direct job retired the confirmation. Do not claim
            success or end that other job, and never queue another write. */
@@ -418,7 +460,7 @@ static void bp_store_poll(void){
         }
         bp_ks.retry=0;
         if(!ks_same_project()){
-            bp_ks.verify=0;return;
+            bp_store_drop_snapshot();bp_ks.verify=0;return;
         }
         ks_start_read(bp_ks.tried);
     }
@@ -426,19 +468,20 @@ static void bp_store_poll(void){
 static void bp_store_failed(enum direct_job job){
     if(bp_ks.verify==KS_CONFIRM){ks_unverified();return;}
     if(job==DR_KNOB_READ){
-        if(bp_ks.loaded==2)return;  /* project changed; old read cannot become ready */
+        if(bp_ks.loaded==2){bp_store_drop_snapshot();return;}  /* old read cannot become ready */
         if(bp_ks.verify){
             if(ks_same_project() && !bp_ks.tried){bp_ks.tried=1;bp_ks.retry=1;return;}
-            bp_ks.verify=0;
+            bp_store_drop_snapshot();bp_ks.verify=0;
             direct_status(ks_same_project()?"No readable backup: knobs not saved":"Project changed - knobs not saved");
             return;
         }
+        bp_store_drop_snapshot();
         /* The newest didn't read: try the other once, else start from the defaults. */
         memset(bp_session_knobs,0,sizeof bp_session_knobs);
         if(!bp_ks.tried && bp_ks.slot[1]!=KS_NONE){bp_ks.tried=1;bp_ks.retry=1;return;}
         direct.bp_ready=1;
         direct_status("Knob file unreadable: defaults");
-    }
+    }else bp_store_drop_snapshot();
 }
 /* SAVE on the Buddy Play page. */
 static void bp_store_save(void){
@@ -448,6 +491,7 @@ static void bp_store_save(void){
     }
     if(direct.job!=DR_IDLE || direct.quiet || bp_ks.retry){direct_status("Rhythm busy - try again");return;}
     if(lib_playing()){direct_status("Stop the Rhythm to save knobs");return;}
+    if(!ks_capture_snapshot()){direct_status("Track RAM full - knobs not saved");return;}
     bp_ks.verify=0;bp_ks.phase=KS_SAVE_SETTINGS;
     direct_status("Checking Rhythm for SAVE");
     direct_begin(DR_KNOB_LIST);

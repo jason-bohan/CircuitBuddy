@@ -1,5 +1,6 @@
 """Test Buddy Play knob saves directly on a writable synthetic test hub."""
 import io
+import struct
 import sys
 import tempfile
 import unittest
@@ -167,6 +168,116 @@ class BuddyPlayKnobHub(unittest.TestCase):
                 self.assertEqual(c.card.writes,[])
                 self.assertEqual(c.card.samples,before)
                 self.assertFalse(c.card.session)
+                c.close()
+
+    def test_knob_save_freezes_gesture_before_backup_fallback(self):
+        c=self.rig()
+        for _ in range(2):
+            c.fm1_tap("SAVE");c.pump(4000)
+        self.assertEqual(len(c.card.written),2)
+        newest=c.card.written[-1][0]
+        older=c.card.written[0][0]
+        before=c.card.samples[older]
+        c.fm1_turn("K1",-3);c.pump(100)
+        frozen=c.fm1_value("bp_focus_value")
+        pages=c.fm1_value("track_pages_used")
+        answer=c.card.answer
+        damaged=[]
+        def bad_newest(msg):
+            if msg[:8]==FILES+[1] and msg[18]==newest and msg[19]==2 and not damaged:
+                damaged.append(True)
+                c.card.bad_crc.add((5,7,newest))
+                replies=answer(msg)
+                c.card.bad_crc.discard((5,7,newest))
+                return replies
+            return answer(msg)
+        c.card.answer=bad_newest
+        c.fm1_tap("SAVE")
+        for _ in range(200):
+            c.pump(10)
+            if damaged and c.fm1_value("direct_job")==0:break
+        self.assertTrue(damaged)
+        self.assertEqual(c.fm1_value("direct_job"),0)
+        self.assertEqual(len(c.card.written),2)
+        self.assertGreater(c.fm1_value("track_pages_used"),pages)
+        # The failed CRC leaves a short quiet window before fallback.
+        c.fm1_turn("K1",-5);c.pump(20)
+        edited=c.fm1_value("bp_focus_value")
+        self.assertLess(edited,frozen)
+        c.card.answer=answer
+        c.pump(5500)
+        self.assertEqual(len(c.card.written),3)
+        self.assertEqual(c.card.samples[older],before)
+        self.assertEqual(c.card.samples[newest][1][54]&127,frozen)
+        self.assertEqual(c.fm1_value("bp_focus_value"),edited)
+        self.assertEqual(c.fm1_value("track_pages_used"),pages)
+        # A separate SAVE may publish the later edit.
+        c.fm1_tap("SAVE");c.pump(5000)
+        self.assertEqual(len(c.card.written),4)
+        self.assertEqual(c.card.samples[c.card.written[-1][0]][1][54]&127,edited)
+        self.assertEqual(c.fm1_value("track_pages_used"),pages)
+
+    def test_knob_save_copies_rows_crossing_every_snapshot_page(self):
+        # Each listed index crosses a 256-byte lease boundary; the final
+        # preset exercises the partly occupied last page as well.
+        names=("Electric Current","Blunt","Fluted Tape","Bent Bell","Fallow","Canvas","Frostlight")
+        expected=[]
+        for i,name in enumerate(names):
+            h=2166136261
+            for ch in name.lower().encode():
+                h=((h^ch)*16777619)&0xffffffff
+            row=bytearray((j*11+i*7)&255 for j in range(17))
+            row[15]|=128
+            row[16]=i%3
+            expected.append(struct.pack("<H",(h>>16)^(h&65535))+row)
+        payload=b"CBK1"+bytes([1,len(expected)])+struct.pack("<H",1)+b"".join(expected)
+        fmt=struct.pack("<HHIIHH",1,1,48000,96000,2,16)
+        body=(b"WAVEfmt "+struct.pack("<I",16)+fmt+b"cbks"+struct.pack("<I",len(payload))
+              +payload+bytes(len(payload)&1)+b"data"+struct.pack("<I",4800)+bytes(4800))
+        data=b"RIFF"+struct.pack("<I",len(body))+body
+        c=self.rig(saved=("02_CB Knobs 06-0001.wav",data),edit=False)
+        pages=c.fm1_value("track_pages_used")
+        c.fm1_tap("SAVE");c.pump(5000)
+        self.assertEqual(len(c.card.written),1)
+        slot,_,verified=c.card.written[-1]
+        self.assertTrue(verified)
+        new=c.card.samples[slot][1]
+        self.assertEqual(new[:50]+new[52:],data[:50]+data[52:])
+        self.assertEqual(new[50:52],b"\x02\x00")
+        self.assertEqual(c.fm1_value("track_pages_used"),pages)
+
+    def test_knob_snapshot_released_on_unplug_and_settings_timeout(self):
+        for interrupt in ("unplug","timeout","clock","project"):
+            with self.subTest(interrupt=interrupt):
+                c=self.rig()
+                pages=c.fm1_value("track_pages_used")
+                before=dict(c.card.samples)
+                answer=c.card.answer
+                held=[]
+                def delay(msg,answer=answer,c=c,held=held):
+                    if msg==[240,0,32,41,1,99,73,247] and not held:
+                        result=answer(msg)
+                        held.extend(c.rhythm.receive(msg) if result is None else result)
+                        return []
+                    return answer(msg)
+                c.card.answer=delay
+                c.fm1_tap("SAVE");c.pump(100)
+                self.assertTrue(held)
+                self.assertGreater(c.fm1_value("track_pages_used"),pages)
+                c.card.answer=answer
+                if interrupt=="unplug":
+                    c.fm1_cmd("usbh unplug",lambda t:t.startswith(("ok","fail")))
+                elif interrupt=="clock":
+                    c._hub_in([0xfa]);c._hub_in([0xfc])
+                elif interrupt=="project":
+                    c._hub_in([0xcf,6])
+                c.pump(4500 if interrupt=="timeout" else 300)
+                self.assertEqual(c.fm1_value("track_pages_used"),0 if interrupt=="unplug" else pages)
+                if interrupt!="unplug":
+                    for packet in held:c._hub_in(packet)
+                    c.pump(300)
+                self.assertEqual(c.card.writes,[])
+                self.assertEqual(c.card.samples,before)
                 c.close()
 
     def test_knob_save_rechecks_pack_after_readable_backup(self):
@@ -556,6 +667,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
     def check_stall(self, budget):
         c = self.rig()
         original = dict(c.card.samples)
+        pages = c.fm1_value("track_pages_used")
         cutoff = [m[2] for _, way, m in c.hub_log
                   if way == "F->R" and len(m) == 3 and m[0] & 0xF0 == 0xB0 and m[1] == 27][-1]
         deliver = c._hub_out
@@ -573,12 +685,14 @@ class BuddyPlayKnobHub(unittest.TestCase):
         c.fm1_tap("SAVE")
         c.pump(700)
         self.assertEqual(c.fm1_value("direct_job"), 11)
+        self.assertGreater(c.fm1_value("track_pages_used"), pages)
         self.assertEqual(bool(c._hub_sysex), budget > 0)
         c.pump(2500)
         c._hub_in(FILES + [4] + [0]*8 + [5, 7, 2, 0xF7])
         c.pump(2500)
         self.assertEqual(c.fm1_value("direct_connected"), 1)
         self.assertEqual(c.fm1_value("direct_job"), 0)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages)
         self.assertEqual(c.card.written, [])
         self.assertFalse(any(m[:8] == FILES + [7] for _, way, m in c.hub_log[start:] if way == "F->R"))
         self.room(c, -1)
@@ -588,6 +702,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
         c.fm1_tap("SAVE")
         c.pump(4000)
         self.assertEqual(self.verify(c, original), cutoff)
+        self.assertEqual(c.fm1_value("track_pages_used"), pages)
 
 
 if __name__ == "__main__":
