@@ -216,17 +216,19 @@ class SongManagerColdReopen(test_hub_song_open.HubSongOpen):
         mark = self.status_mark()
         self.rhythm_save()
         self.assertEqual(self.statuses(mark)[-1], "Parts saved to Rhythm")
-        self.assertEqual(c.card.written, [(0, "00_CB Parts 06-0002.wav", True)])
-        self.assertEqual(self.parts_names(8), ["00_CB Parts 06-0002.wav", "02_CB Parts 06-0001.wav"],
+        # Slot 0 is free but every track of the native project points at it,
+        # so the Parts guard (#1162) skips it: the new generation lands in 1.
+        self.assertEqual(c.card.written, [(1, "01_CB Parts 06-0002.wav", True)])
+        self.assertEqual(self.parts_names(8), ["01_CB Parts 06-0002.wav", "02_CB Parts 06-0001.wav"],
                          "new generation beside the previous one")
         self.assertEqual(self.parts_names(7), ["02_CB Parts 06-0001.wav"], "Pack A untouched")
         self.no_pc_or_transport(wire)
 
         self.power_cycle()
         c = self.c
-        for pack, reads, notes, depth in ((8, [(5, 8, 0), (5, 8, 3)], 9, 91),
+        for pack, reads, notes, depth in ((8, [(5, 8, 1), (5, 8, 3)], 9, 91),
                                           (7, [(5, 7, 2), (5, 7, 3)], 2, 40),
-                                          (8, [(5, 8, 0), (5, 8, 3)], 9, 91)):
+                                          (8, [(5, 8, 1), (5, 8, 3)], 9, 91)):
             with self.subTest(pack=pack):
                 wire = len(c.hub_log)
                 before, mark = self.open_by_name(pack)
@@ -285,9 +287,9 @@ class SongManagerColdReopen(test_hub_song_open.HubSongOpen):
         self.add_part_note(); self.rhythm_save()
         self.power_cycle()
         c = self.c
-        c.card.bad_crc.add((5, 8, 0))
+        c.card.bad_crc.add((5, 8, 1))
         before, mark = self.open_by_name(8)
-        self.assertEqual(c.card.reads[before:], [(5, 8, 0), (5, 8, 2), (5, 8, 3)])
+        self.assertEqual(c.card.reads[before:], [(5, 8, 1), (5, 8, 2), (5, 8, 3)])
         log = self.statuses(mark)
         self.assertIn("Read failed checksum", log)
         self.assert_opened(log)

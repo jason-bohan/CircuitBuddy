@@ -8,7 +8,7 @@ One combined run on the compiled FM-1 host as the hub, with the shipped Buddy Gr
 
 | Case | What happens | Expected evidence |
 | --- | --- | --- |
-| Save, then cold reopen by name | Cold Open B, add a note, Rhythm Save, power the FM-1 off, then Open B → A → B by name | Open reads only B's parts and take and writes nothing. SAVE writes one new generation beside B's previous one and leaves Pack A alone. After the power cycle each Open reads that pack's newest generation: B 9 notes, A 2 notes. No Program Change or transport is sent |
+| Save, then cold reopen by name | Cold Open B, add a note, Rhythm Save, power the FM-1 off, then Open B → A → B by name | Open reads only B's parts and take and writes nothing. SAVE writes one new generation beside B's previous one, skips the free slot the native project points at (the #1162 guard), and leaves Pack A alone. After the power cycle each Open reads that pack's newest generation: B 9 notes, A 2 notes. No Program Change or transport is sent |
 | Interrupted SAVE (data stream) | Power lost while the parts file streams | Nothing new is listed, the FM-1 never says **Parts saved to Rhythm**, and cold Open B gets the previous revision (8 notes) |
 | Interrupted SAVE (before rename) | Power lost after the CRC, before the rename commits | Same as above |
 | Unreadable new revision | The new generation is listed but fails its read checksum | Open shows **Read failed checksum**, loads the previous generation and its take |
