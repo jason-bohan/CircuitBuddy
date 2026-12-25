@@ -19,19 +19,20 @@ static const uint8_t bp_roots[BP_ZONES]={48,60,72};
 static const uint8_t bp_layers[BP_NAMES][BP_LAYERS]={{255,255},{255,255},{255,255}};
 static uint8_t bp_rr_turn;
 static struct {
-    unsigned connected,quiet,job,have_pack;
+    unsigned connected,quiet,job,have_pack,known_project;
     uint8_t bp_choice,bp_slot,bp_ready,bp_shown,bp_mask,bp_prepared,bp_auto,bp_found[BP_NAMES],channels[8];
     uint8_t explicit_stop;
     uint32_t bp_last,bp_pads;
     int8_t bp_pad_octave,bp_out_turn,bp_turn[16];
     uint8_t bp_pad_vel[25];
-} direct={.have_pack=1,.channels={0,1,2,3,4,5,6,7}};
+} direct={.have_pack=1,.known_project=1,.channels={0,1,2,3,4,5,6,7}};
 
 /* The real direct-Rhythm/knob-file code supplies these transport signals.
    Keep this lightweight input/voice harness faithful to that interface. */
 static struct { uint8_t retry,verify; } bp_ks;
-static int rhythm_playing;
+static int rhythm_playing,knob_saving;
 static int lib_playing(void){return rhythm_playing;}
+static int ks_saving(void){return knob_saving;}
 
 static unsigned cb_page=CB_BUDDY_PLAY,cb_dirty,cb_octave=2;
 static uint8_t cb_velocity[27];
@@ -209,6 +210,18 @@ int main(void){
     assert(direct.job==DR_IDLE && bp_ks.retry==2);
     bp_ks.retry=0;poll(1);
     assert(direct.job==DR_PLAY_SETTINGS);
+
+    /* An active deliberate SAVE may delay the track heartbeat. A parked
+       verified route does not permit note-ons or a replacement lookup;
+       without a fresh heartbeat at completion its readiness retires. */
+    direct.job=DR_IDLE;direct.bp_auto=0;direct.known_project=1;
+    direct.bp_ready=2;direct.bp_mask=bp_mask=15;direct.bp_last=now;
+    bp_previous=bp_pending=0;knob_saving=1;room=64;
+    capture_notes=1;note_count=0;now+=1600;
+    bp_input(1,1u<<7,1);
+    assert(direct.bp_ready==2 && direct.job==DR_IDLE && note_count==0);
+    knob_saving=0;bp_input(0,0,1);
+    assert(direct.bp_ready==0 && note_count==0);
 
     return 0;
 }

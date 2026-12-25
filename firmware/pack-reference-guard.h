@@ -12,6 +12,11 @@ _Static_assert(sizeof(struct pack_ref_guard)<=TRACK_BLOCK*2,"pack reference guar
 static uint16_t prg_page=HP_NONE;
 static struct pack_ref_guard *prg(void){return prg_page==HP_NONE?0:(struct pack_ref_guard *)track_pcm[prg_page];}
 static unsigned prg_owner(void){struct pack_ref_guard *g=prg();return g?g->owner:PRG_NONE;}
+static int prg_available(unsigned owner,unsigned slot){
+    struct pack_ref_guard *g=prg();
+    return g && g->owner==owner && g->stage==PRG_SEALED && slot<128 &&
+        !(g->refs[slot/8]&(1u<<(slot%8)));
+}
 static unsigned prg_pack(void){struct pack_ref_guard *g=prg();return g?g->pack:255;}
 static void prg_release(unsigned owner){
     struct pack_ref_guard *g=prg();

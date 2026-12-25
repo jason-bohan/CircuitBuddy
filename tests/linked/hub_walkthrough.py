@@ -337,7 +337,7 @@ STEPS = [
          expect={"bp_focus_value": 124}),
     dict(id="bp-knob-save", group="Buddy Play", scene="buddy-play",
          do="FM-1: press SAVE (the preset's knobs go to a file on the card).",
-         act=fm1_tap("SAVE") + [("wait", 2500)], expect={"card_writes": 1, "knob_slot0": 2, "knob_gen0": 1}),
+         act=fm1_tap("SAVE") + [("wait", 7000)], expect={"card_writes": 1, "knob_slot0": 2, "knob_gen0": 1}),
     dict(id="bp-rhythm-keys", group="Buddy Play", scene="buddy-play",
          do="Rhythm: tap Note (the pads become a keyboard), play pad 25.",
          act=rhythm_tap(NOTE) + pad(24, 300), rsound=True),
