@@ -3,11 +3,15 @@ import struct
 import sys
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host
 from hub_walkthrough import CARD
+from rhythm_card import project, wav
+from test_hub_parts_format_compat import part_file
+from test_hub_resample_sequence import many_notes_file
 
 RACK = 88          # 8 entries of 11 bytes (firmware/hub-parts-file.h)
 ENTRY = 11
@@ -42,6 +46,126 @@ class HubRackSave(unittest.TestCase):
 
     def rack(self, c):
         return [c.fm1_value(f"hub_rack_{i}") for i in range(RACK)]
+
+    @staticmethod
+    def pack_files(pack):
+        # Existing format fixtures: distinct part records and patches, a WAV of
+        # silence only, and identical reserved names/slots in both packs.
+        source = part_file(2, 1) if pack == 7 else many_notes_file()
+        n = struct.unpack_from("<I", source, 40)[0]
+        body = bytearray(source[44:44+n])
+        if body[5] & 8:
+            rack = bytearray(body[-RACK:]); del body[-RACK:]
+        else:
+            rack = bytearray(RACK)
+        body[5] |= 8 | 32
+        rack[ENTRY:ENTRY+4] = bytes([2, 32, 1, 70])
+        rack[2*ENTRY] = 3  # Track 3 Resample
+        rack[3*ENTRY:3*ENTRY+5] = bytes([6, 1, 40 if pack == 7 else 91, 0, 48])
+        take = wav([0] * (480 if pack == 7 else 960), 48000)
+        refs = bytes([4]) + len(take).to_bytes(3, "little") + struct.pack("<I", zlib.crc32(take)) + bytes(40)
+        body += rack + refs
+        wave = source[8:40] + struct.pack("<I", len(body)) + body + bytes(len(body)&1) + source[44+n+(n&1):]
+        return {2: ("02_CB Parts 06-0001.wav", b"RIFF" + struct.pack("<I", len(wave)) + wave),
+                3: ("03_CB Take 01.wav", take)}
+
+    def select_pack(self, c, pack, files, observe=True):
+        c.rhythm.pack = c.card.pack = pack
+        c.card.projects = {5: ("Same title", project("Same title", [0]*8))}
+        c.card.samples = dict(files)
+        if observe:
+            reply, = c.rhythm.receive([0xF0, 0, 0x20, 0x29, 1, 0x63, 0x49, 0xF7])
+            c._hub_in(reply); c.pump(200)
+
+    @staticmethod
+    def focus_resample(c):
+        c.rhythm_tap(8); c.rhythm_tap(2); c.pump(4000)
+
+    def test_pack_discovered_during_parts_settings_does_not_open_unknown_project(self):
+        c = self.chain()
+        self.select_pack(c, 7, self.pack_files(7))
+        # A's slot notice is still current while the hardware is switched to B.
+        # Discover the pack change when the pending recall queries settings.
+        c._hub_in([0xcf, 5]); c.pump(100)
+        self.select_pack(c, 8, self.pack_files(8), observe=False)
+        start = len(c.hub_log)
+        self.focus_resample(c)
+        self.assertEqual(c.fm1_value("direct_project"), 0)
+        opens = [m for _, way, m in c.hub_log[start:] if way == "F->R" and m[:8] == [240,0,32,41,1,99,3,64]]
+        self.assertEqual(opens, [], "a changed pack invalidates A before any file session")
+        self.assertEqual(c.card.reads, [])
+        self.assertEqual(c.card.writes, [])
+        # A new applied notice, including the same slot, may now recall B.
+        c._hub_in([0xcf, 5]); c.pump(100)
+        self.focus_resample(c)
+        self.assertIn((5, 8, 2), c.card.reads)
+        self.assertIn((5, 8, 3), c.card.reads)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 8)
+
+    def test_same_title_and_slot_recall_exact_pack_parts_and_take(self):
+        c = self.chain()
+        for pack in (7, 8, 7):
+            with self.subTest(pack=pack):
+                self.select_pack(c, pack, self.pack_files(pack))
+                start = len(c.card.reads)
+                c._hub_in([0xcf, 5]); c.pump(100)
+                self.focus_resample(c)
+                self.assertEqual(c.card.reads[start:], [(5, pack, 2), (5, pack, 3)])
+                self.assertEqual(c.fm1_value("track_kind3"), 3)
+                self.assertEqual(c.fm1_value("track_kind4"), 6)
+                self.assertEqual(c.fm1_value("hub_rack_35"), 40 if pack == 7 else 91)
+                self.assertEqual(c.fm1_value("hub_part_notes"), 2 if pack == 7 else 8)
+                self.assertEqual(c.fm1_value("take_frames"), 221 if pack == 7 else 441)
+                self.assertEqual(c.fm1_value("take_pcm_hash"), 0)
+                self.assertEqual(c.fm1_value("take_playing"), 0)
+                self.assertEqual(c.card.writes, [])
+        # A new link still needs an applied notice. Then recall A from its own bytes.
+        c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail"))); c.pump(150)
+        c.fm1_cmd("usbh plug Circuit_Rhythm", lambda t: t.startswith(("ok", "fail"))); c.pump(400)
+        self.assertEqual(c.fm1_value("direct_project"), 0)
+        start = len(c.card.reads)
+        c._hub_in([0xcf, 5]); c.pump(100)
+        self.focus_resample(c)
+        self.assertEqual(c.card.reads[start:], [(5, 7, 2), (5, 7, 3)])
+        self.assertEqual(c.fm1_value("hub_part_notes"), 2)
+        self.assertEqual(c.fm1_value("take_frames"), 221)
+        self.assertEqual(c.card.writes, [])
+
+    def test_cold_pack_recall_uses_real_grid_applied_beacon(self):
+        c = Chain(self.host, {}, pack=8, card=CARD, hub=True, hub_project=False)
+        self.addCleanup(c.close)
+        self.select_pack(c, 8, self.pack_files(8), observe=False)
+        c.pump(1500)
+        self.assertEqual(c.fm1_value("direct_project"), 0)
+        c.rhythm.apply_project(5); c.pump(1200)
+        self.assertIn([0xaf, 67, 5|64], [m for _, way, m in c.hub_log if way == "R->F"])
+        self.assertEqual(c.fm1_value("direct_project"), 6)
+        self.focus_resample(c)
+        self.assertEqual(c.card.reads, [(5, 8, 2), (5, 8, 3)])
+        self.assertEqual(c.fm1_value("hub_rack_35"), 91)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 8)
+        self.assertEqual(c.fm1_value("take_frames"), 441)
+        self.assertEqual(c.fm1_value("take_playing"), 0)
+        self.assertEqual(c.card.writes, [])
+
+    def test_missing_or_corrupt_parts_and_changed_take_do_not_inherit_other_pack(self):
+        for damage in ("missing", "corrupt", "take_changed"):
+            with self.subTest(damage=damage):
+                c = self.chain()
+                self.select_pack(c, 7, self.pack_files(7))
+                c._hub_in([0xcf, 5]); c.pump(100); self.focus_resample(c)
+                self.assertEqual(c.fm1_value("hub_part_notes"), 2)
+                self.assertGreater(c.fm1_value("take_frames"), 0)
+                files = self.pack_files(8)
+                if damage == "missing": del files[2]
+                if damage == "corrupt": files[2] = files[2][0], b"invalid"
+                if damage == "take_changed": files[3] = files[3][0], self.pack_files(7)[3][1]
+                self.select_pack(c, 8, files)
+                c._hub_in([0xcf, 5]); c.pump(100); self.focus_resample(c)
+                self.assertEqual(c.fm1_value("take_frames"), 0)
+                self.assertEqual(c.fm1_value("hub_part_notes"), 8 if damage == "take_changed" else 0)
+                self.assertEqual(c.fm1_value("track_kind4"), 6 if damage == "take_changed" else 0)
+                self.assertEqual(c.card.writes, [])
 
     def test_rack_comes_back_with_the_project(self):
         c = self.chain()

@@ -448,7 +448,7 @@ static int hpf_read_done(void){
         direct_status("Parts saved to Rhythm");cb_dirty=1;return 1;
     }
     struct hp_dir *d=hp_table(0);
-    if(!f || f->rd_bad || !f->rd_parts || f->rd_rec!=2u*f->rd_parts+!!(f->rd_flags&HPF_BASS) || f->readgen!=f->gen[f->tried] ||
+    if(!f || !hpf_same_project(f) || direct.parts_parked || f->rd_bad || !f->rd_parts || f->rd_rec!=2u*f->rd_parts+!!(f->rd_flags&HPF_BASS) || f->readgen!=f->gen[f->tried] ||
        ((f->rd_flags&2u) && f->rd_hdr!=9) ||
        ((f->rd_flags&8u) && (f->rd_rk!=HPF_RACK || !hpf_rack_valid(f->rd_rack))) ||
        !hpf_refs_valid(f) || 44u+f->rd_size>direct.declared)return 0;
@@ -644,6 +644,10 @@ static void hpf_list_done(void){
         direct_begin(DR_PART_READ);return;
     }
     if(f->phase==HPF_LOAD_LIST){
+        if(!hpf_same_project(f) || direct.parts_parked){
+            f->load_pending=0;f->phase=HPF_IDLE;hpf_release();
+            direct.quiet=plat_ms()+250;direct_status("Project unknown - reload to recall parts");return;
+        }
         if(lib_playing()){hpf_pause_recall(f);return;}
         direct.quiet=plat_ms()+250;
         if(f->slot[0]==HPF_NONE){f->phase=HPF_IDLE;hpf_release();return;}   /* nothing saved yet */
@@ -673,7 +677,16 @@ static void hpf_settings_done(void){
     }
     if(!f || (f->phase!=HPF_LOAD_SETTINGS && f->phase!=HPF_SAVE_SETTINGS)){direct_end();return;}
     if(f->phase==HPF_SAVE_SETTINGS && lib_playing()){hpf_stop_save();return;}
-    if(f->phase==HPF_LOAD_SETTINGS && lib_playing()){hpf_pause_recall(f);return;}
+    if(f->phase==HPF_LOAD_SETTINGS){
+        /* The settings reply can reveal a new pack and invalidate the old
+           applied slot before this callback. Never open that pack's file
+           service until a new applied notice; first discovery is allowed. */
+        if(!direct.known_project || direct.parts_parked || f->project!=direct.project){
+            direct_fail("Project unknown - reload to recall parts");return;
+        }
+        if(lib_playing()){hpf_pause_recall(f);return;}
+        f->pack=direct.pack;  /* bind the listing and read to this observation */
+    }
     if(f->phase==HPF_SAVE_SETTINGS && !hpf_same_project(f)){
         direct_fail("Project changed - parts not saved");return;
     }
@@ -779,7 +792,13 @@ static void hpf_poll(void){
         return;
     }
     f->defer_notice=0;
-    if(f->load_pending==2){f->load_pending=0;hpf_start_read(f,f->tried);return;}
+    if(f->load_pending==2){
+        f->load_pending=0;
+        if(!hpf_same_project(f) || direct.parts_parked){
+            f->phase=HPF_IDLE;hpf_release();direct_status("Project unknown - reload to recall parts");return;
+        }
+        hpf_start_read(f,f->tried);return;
+    }
     f->load_pending=0;
     f->phase=HPF_LOAD_SETTINGS;f->pack=direct.pack;f->project=(uint8_t)direct.project;
     direct_begin(DR_PART_SETTINGS);
