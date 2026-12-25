@@ -9,7 +9,7 @@ import {fileURLToPath} from "node:url";
 import {isDeepStrictEqual as same} from "node:util";
 import {SONG_FEATURES,validateSongManifest} from "../web/song-manifest.js";
 import {decodeSongManifest} from "../web/song-publication.js";
-import {observeSongFiles} from "../web/song-file-evidence.js";
+import {deriveSongDependencyDraft,observeSongFiles} from "../web/song-file-evidence.js";
 import {verifyRetainedSongSnapshot} from "../web/song-save-transaction.js";
 
 const MAX_FILE=16*1024*1024,MAX_ARCHIVE=2*1024*1024;
@@ -127,6 +127,19 @@ export async function observeRetainedSong(expected,destination){
     observedScope:"retained-snapshot",observed};
   if(verifyRetainedSongSnapshot(manifest,receipt).state!=="retained-verified")fail("Retained file bytes do not match expected revision.");
   return receipt;
+}
+// The draft is a read-only preparation step. It cannot be installed or
+// retained as a complete song, and the proposed binding is owner input.
+export async function draftCopiedSong(identity,pack){
+  const source=copySource(pack);
+  return deriveSongDependencyDraft(identity,{binding:identity?.binding,
+    inventory:source.inventory,readFile:source.readFile,
+    stillCurrent:()=>{
+      try{
+        const now=copySource(pack);
+        return now.root===source.root&&same(now.inventory,source.inventory);
+      }catch{return false;}
+    }});
 }
 export async function retainCopiedSong(expected,pack,destination){
   const manifest=validateSongManifest(expected);requireComplete(manifest);
@@ -273,7 +286,11 @@ export function observeCopiedGridFx(expected,pack){
 }
 async function main(){
   const [command,...args]=process.argv.slice(2);
-  if(command==="retain-copy"&&args.length===3){
+  if(command==="draft-copy"&&args.length===2){
+    const [pack,identityPath]=args;
+    const identity=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(readRegular(identityPath,1024*1024)));
+    console.log(JSON.stringify(await draftCopiedSong(identity,pack)));
+  }else if(command==="retain-copy"&&args.length===3){
     const [pack,manifestPath,dest]=args,expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
     const receipt=await retainCopiedSong(expected,pack,dest);
     console.log(JSON.stringify(verifyRetainedSongSnapshot(expected,receipt)));
@@ -287,7 +304,8 @@ async function main(){
   }else if(command==="gridfx-evidence"&&args.length===2){
     const [pack,manifestPath]=args,expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
     console.log(JSON.stringify(observeCopiedGridFx(expected,pack)));
-  }else fail("Usage: node tools/song_snapshot.mjs retain-copy <LOCAL-COPIED-pack> <expected-manifest.json> <new-local-folder>\n"+
+  }else fail("Usage: node tools/song_snapshot.mjs draft-copy <LOCAL-COPIED-pack> <proposed-identity.json>\n"+
+    "       node tools/song_snapshot.mjs retain-copy <LOCAL-COPIED-pack> <expected-manifest.json> <new-local-folder>\n"+
     "       node tools/song_snapshot.mjs verify <expected-manifest.json> <snapshot-folder>\n"+
     "       node tools/song_snapshot.mjs export-recovery <expected-manifest.json> <snapshot-folder> <new-local-folder>\n"+
     "       node tools/song_snapshot.mjs gridfx-evidence <LOCAL-COPIED-pack> <expected-manifest.json>");
