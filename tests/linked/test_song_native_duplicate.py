@@ -11,6 +11,7 @@ from this file.
 import shutil
 import sys
 import unittest
+from zlib import crc32
 from pathlib import Path
 from unittest.mock import patch
 
@@ -133,6 +134,89 @@ class SongNativeDuplicate(songs.HubSongBrowser):
         self.assertEqual(c.card.samples[slots[0]][1], original[2][1])
         self.assertEqual(c.card.samples[slots[1]][1], original[4][1])
         self.assertTrue(all(c.card.samples[k] == v for k, v in original.items()), "source files kept")
+
+
+    def open_copy_title(self):
+        c = self.c
+        c.fm1_tap("SAVE"); c.pump(200)
+        c.fm1_turn("K4", -1); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_test_title_edit"), 0, "still awaiting copy confirmation")
+        c.fm1_tap("SEL"); c.pump(8500)
+        self.assertEqual(c.fm1_value("songs_test_copy_result"), 1)
+        self.assertEqual(len(c.card.written), 2)
+        c.fm1_turn("K4", -1); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_test_title_edit"), 1)
+
+    def test_name_duplicate_without_reopening_browser(self):
+        c = self.c
+        source = bytearray(project("Source", [0]*8))
+        source[8:12] = (1).to_bytes(4, "little")
+        source[pattern_offset(0,0)+3*8+2] = 0
+        c.card.samples[110] = ("110_CB Title 06-0001.wav", self.title_wave(7,5,"Original",source))
+        rows, files = self.arm_duplicate(buddy=True)
+        self.assertEqual(source, files[5])
+        self.owner_saves(rows, files, bytes(files[5]))
+        self.open_copy_title()
+        before = dict(c.card.samples)
+        c.fm1_tap("SEL"); c.fm1_tap("HOME"); c.pump(150)
+        self.assertEqual(c.card.samples, before)
+        c.fm1_turn("K4", -1); c.pump(100)
+        c.fm1_tap("SAVE"); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_test_title_edit"), 1, "empty name")
+        c.fm1_tap("SEL"); c.fm1_tap("SAVE"); c.pump(7000)
+        self.assertEqual(len(c.card.written), 3, c.hub_log_text(10))
+        self.assertTrue(all(c.card.samples[k] == v for k,v in before.items()))
+        slot, name, ok = c.card.written[-1]
+        self.assertTrue(ok)
+        self.assertIn("CB Title 02-0001.wav", name)
+        raw = c.card.samples[slot][1]
+        self.assertEqual(raw[49:52], bytes([7,1,1]))
+        self.assertEqual(raw[56:57], b"A")
+        self.assertIn((5,7,slot), c.card.reads)
+        self.assertEqual(c.fm1_value("songs_test_title_state"), 0, "writer result replaces preflight")
+        c.fm1_tap("SEQ"); c.pump(200)
+        self.open_songs()
+        c.fm1_turn("K2", 1); c.pump(7000)
+        self.assertEqual(c.fm1_value("songs_total"), 2)
+        self.assertEqual(c.fm1_value("songs_project"), 1)
+        self.assertEqual(c.fm1_value("songs_name_hash"), songs.title_hash("A"))
+        c.fm1_turn("SELECT", 1); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_project"), 5)
+        self.assertEqual(c.fm1_value("songs_name_hash"), songs.title_hash("Original"))
+
+    def test_name_save_as_binds_changed_destination(self):
+        c = self.c
+        _, files = self.copy_fixture()
+        self.open_copy_title()
+        c.fm1_tap("SEL"); c.fm1_tap("SAVE"); c.pump(7000)
+        self.assertEqual(len(c.card.written), 3)
+        slot, name, ok = c.card.written[-1]
+        self.assertIn("CB Title 02-0001.wav", name)
+        self.assertTrue(ok)
+        self.assertNotEqual(crc32(files[1]), crc32(files[5]))
+        self.assertEqual(c.card.samples[slot][1][52:56], crc32(files[1]).to_bytes(4,"little"))
+
+    def test_name_copy_does_not_replace_intervening_title(self):
+        c = self.c
+        _, files = self.copy_fixture()
+        self.open_copy_title()
+        c.card.samples[110] = ("110_CB Title 02-0001.wav", self.title_wave(7,1,"Other",files[1]))
+        before = dict(c.card.samples)
+        c.fm1_tap("SEL"); c.fm1_tap("SAVE"); c.pump(7000)
+        self.assertEqual(c.fm1_value("songs_test_copy_result"), 3)
+        self.assertEqual(c.card.samples, before)
+        self.assertEqual(len(c.card.written), 2)
+
+    def test_name_copy_refuses_replaced_destination(self):
+        c = self.c
+        _, files = self.copy_fixture()
+        self.open_copy_title()
+        before = dict(c.card.samples)
+        files[1][pattern_offset(0,0)+2] ^= 1
+        c.fm1_tap("SEL"); c.fm1_tap("SAVE"); c.pump(7000)
+        self.assertEqual(c.fm1_value("songs_test_title_state"), 3)
+        self.assertEqual(c.card.samples, before)
+        self.assertEqual(len(c.card.written), 2)
 
 
 # Only the tests written here run from this file.

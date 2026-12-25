@@ -129,6 +129,24 @@ a pack/project, reads PCM audio, writes or restores anything.
    only. It cannot select a destination, perform Save As or Duplicate,
    or verify a whole-song save.
 
+### Name a new Save As or Duplicate copy
+
+After **Buddy parts + knobs copied**, turn **K4 left** at **Name copy**.
+The editor shows the destination pack and slot. It starts empty even when
+the original project has a title. Enter a new name with **SELECT** and
+**SEL**, or press **EDIT Draft** to use a confirmed Rhythm keyboard draft.
+
+**HOME** cancels naming and keeps the completed copy. **SAVE Write title**
+checks both native files again and looks for a free PCM slot that no saved
+project references. If a title appeared in the meantime, the FM-1 refuses
+to overwrite it. The title requires its own free slot in addition to the
+two used by the Parts and Knobs files.
+
+Wait for **Song title saved**, press **SEQ** to exit, then reopen Songs
+and turn **K2 right** to find the new title. If naming fails, inspect the
+destination from the native list before trying again. The completed Buddy
+copy remains separate from the title write.
+
 ### Rename a saved title
 
 1. Stop the Rhythm. Open **HOME + SEQ** on the FM-1 and turn **K2 right**
