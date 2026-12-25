@@ -1391,6 +1391,71 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.card.projects[5][1], native)
         self.assertEqual(c.fm1_value("songs_test_copy_result"), 1)
 
+    def stale_title_fixture(self):
+        c = self.c
+        native = self.title_fixture()
+        c.fm1_turn("K4", -1); c.pump(100)
+        c.fm1_tap("SEL"); c.fm1_tap("SAVE"); c.pump(4500)
+        self.assertEqual(c.fm1_value("songs_test_copy_result"), 1)
+        original = dict(c.card.samples)
+        c.fm1_tap("HOME"); c.pump(100)
+        changed = bytearray(native)
+        changed[pattern_offset(0,0)+3*8+2] ^= 1
+        c.card.projects[5] = ("Native", bytes(changed))
+        c.rhythm.apply_project(5); c._hub_in([0xcf, 5]); c.pump(1200)
+        c._hub_in([0xfc]); c.pump(100)
+        self.open_songs()
+        c.fm1_turn("K2", 1); c.pump(4000)
+        self.assertEqual(c.fm1_value("songs_total"), 0)
+        c.fm1_turn("K2", -1); c.pump(1500)
+        c.fm1_tap("SEL"); c.fm1_tap("EDIT"); c.pump(3000)
+        self.assertEqual(c.fm1_value("songs_test_detail_title_hash"), title_hash("Native"))
+        c.fm1_turn("K4", -1); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_test_title_edit"), 1)
+        return original, changed
+
+    def test_title_rebind_refuses_changed_previous_record(self):
+        c = self.c
+        original, _ = self.stale_title_fixture()
+        slot = next(k for k,v in original.items() if "CB Title 06-0001.wav" in v[0])
+        name, raw = original[slot]
+        changed = bytearray(raw)
+        changed[56] ^= 1
+        c.card.samples[slot] = (name, bytes(changed))
+        before = list(c.card.writes)
+        c.fm1_tap("SAVE"); c.pump(5000)
+        self.assertEqual(c.fm1_value("songs_test_copy_result"), 3)
+        self.assertEqual(list(c.card.writes), before)
+        self.assertEqual(set(c.card.samples), set(original))
+
+    def test_title_rebind_after_pattern_save_requires_confirmation(self):
+        c = self.c
+        original, changed = self.stale_title_fixture()
+        c.fm1_tap("HOME"); c.pump(100)
+        self.assertEqual(c.card.samples, original)
+        c.fm1_turn("K4", -1); c.pump(100)
+        c.fm1_tap("SAVE"); c.pump(5000)
+        self.assertEqual(c.fm1_value("songs_test_copy_result"), 1)
+        self.assertTrue(all(c.card.samples[k]==v for k,v in original.items()))
+        [(name, raw)] = [v for k,v in c.card.samples.items() if k not in original]
+        self.assertIn("CB Title 06-0002.wav", name)
+        self.assertEqual(raw[52:56], crc32(changed).to_bytes(4,"little"))
+        self.assertEqual(raw[56:57], b"A")
+        fresh = Chain(self.host, {}, card=CARD, hub=True)
+        self.addCleanup(fresh.close)
+        fresh.card.samples = dict(c.card.samples)
+        fresh.card.projects = dict(c.card.projects)
+        fresh.pump(1500); fresh.rhythm.apply_project(5); fresh._hub_in([0xcf,5]); fresh.pump(1200)
+        fresh._hub_in([0xfc]); fresh.pump(100)
+        self.c = fresh
+        self.open_songs()
+        fresh.fm1_turn("K2", 1); fresh.pump(4000)
+        self.assertEqual(fresh.fm1_value("songs_total"), 1)
+        self.assertEqual(fresh.fm1_value("songs_name_hash"), title_hash("A"))
+        fresh.fm1_tap("SEL"); fresh.fm1_tap("EDIT"); fresh.pump(3000)
+        self.assertEqual(fresh.fm1_value("songs_test_title_state"), 2)
+        self.assertFalse(fresh.card.writes)
+
     def test_native_title_saved_explicitly_and_cold_read(self):
         c = self.c
         native = self.title_fixture()

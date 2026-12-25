@@ -9,8 +9,9 @@ page/pad to use on the Rhythm; it does not send Program Change or open the
 project, write to the card, change transport or play a sample.
 
 For songs named on the FM-1, select **Include verified Buddy titles (slower)**
-before scanning. The optional scan locates each project's single canonical
-CB Title WAV, validates the complete silent CBN1 record (including UTF-8
+before scanning. The optional scan checks for one filename per generation
+from 0001 through the latest. It reads only the latest CB Title WAV,
+validates its complete silent CBN1 or CBN2 record (including UTF-8
 title, record CRC, pack and project), and compares its bound CRC to the
 actual saved RUSE v1 file read from that same location. The title appears
 only for matching bytes; search matches both the Buddy title and native
@@ -19,7 +20,9 @@ says the Buddy title is unverified. No-title projects retain their native
 name. The extra scan reads only title WAVs and associated saved native files,
 not the actual playable audio; transport failures or files exceeding the
 bounded read sizes refuse the optional scan. Uncheck the option for the
-faster native directory scan.
+faster native directory scan. After a pattern change, [confirm the title
+on the FM-1](SONG_BROWSER.md#keep-the-name-after-editing-a-saved-pattern)
+and rescan. The bridge never attaches a previous title by slot alone.
 
 The scan is deliberately opt-in. Each directory request uses the existing
 serialized Rhythm file service, the observed Stop interval and the exact

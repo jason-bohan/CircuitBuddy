@@ -19,6 +19,7 @@ static struct {
     uint8_t src_id[2],src_count[2],dst_id[2],dst_count[2];
     uint16_t src_gen[2],dst_gen[2],cursor;
     struct sc_file file[2];
+    struct st_history titles;
     uint8_t refs[HPF_REFS];
     /* Keep the sealed native directory observation even after reusing refs
        for the source take records. A new listing is required before each
@@ -90,6 +91,7 @@ static void sc_begin(const uint8_t *excluded,const uint8_t *project_crc,unsigned
     sc_status(SC_SETTINGS,"Checking Buddy copy pack");direct_begin(DR_PART_SETTINGS);
 }
 static void sc_list_reset(void){
+    memset(&sc.titles,0,sizeof sc.titles);
     for(unsigned i=0;i<2;i++){
         sc.src_id[i]=sc.dst_id[i]=255;
         sc.src_count[i]=sc.dst_count[i]=0;
@@ -111,7 +113,13 @@ static unsigned st_locator(unsigned id,const uint8_t *s,unsigned len,unsigned pr
     if(i && i<len && s[i]=='_'){bad=i>3 || prefix!=id;s+=i+1;len-=i+1;}
     if(len<11 || !sc_ci(s,"CB Title ",9) || !sc_digit(s[9]) || !sc_digit(s[10]) ||
        (s[9]-'0')*10u+s[10]-'0'!=project+1u)return 0;
-    return !bad && len==20 && sc_ci(s+11,"-0001.wav",9)?1u:2u;
+    if(bad || len!=20 || s[11]!='-' || !sc_ci(s+16,".wav",4))return 255;
+    unsigned gen=0;
+    for(i=12;i<16;i++){
+        if(!sc_digit(s[i]))return 255;
+        gen=gen*10u+s[i]-'0';
+    }
+    return gen && gen<=128?gen:255;
 }
 /* Projects with existing reserved state are not clean Save As targets.
  * Count even a malformed member of a known family; its body need not be
@@ -134,7 +142,10 @@ static unsigned sc_archive_project(const uint8_t *s,unsigned len,int include_pai
 static void sc_name(unsigned id,const uint8_t *s,unsigned len){
     if(sc.title){
         unsigned match=st_locator(id,s,len,sc.dest);
-        if(match){sc.dst_count[0]++;sc.dst_id[0]=(uint8_t)id;if(match!=1)sc.bad=1;}
+        if(match){
+            st_add(&sc.titles,id,match);
+            if(match+1==sc.file[0].gen && id!=sc.file[0].source)sc.bad=1;
+        }
         return;
     }
     if(sc_archive_project(s,len,0)==sc.dest+1u){sc.bad=1;return;}
@@ -193,18 +204,22 @@ static void sc_start_write(void){
 static void sc_list_done(void){
     if(sc.title){
         unsigned slot=sc.file[0].target;
-        if(sc.bad || !sc_binding()){sc_fail();return;}
+        unsigned expected=sc.file[0].gen-(sc.stage!=SC_VERIFY_LIST);
+        if(sc.bad || !sc_binding() || !st_complete(&sc.titles) || sc.titles.latest!=expected){sc_fail();return;}
         if(sc.stage==SC_LIST){
-            if(sc.dst_count[0]){sc_fail();return;}
             for(slot=0;slot<128 && ((direct.seen[slot/8]|sc.refs[slot/8])&(1u<<(slot%8)));slot++){}
             if(slot>=128){sc_fail();return;}
             sc.file[0].target=(uint8_t)slot;
+            if(sc.file[0].gen>1){
+                sc_status(SC_SOURCE,"Checking previous title");
+                direct_begin(DR_PART_READ);return;
+            }
             sc.stage=SC_PREWRITE_SETTINGS;direct_begin(DR_PART_SETTINGS);return;
         }
-        if(sc.stage==SC_PREWRITE_LIST && !sc.dst_count[0] && !(direct.seen[slot/8]&(1u<<(slot%8)))){
+        if(sc.stage==SC_PREWRITE_LIST && !(direct.seen[slot/8]&(1u<<(slot%8)))){
             sc.stage=SC_OPEN_SETTINGS;direct_begin(DR_PART_SETTINGS);return;
         }
-        if(sc.stage==SC_VERIFY_LIST && sc.dst_count[0]==1 && sc.dst_id[0]==slot){
+        if(sc.stage==SC_VERIFY_LIST && sc.titles.slot==slot){
             sc_status(SC_READBACK,"Verifying saved title");direct_begin(DR_PART_READ);return;
         }
         sc_fail();return;
@@ -295,6 +310,7 @@ static uint32_t sc_ref_size(void){
     return r[1]|(uint32_t)r[2]<<8|(uint32_t)r[3]<<16;
 }
 static int sc_read_size_valid(uint32_t n){
+    if(sc.title && sc.stage==SC_SOURCE)return n==ST_SIZE;
     if(sc.stage==SC_SOURCE)return n>=52 && n<=(sc.which?8192u:65535u);
     if(sc.stage==SC_TAKE)return n==sc_ref_size();
     return sc.stage==SC_READBACK && n==sc.file[sc.which].size;
@@ -326,6 +342,11 @@ static uint8_t sc_stream_byte(unsigned pos){
 }
 static void sc_read_byte(unsigned pos,uint8_t b){
     if(sc.bad)return;
+    if(sc.title && sc.stage==SC_SOURCE){
+        const struct st_record *records=(const struct st_record *)track_pcm[sc.file[0].head];
+        if(b!=st_byte(&records[1],pos))sc.bad=1;
+        return;
+    }
     if(sc.stage==SC_SOURCE){
         if(!sc_append(&sc.file[sc.which],pos,b)){sc.bad=1;return;}
         if(!sc.which)hpf_parse_byte(hpf(0),pos,b);
@@ -373,6 +394,10 @@ static void sc_take_next(void){
 }
 static int sc_read_done(void){
     if(sc.bad || !sc_binding() || sc.cancelled){sc_fail();return 1;}
+    if(sc.title && sc.stage==SC_SOURCE){
+        if(direct.declared!=ST_SIZE){sc_fail();return 1;}
+        sc.stage=SC_PREWRITE_SETTINGS;direct_begin(DR_PART_SETTINGS);return 1;
+    }
     if(sc.stage==SC_SOURCE){
         struct sc_file *v=&sc.file[sc.which];
         v->size=(uint16_t)direct.declared;v->crc=~direct.crc;
@@ -405,7 +430,10 @@ static int sc_copy_title(void){return sc_active() && sc.title;}
 /* The caller froze a title and exact native CRC after inspection. No occupied
  * marker is replaced. All write stages share the existing copy lease. */
 static int sc_title_start(unsigned pack,unsigned project,const uint8_t *crc,const uint8_t *refs,
-                          const uint8_t *project_crc,unsigned count,const char *name,unsigned n){
+                          const uint8_t *project_crc,unsigned count,const struct st_observer *draft,const struct st_history *prior){
+    const char *name=draft->title;
+    unsigned n=0;while(n<sizeof draft->title && name[n])n++;
+    if(!st_complete(prior) || prior->latest>=128)return 0;
     if(sc_active() || !pack || project>=64 || !song_name_valid(name,n,1))return 0;
     memset(&sc,0,sizeof sc);sc.title=1;sc.pack=(uint8_t)pack;sc.dest=(uint8_t)project;
     for(unsigned i=0;i<2;i++)sc.file[i].head=sc.file[i].tail=HP_NONE;
@@ -418,8 +446,12 @@ static int sc_title_start(unsigned pack,unsigned project,const uint8_t *crc,cons
     sc.file[0].head=sc.file[0].tail=p;
     /* The single record page does not use sc's linked-page prefix. Release
        it specially; the byte generator keeps the other 4.8 KiB silent. */
-    struct st_record *r=(struct st_record *)track_pcm[p];st_init(r,pack,project,crc,name,n);
-    sc.file[0].gen=1;sc.file[0].size=ST_SIZE;
+    _Static_assert(2*sizeof(struct st_record)<=TRACK_BLOCK*2,"both title records fit one page");
+    struct st_record *r=(struct st_record *)track_pcm[p];
+    if(prior->latest)r[1]=draft->record;
+    sc.file[0].source=prior->slot;
+    st_init(r,pack,project,crc,name,n,prior->latest+1u);
+    sc.file[0].gen=prior->latest+1u;sc.file[0].size=ST_SIZE;
     memcpy(sc.refs,refs,16);  /* do not fill a missing native sample reference */
     memcpy(sc.project_crc,project_crc,4);sc.project_count=(uint8_t)count;
     uint32_t sum=~0u;for(unsigned i=0;i<ST_SIZE;i++)sum=cb_crc32_byte(sum,st_byte(r,i));
