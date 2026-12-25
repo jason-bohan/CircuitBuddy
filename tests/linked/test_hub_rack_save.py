@@ -226,6 +226,75 @@ writeFileSync(path,encodeSongManifest(manifest));
             self.assertFalse(c.card.writes)
             self.assertEqual((pack/"Sessions"/"05_Same title.ncs").read_bytes(),native)
 
+    def test_recovered_previous_revision_reopens_old_and_current_song(self):
+        root=Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as folder:
+            local=Path(folder);pack=local/"copied";out=local/"recovery";snapshot=local/"retained"
+            (pack/"Sessions").mkdir(parents=True);(pack/"PCM").mkdir()
+            native=bytearray(project("Same title",[3]+[0]*7))
+            native[8:12]=(1).to_bytes(4,"little")
+            native_path=pack/"Sessions"/"05_Same title.ncs"
+            native_path.write_bytes(native)
+            old_files=self.pack_files(7)
+            old_files[0]=("00_Drum.wav",wav([0]*480,48000))
+            for name,body in old_files.values():(pack/"PCM"/name).write_bytes(body)
+            expected=local/"old.json";current=local/"current.json";proposal=local/"proposal.json"
+            proposal.write_text(json.dumps({"songId":"22222222-2222-4222-8222-222222222222",
+                                            "name":"Previous","projectSlot":9}))
+            make_manifest="""
+import {draftCopiedSong} from './tools/song_snapshot.mjs';
+import {encodeSongManifest} from './web/song-publication.js';
+import {writeFileSync} from 'node:fs';
+const [pack,path,revision]=process.argv.slice(1);
+const identity={songId:'11111111-1111-4111-8111-111111111111',revision:Number(revision),name:'Same title',
+  binding:{libraryId:'fixture',packId:'fixture-pack',packSlot:6,projectSlot:6}};
+const {manifest}=await draftCopiedSong(identity,pack);
+for(const feature of Object.values(manifest.features))if(feature.state==='unsupported')feature.state='absent';
+manifest.features.engineAssignments.state='present';
+writeFileSync(path,encodeSongManifest(manifest));
+"""
+            def cli(*args):
+                return subprocess.run(["node",str(root/"tools/song_snapshot.mjs"),*map(str,args)],
+                                      cwd=root,check=True,capture_output=True)
+            subprocess.run(["node","--input-type=module","-e",make_manifest,str(pack),str(expected),"1"],
+                           cwd=root,check=True,capture_output=True)
+            cli("retain-copy",pack,expected,snapshot)
+            current_files=self.pack_files(8)
+            current_files[0]=("00_Drum.wav",wav([1]*480,48000))
+            for name,body in current_files.values():(pack/"PCM"/name).write_bytes(body)
+            changed=bytearray(native);changed[20]^=1;native_path.write_bytes(changed)
+            subprocess.run(["node","--input-type=module","-e",make_manifest,str(pack),str(current),"2"],
+                           cwd=root,check=True,capture_output=True)
+            report=json.loads(cli("recover-previous-copy",pack,current,expected,snapshot,proposal,out).stdout)
+            self.assertEqual(report["state"],"previous-version-copy-verified")
+            old=report["candidate"]
+            parts=next(f["locator"]["slot"] for f in old["files"] if f["kind"]=="cbpt")
+            take=next(f["locator"]["slot"] for f in old["files"] if f["kind"]=="take")
+            sample=next(f["locator"]["slot"] for f in old["files"] if f["kind"]=="sample")
+            self.assertNotEqual(sample,0)
+            c=Chain(self.host,{},pack=7,hub=True,hub_project=False)
+            self.addCleanup(c.close)
+            c.card.projects={int(p.name.split("_",1)[0]):(p.stem.split("_",1)[1],p.read_bytes())
+                             for p in (out/"Sessions").glob("*.ncs")}
+            c.card.samples={int(p.name.split("_",1)[0]):(p.name,p.read_bytes()) for p in (out/"PCM").glob("*.wav")}
+            self.assertEqual(c.card.samples[sample][1],old_files[0][1])
+            self.assertEqual(c.card.samples[0],current_files[0])
+            c.pump(1500)
+            for slot,archive,audio,depth,notes,frames in ((5,2,3,91,8,441),(8,parts,take,40,2,221),(5,2,3,91,8,441)):
+                before=len(c.card.reads)
+                c.rhythm.apply_project(slot);c.pump(1200)
+                self.assertEqual(c.fm1_value("direct_project"),slot+1)
+                self.focus_resample(c)
+                self.assertEqual(c.card.reads[before:],[(5,7,archive),(5,7,audio)])
+                self.assertEqual(c.fm1_value("hub_rack_35"),depth)
+                self.assertEqual(c.fm1_value("hub_part_notes"),notes)
+                self.assertEqual(c.fm1_value("take_frames"),frames)
+                self.assertEqual(c.fm1_value("take_playing"),0)
+            self.assertFalse(c.card.writes)
+            self.assertEqual(native_path.read_bytes(),changed)
+            self.assertEqual((pack/"PCM"/"03_CB Take 01.wav").read_bytes(),current_files[3][1])
+            cli("verify",expected,snapshot)
+
     def test_cold_pack_recall_uses_real_grid_applied_beacon(self):
         c = Chain(self.host, {}, pack=8, card=CARD, hub=True, hub_project=False)
         self.addCleanup(c.close)

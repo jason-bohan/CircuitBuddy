@@ -141,6 +141,43 @@ hardware Grid FX precedence, live identity or crash-atomic card writes.
 A compiled-hub test boots the resulting files and recalls the original,
 duplicate and unrelated third song with distinct rack, notes and audio.
 
+## Recover a previous version beside the current song
+
+Use an independently retained older snapshot **and** independently expected
+current manifest of the same song ID and identical binding in a local copied
+pack. The current revision must be strictly newer. Choose a new proposed UUID,
+title and empty project slot as in Save As. No original song or snapshot is
+overwritten:
+
+```sh
+node tools/song_snapshot.mjs recover-previous-copy "/path/to/local/copied-pack" "/path/to/current-manifest.json" "/path/to/previous-manifest.json" "/path/to/retained-snapshot" "/path/to/new-identity.json" "/path/to/new-local-pack-copy"
+```
+
+The command verifies the retained archive and current dependencies before
+creating any output. It clones the entire supplied current pack, retains its
+unrelated files and Grid FX bank unchanged, then adds a separate recovered
+project with the older native bytes and independent take, Parts and Knobs
+slots. A retained ordinary sample can stay shared only when its exact name,
+slot and contents match the current pack. Missing or changed samples get
+new free PCM slots; the old native base and active Sample Flip references
+and Parts take references are relocated to the recovered audio. Unknown
+native fields and dormant step bytes are not edited. The output is reread
+against both manifests and the complete old/new tree byte evidence; the
+snapshot is independently reverified. An occupied or orphan destination,
+wrong song/revision/binding, corrupt snapshot, stale current, unsafe tree
+or insufficient slots fails closed.
+
+A success receipt is `previous-version-copy-verified`, with
+`recoveredFrom` recording the retained song ID, revision and snapshot ID,
+and a separate proposed candidate identity at revision 1. Current remains
+unchanged; the candidate is an **unpublished offline copy**, not a
+rollback of the live song or a native SAVE receipt. The snapshot has no
+pack-wide FX bank, so the current pack's separate bank is deliberately
+retained; old hardware FX behavior cannot be inferred. Never use the
+physical card or install the output. The compiled hub reopens the actual
+new copy in current → previous → current order and verifies different
+rack values, notes and takes without writing.
+
 ## Separate pack-wide Grid FX evidence
 
 The Rhythm has a pack-wide `GridFx/00_GRIDFX.ncg` file in addition to Grid FX bytes embedded in a native RUSE project. The repository's [known pack layout](../tools/afterglow_pack.py) authors 112 bytes (16 pads × 7) in both locations, at RUSE v1 offset `0x2909C`. The separate file is not a v1 manifest dependency kind. It can affect other songs in the same pack, and which bank the physical Rhythm actually applies is not established.
