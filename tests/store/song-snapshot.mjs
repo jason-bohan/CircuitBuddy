@@ -543,3 +543,54 @@ test("duplicate preflight refuses occupied or orphan destination, full PCM, ambi
     }finally{rmSync(f.root,{recursive:true,force:true});}
   }
 });
+
+test("whole copied-pack Save As keeps every original file and folder plus independent song",()=>{
+  const f=duplicateFixture();try{
+    mkdirSync(join(f.pack,"GridFx"));mkdirSync(join(f.pack,"Meta","Empty"),{recursive:true});
+    writeFileSync(join(f.pack,"GridFx","00_GRIDFX.ncg"),Buffer.alloc(112,13));
+    writeFileSync(join(f.pack,"Meta","00_META.ncm"),Buffer.from([8,7,6]));
+    writeFileSync(join(f.pack,"Meta","zero.dat"),Buffer.alloc(0));
+    writeFileSync(join(f.pack,"pack-info.dat"),Buffer.from([5,4,3,2,1]));
+    writeFileSync(join(f.pack,"Sessions","11_Unrelated.ncs"),f.native);
+    writeFileSync(join(f.pcm,"17_Unrelated.wav"),f.sample);
+    const tree=(path)=>Object.fromEntries(readdirSync(path,{withFileTypes:true}).flatMap(e=>
+      e.isDirectory()?[[e.name,tree(join(path,e.name))]]:[[e.name,readFileSync(join(path,e.name))]]));
+    const before=tree(f.pack);
+    const r=run("duplicate-pack-copy",f.pack,f.expected,f.proposal,f.dest);assert.equal(r.status,0,r.stderr);
+    const report=JSON.parse(r.stdout);assert.equal(report.state,"duplicate-pack-copy-verified");
+    assert.equal(report.scope,"offline-copy-not-live");assert.equal(report.stage,"unpublished");
+    assert.deepEqual(tree(f.pack),before);
+    const after=tree(f.dest);
+    for(const [folder,contents] of Object.entries(before)){
+      if(Buffer.isBuffer(contents)){assert.deepEqual(after[folder],contents,folder);continue;}
+      for(const [name,bytes] of Object.entries(contents))assert.deepEqual(after[folder][name],bytes,folder+"/"+name);
+    }
+    assert.equal(Object.keys(after.Sessions).length,Object.keys(before.Sessions).length+1);
+    assert.equal(Object.keys(after.PCM).length,Object.keys(before.PCM).length+3);
+    assert.equal(report.addedFiles,4);
+    for(const manifest of [report.original,report.candidate]){
+      const identity=join(f.root,"cold-"+manifest.binding.projectSlot+".json");
+      writeFileSync(identity,JSON.stringify({songId:manifest.songId,revision:manifest.revision,name:manifest.name,binding:manifest.binding}));
+      const cold=run("draft-copy",f.dest,identity);assert.equal(cold.status,0,cold.stderr);
+      const exact=m=>m.files.map(({id,...file})=>file).sort((a,b)=>a.locator.name.localeCompare(b.locator.name));
+      assert.deepEqual(exact(JSON.parse(cold.stdout).manifest),exact(manifest));
+    }
+    assert.notEqual(run("duplicate-pack-copy",f.pack,f.expected,f.proposal,f.dest).status,0);
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+
+test("whole copied-pack Save As refuses unsafe unrelated paths before creating output",()=>{
+  for(const change of [
+    f=>symlinkSync(f.nativePath,join(f.pack,"outside.ncs")),
+    f=>symlinkSync(f.pcm,join(f.pack,"linked-folder"),"dir"),
+    f=>{mkdirSync(join(f.pack,"Meta"));writeFileSync(join(f.pack,"Meta","same"),"a");writeFileSync(join(f.pack,"Meta","SAME"),"b");},
+    f=>writeFileSync(join(f.pack,"unsafe?name"),"a"),
+    f=>writeFileSync(join(f.pack,"CON.txt"),"a")
+  ]){
+    const f=duplicateFixture();try{
+      change(f);
+      const r=run("duplicate-pack-copy",f.pack,f.expected,f.proposal,f.dest);
+      assert.notEqual(r.status,0,r.stdout);assert.equal(existsSync(f.dest),false);
+    }finally{rmSync(f.root,{recursive:true,force:true});}
+  }
+});

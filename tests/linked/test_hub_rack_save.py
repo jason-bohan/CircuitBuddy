@@ -134,6 +134,12 @@ class HubRackSave(unittest.TestCase):
         self.assertEqual(c.card.writes, [])
 
     def test_offline_save_as_reopens_both_exact_projects(self):
+        self.offline_save_as_recall(False)
+
+    def test_whole_pack_save_as_preserves_unrelated_song_recall(self):
+        self.offline_save_as_recall(True)
+
+    def offline_save_as_recall(self, whole_pack):
         root=Path(__file__).resolve().parents[2]
         with tempfile.TemporaryDirectory() as folder:
             local=Path(folder);pack=local/"copied";out=local/"duplicate"
@@ -143,6 +149,18 @@ class HubRackSave(unittest.TestCase):
             (pack/"Sessions"/"05_Same title.ncs").write_bytes(native)
             files=self.pack_files(7)
             files[0]=("00_Drum.wav",wav([0]*480,48000))
+            if whole_pack:
+                # A third unrelated song with a different saved rack, notes
+                # and take; its files must survive in their original slots.
+                third=bytearray(native);third[16:26]=b"Third song"
+                (pack/"Sessions"/"11_Third song.ncs").write_bytes(third)
+                third_files=self.pack_files(8)
+                third_parts=bytearray(third_files[2][1])
+                third_parts[44+struct.unpack_from("<I",third_parts,40)[0]-48]=21
+                files[19]=("19_CB Parts 12-0001.wav",bytes(third_parts))
+                files[20]=("20_CB Take 03.wav",third_files[3][1])
+                (pack/"GridFx").mkdir()
+                (pack/"GridFx"/"00_GRIDFX.ncg").write_bytes(bytes([13])*112)
             for name,body in files.values():(pack/"PCM"/name).write_bytes(body)
             expected=local/"expected.json";proposal=local/"proposal.json"
             proposal.write_text(json.dumps({"songId":"22222222-2222-4222-8222-222222222222",
@@ -161,10 +179,11 @@ writeFileSync(path,encodeSongManifest(manifest));
 """
             subprocess.run(["node","--input-type=module","-e",make_manifest,str(pack),str(expected)],
                            cwd=root,check=True,capture_output=True)
-            result=subprocess.run(["node",str(root/"tools/song_snapshot.mjs"),"duplicate-copy",str(pack),
+            command="duplicate-pack-copy" if whole_pack else "duplicate-copy"
+            result=subprocess.run(["node",str(root/"tools/song_snapshot.mjs"),command,str(pack),
                                    str(expected),str(proposal),str(out)],cwd=root,check=True,capture_output=True)
             report=json.loads(result.stdout)
-            self.assertEqual(report["state"],"duplicate-copy-verified")
+            self.assertEqual(report["state"],command+"-verified")
             self.assertEqual(report["stage"],"unpublished")
             copied=report["candidate"]
             parts=next(f["locator"]["slot"] for f in copied["files"] if f["kind"]=="cbpt")
@@ -179,15 +198,21 @@ writeFileSync(path,encodeSongManifest(manifest));
             c.card.samples={int(p.name.split("_",1)[0]):(p.name,p.read_bytes()) for p in (out/"PCM").glob("*.wav")}
             c.pump(1500)
             self.assertEqual(c.fm1_value("direct_project"),0)
-            for slot,archive,audio in ((5,2,3),(8,parts,take),(5,2,3)):
+            sequence=[(5,2,3,40,2,221),(8,parts,take,40,2,221)]
+            if whole_pack:
+                sequence.append((11,19,20,91,8,441))
+                self.assertEqual((out/"GridFx"/"00_GRIDFX.ncg").read_bytes(),bytes([13])*112)
+                self.assertEqual((out/"Sessions"/"11_Third song.ncs").read_bytes(),third)
+            sequence.append((5,2,3,40,2,221))
+            for slot,archive,audio,depth,notes,frames in sequence:
                 before=len(c.card.reads)
                 c.rhythm.apply_project(slot);c.pump(1200)
                 self.assertEqual(c.fm1_value("direct_project"),slot+1)
                 self.focus_resample(c)
                 self.assertEqual(c.card.reads[before:],[(5,7,archive),(5,7,audio)])
-                self.assertEqual(c.fm1_value("hub_rack_35"),40)
-                self.assertEqual(c.fm1_value("hub_part_notes"),2)
-                self.assertEqual(c.fm1_value("take_frames"),221)
+                self.assertEqual(c.fm1_value("hub_rack_35"),depth)
+                self.assertEqual(c.fm1_value("hub_part_notes"),notes)
+                self.assertEqual(c.fm1_value("take_frames"),frames)
                 self.assertEqual(c.fm1_value("take_playing"),0)
             # A change to the copy's independent take never damages A's
             # stored bytes or recall, and B refuses its stale reference.
