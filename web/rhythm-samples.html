@@ -73,12 +73,12 @@
   <p id="status" role="status">Disconnected · Connect your FM-1 and Circuit Rhythm by USB, then choose Connect FM-1 bridge or Browse on laptop.</p>
   <button type="button" id="retryConnection" hidden>Retry connection</button>
 </div>
-<details id="bridgeSongPanel" hidden><summary>Find saved songs by name</summary>
+<details id="bridgeSongPanel" hidden><summary>Find native Rhythm project names</summary>
 <p>Scan the connected Rhythm's native project titles while stopped. This is a read-only directory, not a verified whole-song Open.</p>
 <p><button id="bridgeSongScan" type="button" disabled>Scan saved titles</button>
 <button id="bridgeSongCancel" type="button" disabled>Cancel scan</button></p>
 <label>Search saved titles <input id="bridgeSongFilter" type="search" disabled></label>
-<p id="bridgeSongStatus" role="status">Stop the Rhythm, then scan saved titles.</p>
+<p id="bridgeSongStatus" role="status">Press Stop on the Rhythm so the bridge can confirm it, then scan saved titles.</p>
 <ul id="bridgeSongList" aria-label="Saved songs" style="max-height:24rem;overflow:auto;padding-left:1rem"></ul>
 <p id="bridgeSongGuide" role="status"></p>
 </details>

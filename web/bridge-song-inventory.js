@@ -2,10 +2,10 @@
 // The USB Bridge never loads or saves a project from this catalogue.
 import {rhythmDirectory,rhythmProjects} from "./rhythm-sample.js";
 const online=pair=>pair?.input?.state==="connected"&&pair?.output?.state==="connected";
-const stoppedError=()=>Error("Stop the Rhythm before scanning saved song names.");
+const stoppedError=playing=>Error(playing?"Rhythm reports playing. Press Stop before scanning native project names.":"No Stop observed on this connection. Press Stop on the Rhythm before scanning native project names.");
 
 export function bridgeSongInventory({access,canScan=()=>true,onInvalidated=()=>{}}){
-  let link=null,stop=null,epoch=0;
+  let link=null,stop=null,playing=false,epoch=0;
   function invalidate(reason){
     epoch++;
     onInvalidated(reason);
@@ -13,14 +13,19 @@ export function bridgeSongInventory({access,canScan=()=>true,onInvalidated=()=>{
   function attach(input,output){
     if(online({input,output})&&link?.input===input&&link?.output===output)return;
     link=online({input,output})?{input,output}:null;
-    stop=null;
+    stop=null;playing=false;
     invalidate("Rhythm connection changed.");
   }
   function observe(input,data){
     if(!online(link)||input!==link.input)return;
     if(data.length===1 && [250,251,252].includes(data[0])){
-      stop=data[0]===252?{}:null;
+      playing=data[0]!==252;
+      stop=playing?null:{};
       invalidate(stop?"Rhythm stopped. Scan again.":"Rhythm started. Scan again after Stop.");
+    }else if(data.length===3 && data[0]===175 && data[1]===112 && data[2]>=24 && data[2]<=31){
+      // Buddy Grid reports kit playback even if realtime MIDI is disabled.
+      // Positive evidence revokes Stop; idle kit flags, exit and F8 do not grant it.
+      if(stop||!playing){playing=true;stop=null;invalidate("Rhythm reports playing. Scan again after Stop.");}
     }else if(data.length===2 && data[0]===207){
       invalidate("Rhythm project changed. Scan again.");
     }
@@ -28,7 +33,7 @@ export function bridgeSongInventory({access,canScan=()=>true,onInvalidated=()=>{
   function cancel(){invalidate("Song scan cancelled.");}
   async function scan(){
     const pair=link,interval=stop,ticket=++epoch;
-    if(!online(pair)||!interval)throw stoppedError();
+    if(!online(pair)||!interval)throw stoppedError(playing);
     const permit=()=>ticket===epoch&&pair===link&&online(pair)&&stop===interval&&canScan();
     const check=()=>{if(!permit())throw Error("Song scan interrupted. Stop the Rhythm and scan again.");};
     const options={pair,permit,strict:true};

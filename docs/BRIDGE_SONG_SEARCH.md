@@ -1,6 +1,6 @@
 # Find native songs on the USB Bridge
 
-The USB Bridge page has a read-only **Find saved songs by name** panel when
+The USB Bridge page has a read-only **Find native Rhythm project names** panel when
 both the FM-1 and Circuit Rhythm are connected. Press Stop on the Rhythm,
 open the panel and choose **Scan saved titles**. Search by the native title,
 pack name or numeric location. Identically named projects remain separate.
@@ -12,7 +12,9 @@ The scan is deliberately opt-in. Each directory request uses the existing
 serialized Rhythm file service, the observed Stop interval and the exact
 connected ports, with strict count, slot and row validation. Cancel, closing
 the panel, Start/Continue/Stop, project change and port replacement discard
-the displayed snapshot; a late response cannot populate the replacement
+the displayed snapshot; a valid Buddy Grid playing-kit bit also revokes the
+stop interval even without realtime. Idle kit flags, view exit and idle clock do
+not grant Stop. A late response cannot populate the replacement
 view. A fresh pack directory comparison at the end rejects an observed pack
 inventory change. A refused or interrupted scan never publishes a partial
 list. Busy archive/restore work refuses the scan.

@@ -108,3 +108,34 @@ test("all 32 packs and 64 project slots retain their numeric identities",async()
     assert(fileWire(f).every(d=>[64,11,65].includes(d[0])));
   });
 });
+
+test("the kit playing bit revokes Stop even without realtime, and idle cannot re-arm the scan",async()=>{
+  await withBridge(async(f,b)=>{
+    f.emit(175,112,16); // Idle kit is not an observed Stop.
+    await assert.rejects(b.scan(),/Stop/i);
+    assert.deepEqual(fileWire(f),[]);
+    f.emit(252);f.emit(175,112,24); // Clock Tx may be off.
+    await assert.rejects(b.scan(),/playing/i);
+    assert.deepEqual(fileWire(f),[]);
+    f.emit(175,112,16);f.emit(175,112,0);
+    await assert.rejects(b.scan(),/Stop/i);
+    assert.deepEqual(fileWire(f),[]);
+    f.emit(252);f.emit(248);f.emit(175,112,16); // Idle clock is not Start.
+    assert.equal((await b.scan()).length,3);
+  });
+});
+test("a playing kit retires a held directory and only a fresh Stop can retry",async()=>{
+  await withBridge(async(f,b,changes)=>{
+    f.emit(252);f.hold();const pending=b.scan(),failure=assert.rejects(pending);
+    await settle();assert(f.held());const before=changes();
+    f.emit(175,112,24);f.release();await failure;
+    assert(changes()>before);
+    assert(!fileWire(f).some(d=>d[0]===11&&d[2]===7));
+    const wireCount=fileWire(f).length;
+    f.emit(175,112,16);
+    await assert.rejects(b.scan(),/Stop/i);
+    assert.equal(fileWire(f).length,wireCount);
+    f.emit(252);
+    assert.equal((await b.scan()).length,3);
+  });
+});
