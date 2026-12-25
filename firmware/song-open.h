@@ -18,6 +18,9 @@
 
 static struct { uint8_t pending, pack, project, diff, differs, parts; } so_open;   /* pending: 1 parts, 2 takes; diff: the What differs view; differs: items an Open anyway accepted */
 
+/* Leaving Songs, a context change or a new guide drops the open list,
+ * so it can never arm the next guide's first SEL. */
+static void so_open_forget(void){so_open.diff=0;}
 /* Everything the guide's result screen shows must be a match: the native
  * CRC and, when the optional scan ran, every PCM, archive and take. */
 static int so_guide_clean(struct song_native_deps *d,const struct sb_manual_guide *g){

@@ -169,8 +169,10 @@ static void sb_direct_fail(void){struct song_native_deps *d=sb_deps(sb());
         sb_end_read();sb_title_ctx.state=ST_BAD;sb()->phase=SB_READY;app_redraw();return;
     }
     sb_failed(d?(sb_guide(d)?11:d->check_state==1?10:9):0);}
+static void so_open_forget(void);   /* song-open.h: What differs belongs to one guide */
 static void sb_context_changed(void){
     struct sb_state *s=sb();
+    so_open_forget();
     if(!s)return;
     if(s->joined)bs_join_stop_pending();
     if(s->copy)sc_cancel();
@@ -574,6 +576,7 @@ static int sb_guide_settings_done(unsigned pack){
     g->stage=SG_NATIVE;s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();return 1;
 }
 static void sb_guide_begin(struct song_native_deps *d){
+    so_open_forget();
     struct song_pcm_scan *scan=sb_scan(d);
     /* Only a complete, all-valid, unskipped preselection scan is a
      * baseline. A partial scan must never look like whole PCM evidence. */
