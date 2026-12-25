@@ -114,6 +114,21 @@ a pack/project, reads PCM audio, writes or restores anything.
   this first adapter. Browsing itself does not modify the original rack or parts. The entry
   gesture uses the normal HOME screen.
 
+**Reuse a name typed on the Rhythm**
+
+1. Confirm the name in **HOME + SAVE** on the FM-1. This keeps a draft in
+   RAM. Stay on the same project and connection.
+2. Open **HOME + SEQ**, select the active saved project and press **EDIT**
+   to inspect it. When **K4 left Name** is available, turn K4 left.
+3. In the empty title field, press **EDIT Use RAM draft** to copy the
+   confirmed text. The caret lands at the end. EDIT leaves existing text
+   alone. You can change the copy or press **HOME** to cancel without
+   changing the RAM draft.
+4. Check the title and destination before pressing **SAVE Write title**.
+   Only this step starts the title write checks. The draft supplies text
+   only. It cannot select a destination, perform Save As or Duplicate,
+   or verify a whole-song save.
+
 Owner bench: while stopped, browse two packs containing duplicate project
 names and a pack with more than four projects. Check that K1 shows the
 actual named packs (including empty packs) and that exact location labels

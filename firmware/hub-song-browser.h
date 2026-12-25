@@ -1097,7 +1097,13 @@ static void sb_title_input(struct sb_state *s,uint32_t push,int sel,int k1,int k
     if(sel)song_name_browse(&e,1,sel);
     if(push&(1u<<B_SEQ))song_name_backspace(&e,1);
     else if(push&(1u<<B_SEL))song_name_insert_selected(&e,1);
-    else if((push&(1u<<B_SAVE)) && song_name_valid(e.text,e.length,1)){
+    else if(push&(1u<<B_EDIT)){
+        /* Copy text only. The RAM proposal carries no saved project binding. */
+        if(!e.length && song_name_valid(song_draft.text,song_draft.length,1)){
+            memcpy(e.text,song_draft.text,song_draft.length+1u);
+            e.cursor=e.length=song_draft.length;
+        }
+    }else if((push&(1u<<B_SAVE)) && song_name_valid(e.text,e.length,1)){
         sb_filter_release(s);sb_title_release(d);
         sb_title_ctx.page=hp_lease();struct st_observer *t=sb_title(d);
         if(!t){sb_title_ctx.state=ST_BAD;app_redraw();return;}
@@ -1151,7 +1157,8 @@ static void sb_filter_frame(const struct sb_state *s){
     static const char *const banks[]={"ABC","abc","123","Symbols"};
     cv_text(232-text_w(&FONT_XS,banks[e.bank]),0,&FONT_XS,banks[e.bank],P_SKY);
     cv_text(130,0,&FONT_XS,"K2 Bank",P_GRAY);
-    if(s->title_edit)cv_text(8,16,&FONT_XS,"Name saved native project",P_MINT);
+    if(s->title_edit)cv_text(8,16,&FONT_XS,
+        !e.length && song_draft.length?"EDIT Use RAM draft":"Name saved native project",P_MINT);
     else{
         cv_text(8,16,&FONT_XS,"K3 Scope",P_GRAY);
         cv_text(78,16,&FONT_XS,s->draft_all?"All packs":"This pack",P_MINT);
