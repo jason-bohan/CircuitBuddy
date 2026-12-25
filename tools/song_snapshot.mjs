@@ -313,7 +313,7 @@ function sortedTree(entries){
     return left<right?-1:left>right?1:0;
   });
 }
-export async function duplicateCopiedSong(expected,proposal,pack,destination,{wholePack=false}={}){
+export async function duplicateCopiedSong(expected,proposal,pack,destination,{wholePack=false,previous=null}={}){
   const original=validateSongManifest(expected);requireComplete(original);
   if(!proposal||Object.keys(proposal).length!==3||
      !["songId","name","projectSlot"].every(key=>Object.hasOwn(proposal,key))||
@@ -322,6 +322,18 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination,{wh
      typeof proposal.name!=="string"||! /^[A-Za-z0-9][A-Za-z0-9 _-]{0,15}$/.test(proposal.name)||
      proposal.name!==proposal.name.trim())fail("Use a distinct proposed song ID, portable 1–16 character title and project slot.");
   const root=directory(pack),output=join(directory(dirname(resolve(destination))),basename(resolve(destination)));
+  let template=original,receipt=null,snapshotRoot=null,snapshotTree=null;
+  if(previous){
+    if(!wholePack)fail("Previous version requires a whole local pack copy.");
+    template=validateSongManifest(previous.manifest);requireComplete(template);
+    if(template.songId!==original.songId||!same(template.binding,original.binding)||template.revision>=original.revision)
+      fail("Expected an older retained revision of the same bound song.");
+    snapshotRoot=directory(previous.snapshot);
+    if(inside(root,snapshotRoot)||inside(snapshotRoot,root)||inside(snapshotRoot,output)||inside(output,snapshotRoot))
+      fail("Current pack, retained snapshot and destination must be separate.");
+    snapshotTree=wholePackInventory(snapshotRoot);
+    receipt=await observeRetainedSong(template,snapshotRoot);
+  }
   const originalTree=wholePack?wholePackInventory(root):null;
   const source=duplicateInventory(pack);
   if(source.root!==root)fail("Copied-pack root changed.");
@@ -340,7 +352,13 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination,{wh
                                 row.space==="pcm"&&(orphan.test(row.name)||bridgeOrphan.test(row.name))))
     fail("Proposed project slot is occupied or has orphan archives.");
   original.files.forEach(portableSongPath);
+  template.files.forEach(portableSongPath);
   await verifyCopiedSong(original,source,current);
+  const templateSource=receipt?{readFile(locator,limit){
+    const entry=receipt.archive.entries.find(e=>same(e.file.locator,locator));
+    if(!entry)fail("Unknown retained copy locator.");
+    return readRegular(join(snapshotRoot,entry.key),limit);
+  }}:source;
   const occupied=new Set(source.inventory.filter(row=>row.space==="pcm").map(row=>row.slot));
   const reserve=()=>{
     for(let slot=0;slot<128;slot++)if(!occupied.has(slot)){occupied.add(slot);return slot;}
@@ -349,13 +367,18 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination,{wh
   const relocated=new Map(),replacements=new Map(),modified=new Map();
   // Give assigned audio an independent slot before rewriting any Parts
   // references; ordinary native samples remain shared exactly.
-  for(const file of original.files.filter(file=>file.kind==="take")){
+  for(const file of template.files.filter(file=>file.kind==="take"||(receipt&&file.kind==="sample"))){
+    // For a recovered revision, share an ordinary sample only if the
+    // current exact name, slot and entire bytes match. Changed or absent
+    // samples get a free slot; retained takes are always independent.
+    if(file.kind==="sample"&&source.inventory.some(row=>same(row,file.locator))&&
+       exactSourceBytes(templateSource,file).equals(source.readFile(file.locator,MAX_FILE)))continue;
     const slot=reserve();relocated.set(file.locator.slot,slot);
     replacements.set(file.id,{...file,locator:{space:"pcm",slot,
       name:numberPrefix(slot)+"_"+file.locator.name.slice(file.locator.name.indexOf("_")+1)}});
   }
-  for(const file of original.files.filter(file=>["cbpt","cbks","ncs"].includes(file.kind))){
-    let bytes=exactSourceBytes(source,file),locator;
+  for(const file of template.files.filter(file=>["cbpt","cbks","ncs"].includes(file.kind))){
+    let bytes=exactSourceBytes(templateSource,file),locator;
     if(file.kind==="ncs"){
       bytes=Buffer.from(relocateNativeSampleSlots(bytes,relocated));
       locator={space:"project",slot:proposal.projectSlot,name:numberPrefix(proposal.projectSlot-1)+"_"+proposal.name+".ncs"};
@@ -368,12 +391,12 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination,{wh
     replacements.set(file.id,{...file,locator,size:bytes.length,checksum:checksum(bytes,file.checksum.algorithm)});
     modified.set(file.id,bytes);
   }
-  const candidate=validateSongManifest({...original,songId:proposal.songId,name:proposal.name,revision:1,
-    binding:{...original.binding,projectSlot:proposal.projectSlot},
-    files:original.files.map(file=>replacements.get(file.id)??file)});
+  const candidate=validateSongManifest({...template,songId:proposal.songId,name:proposal.name,revision:1,
+    binding:{...template.binding,projectSlot:proposal.projectSlot},
+    files:template.files.map(file=>replacements.get(file.id)??file)});
   const rows=original.files.map(file=>({file,source:file,bytes:null})).concat(
     candidate.files.filter(file=>replacements.has(file.id)).map(file=>({file,
-      source:original.files.find(old=>old.id===file.id),bytes:modified.get(file.id)??null})));
+      source:template.files.find(old=>old.id===file.id),bytes:modified.get(file.id)??null})));
   const names=rows.map(row=>{const path=portableSongPath(row.file);return (path.folder+"/"+path.name).toLowerCase();});
   if(new Set(names).size!==names.length||!current())fail("Ambiguous or changed copy plan.");
   const newRows=rows.slice(original.files.length);
@@ -387,10 +410,11 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination,{wh
       const {folder,name}=portableSongPath(row.file);
       if(!portableComponent(name)||occupiedPaths.has((folder+"/"+name).toLowerCase()))
         fail("Duplicate name collides with copied-pack content.");
-      const bytes=row.bytes??exactSourceBytes(source,row.source);
+      const bytes=row.bytes??exactSourceBytes(templateSource,row.source);
       addedEntries.push({components:[folder,name],kind:"file",size:bytes.length,digest:checksum(bytes,"sha256").value});
     }
-    if(!current()||!same(originalTree,wholePackInventory(source.root)))fail("Copied-pack tree changed before clone.");
+    if(!current()||!same(originalTree,wholePackInventory(source.root))||
+       (receipt&&!same(snapshotTree,wholePackInventory(snapshotRoot))))fail("Copied-pack or retained tree changed before clone.");
   }
   // No source or existing destination is touched. A partially written
   // new folder cannot count as success; retry only to a new folder.
@@ -398,7 +422,7 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination,{wh
   if(wholePack)clonePackTree(source.root,output,originalTree);
   else for(const folder of ["Sessions","PCM"])mkdirSync(join(output,folder),{mode:0o700});
   for(const row of wholePack?newRows:rows){
-    const bytes=exactSourceBytes(source,row.source);
+    const bytes=exactSourceBytes(wholePack?templateSource:source,row.source);
     const {folder,name}=portableSongPath(row.file);
     writeExclusive(join(output,folder,name),row.bytes??bytes);
   }
@@ -413,7 +437,13 @@ export async function duplicateCopiedSong(expected,proposal,pack,destination,{wh
   if(wholePack&&(!same(originalTree,wholePackInventory(source.root))||
      !same(sortedTree([...originalTree,...addedEntries]),sortedTree(wholePackInventory(output)))))
     fail("Whole copied-pack tree readback mismatch.");
-  return {version:1,state:wholePack?"duplicate-pack-copy-verified":"duplicate-copy-verified",
+  if(receipt){
+    const again=await observeRetainedSong(template,snapshotRoot);
+    if(!same(receipt.archive,again.archive)||!same(snapshotTree,wholePackInventory(snapshotRoot)))
+      fail("Retained revision changed during recovery.");
+  }
+  return {version:1,state:receipt?"previous-version-copy-verified":wholePack?"duplicate-pack-copy-verified":"duplicate-copy-verified",
+    ...(receipt?{recoveredFrom:{songId:template.songId,revision:template.revision,snapshotId:receipt.archive.snapshotId}}:{}),
     scope:"offline-copy-not-live",stage:"unpublished",
     ...(wholePack?{originalTreeEntries:originalTree.length,addedFiles:addedEntries.length}:{}),
     original,candidate,originalFiles:a.files,candidateFiles:b.files};
@@ -507,6 +537,12 @@ async function main(){
     const expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
     const identity=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(readRegular(identityPath,1024*1024)));
     console.log(JSON.stringify(await duplicateCopiedSong(expected,identity,pack,dest,{wholePack:command==="duplicate-pack-copy"})));
+  }else if(command==="recover-previous-copy"&&args.length===6){
+    const [pack,currentPath,previousPath,snapshot,identityPath,dest]=args;
+    const current=decodeSongManifest(readRegular(currentPath,1024*1024));
+    const manifest=decodeSongManifest(readRegular(previousPath,1024*1024));
+    const identity=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(readRegular(identityPath,1024*1024)));
+    console.log(JSON.stringify(await duplicateCopiedSong(current,identity,pack,dest,{wholePack:true,previous:{manifest,snapshot}})));
   }else if(command==="gridfx-evidence"&&args.length===2){
     const [pack,manifestPath]=args,expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
     console.log(JSON.stringify(observeCopiedGridFx(expected,pack)));
@@ -516,6 +552,7 @@ async function main(){
     "       node tools/song_snapshot.mjs export-recovery <expected-manifest.json> <snapshot-folder> <new-local-folder>\n"+
     "       node tools/song_snapshot.mjs duplicate-copy <LOCAL-COPIED-pack> <expected-manifest.json> <new-identity.json> <new-local-folder>\n"+
     "       node tools/song_snapshot.mjs duplicate-pack-copy <LOCAL-COPIED-pack> <expected-manifest.json> <new-identity.json> <new-local-folder>\n"+
+    "       node tools/song_snapshot.mjs recover-previous-copy <LOCAL-COPIED-pack> <current-manifest.json> <previous-manifest.json> <snapshot-folder> <new-identity.json> <new-local-folder>\n"+
     "       node tools/song_snapshot.mjs gridfx-evidence <LOCAL-COPIED-pack> <expected-manifest.json>");
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
