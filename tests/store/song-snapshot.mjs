@@ -763,6 +763,44 @@ test("recover retained previous revision into independent slots without replacin
   }finally{rmSync(f.root,{recursive:true,force:true});}
 });
 
+test("all offline copy modes refuse malformed reserved destination families before writing",()=>{
+  for(const command of ["duplicate-copy","duplicate-pack-copy","recover-previous-copy"]){
+    for(const name of ["18_CB Parts 09-bogus.wav","18_cb knobs 09-000X.wav",
+      "18_CB Title 09-old.wav","18_JQ9-old copy.wav","18_JQ9-.wav","18_CB Parts 090.wav"]){
+      const previous=command==="recover-previous-copy";
+      const f=previous?previousVersionFixture():duplicateFixture();
+      try{
+        const path=join(f.pcm,name),original=readFileSync(f.nativePath);
+        writeFileSync(path,f.sample);
+        const before=readdirSync(f.pcm).map(n=>[n,readFileSync(join(f.pcm,n))]);
+        const r=previous?recoverPrevious(f):run(command,f.pack,f.expected,f.proposal,f.dest);
+        assert.notEqual(r.status,0,command+": "+name);
+        assert.match(r.stderr,/orphan archives/);
+        assert.equal(existsSync(f.dest),false);
+        assert.deepEqual(readFileSync(f.nativePath),original);
+        assert.deepEqual(readdirSync(f.pcm).map(n=>[n,readFileSync(join(f.pcm,n))]),before);
+        if(previous)assert.equal(run("verify",f.expected,f.snapshot).status,0);
+      }finally{rmSync(f.root,{recursive:true,force:true});}
+    }
+  }
+});
+test("similar reserved names of other projects do not block a clean offline copy",()=>{
+  for(const command of ["duplicate-copy","duplicate-pack-copy","recover-previous-copy"]){
+    const previous=command==="recover-previous-copy";
+    const f=previous?previousVersionFixture():duplicateFixture();
+    try{
+      const names=["18_CB Parts 10-bogus.wav","19_CB Knobs 19-old.wav",
+        "20_CB Title 19-old.wav","21_JQ19-old copy.wav","22_JQ90-old.wav"];
+      for(const name of names)writeFileSync(join(f.pcm,name),f.sample);
+      const r=previous?recoverPrevious(f):run(command,f.pack,f.expected,f.proposal,f.dest);
+      assert.equal(r.status,0,r.stderr);
+      for(const name of names){
+        assert.deepEqual(readFileSync(join(f.pcm,name)),f.sample);
+        if(command!=="duplicate-copy")assert.deepEqual(readFileSync(join(f.dest,"PCM",name)),f.sample);
+      }
+    }finally{rmSync(f.root,{recursive:true,force:true});}
+  }
+});
 test("previous-version recovery also reserves neighbor references and refuses orphan title family",()=>{
   for(const orphan of [false,true]){
     const f=previousVersionFixture();try{
