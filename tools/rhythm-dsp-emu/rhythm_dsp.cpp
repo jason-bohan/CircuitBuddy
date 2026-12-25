@@ -421,6 +421,7 @@ int main(int argc, char** argv)
 	int servePort = -1;   // --serve PORT
 	bool serveReset = false;   // --serve-reset: also run dsp56300's hardware reset on PD6 (default: hold and reload only)
 	double dmaLogMs = 0;   // --dma-log MS: core 0's DMA channels 0 and 1 every MS of trace time   // --split-us T: core 1's writes and PCs before and after trace time T   // --probe FROM_US TO_US: per-instruction look at core 0 in that window
+	double watchFromUs = 0;         // --watch-from-us: log --watch changes only from this trace time on
 	double holdMaxUs = 2e6;         // --hold-max-us: how long the run may go on to drain a held feed
 	double spiHz = 21e6;            // --bytes: SPI2 clock. The recorder stamps a DMA burst's bytes with one time; the wire does not
 	double mips = 245.76;           // 163,840 cycles per 32-frame block at 48,046.875 Hz (Arrhythmia's budget)
@@ -464,6 +465,7 @@ int main(int argc, char** argv)
 		else if(a == "--wav") wavPath = next();
 		else if(a == "--peek") peekSpecs.push_back(next());
 		else if(a == "--watch") watchSpecs.push_back(next());
+		else if(a == "--watch-from-us") watchFromUs = std::stod(next());
 		else if(a == "--step-log") stepLogPath = next();
 		else if(a == "--poke-at")
 		{
@@ -1077,6 +1079,7 @@ int main(int argc, char** argv)
 						for(TWord i = 0; i < pk.count; ++i)
 							if(v[i] != pk.last[i])
 							{
+								if(nowUs < watchFromUs) continue;
 								if(watchLog.size() >= 4000) { ++watchDropped; continue; }
 								std::ostringstream w;
 								w << "WATCH " << static_cast<uint64_t>(nowUs) << " " << pk.name << ":" << hex6(pk.addr + i) << " " << hex6(pk.last[i]) << " -> " << hex6(v[i]);

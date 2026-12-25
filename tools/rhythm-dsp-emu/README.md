@@ -112,7 +112,8 @@ CORE0_VOICE_WORDS lists, for each voice-block word (0x030700 to 0x0308FF) core 0
 non-zero and the first reading PC.
 
 `--watch x:371d0:8` samples the same way but logs every change with its trace time (`WATCH us x:ADDR old -> new`,
-up to 4,000 lines), and with any `--watch` also each change of the SHI's HCSR control bits.
+up to 4,000 lines), and with any `--watch` also each change of the SHI's HCSR control bits. `--watch-from-us US` logs
+those word changes only from trace time US on, so a long boot does not use up the 4,000 lines.
 
 READ lines count each read command's replies. A reply shown as `stale(word)` went out while HTDE was still set: the
 core had not written HTX since the previous word, so the SHI sent that word again.
