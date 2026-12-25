@@ -749,6 +749,7 @@ static int hpf_retire_clock_read(void){
     if(f->phase>=HPF_CONFIRM_SETTINGS){hpf_unverified();return 1;}
     return 0;
 }
+static int sb_guide_active(void);
 /* Each frame: stream the current block, or start a load the project change left waiting. */
 static void hpf_poll(void){
     struct hpf_state *f=hpf(0);
@@ -784,7 +785,10 @@ static void hpf_poll(void){
        The idle Kit beacon can precede its focus message: let the first waveform
        lookup (or explicit Kit editor) establish the view before reading parts.
        A first Kit visit can have a layout on the card even without one in RAM. */
-    if(!f->load_pending || direct.job!=DR_IDLE || direct.quiet || direct.kit_pending || direct.wanted || !direct.known_project ||
+    /* A guide may see several applied notices before the owner confirms.
+       Keep recall pending rather than restore repeatedly behind the guide.
+       This is only the deferred live recall path, not a confirmed SAVE. */
+    if(!f->load_pending || sb_guide_active() || direct.job!=DR_IDLE || direct.quiet || direct.kit_pending || direct.wanted || !direct.known_project ||
        ((hub_focus<1 || hub_focus>7) &&
         !(hub_layout_in_front() && (cb_page==CB_KIT || direct.have_map))))return;
     if(lib_playing()){

@@ -195,8 +195,10 @@ pack-select commands.
    replies but cannot certify their freshness cryptographically. A matching saved-file CRC is not a comparison with
    the applied live RAM, not proof of unchanged card identity, and not
    a durable expected song revision. Actual project selection is entirely
-   the owner's operation using normal Rhythm controls; the native recall
-   machinery continues its existing behavior.
+   the owner's operation using normal Rhythm controls. Ordinary deferred
+   rack/parts/take recall waits until the guide is exited, so repeated
+   selection notices cannot reload the sidecars behind the guide. After
+   exit, select a Buddy Track 2–8 or Kit to use the normal recall path.
 
 While the guide is awaiting the owner's action, ordinary pack/project
 edges may update the target observation, but a changed pack resets the
@@ -251,6 +253,17 @@ beacon after the stand-in changes stock RAM, then recalls the same rack,
 parts and take. This does not verify the Rhythm's physical applied-state
 semantics or a full manifest-based Open. Buddy Play knob recall, native project contents,
 other dependencies and actual hardware remain separate evidence.
+
+The integrated `HubSongBrowser.test_manual_guide_then_recall_same_named_project_in_other_pack`
+uses those same two distinct sidecar fixtures under identical native titles,
+slots and bytes. On warm A → B → A, the compiled guide observes the pack,
+accepts the shipped Grid's fresh applied parity, and re-reads the exact
+native file after SEL. There are no background sidecar reads while the
+guide is active; leaving it and selecting Track 3 reads the target parts
+and CRC-bound take exactly once. The FM patch, part counts and silent take
+lengths match the selected pack. No PC, transport command or card write
+is sent. This demonstrates the manual guide and ordinary recall can work
+together, not a manifest-based Open or a physical dock result.
 
 ### Buddy Play is a separate knob-file recall
 

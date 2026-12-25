@@ -11,6 +11,7 @@ from zlib import crc32
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_hub_rack_save
 from chain import Chain, build_serve_host
 from rhythm_card import project
 from rhythm_project_format import pattern_offset
@@ -884,6 +885,74 @@ class HubSongBrowser(unittest.TestCase):
         c.fm1_tap("SEQ");c.pump(100)
         self.assertEqual(c.fm1_value("songs_test_guide_stage"),0)
         self.assertLess(c.fm1_value("track_pages_used"),pages)
+
+    def test_manual_guide_then_recall_same_named_project_in_other_pack(self):
+        c = self.c
+        c.card.packs = {7: "Pack A", 8: "Pack B"}
+        files = {pack: test_hub_rack_save.HubRackSave.pack_files(pack) for pack in (7, 8)}
+        native = bytearray(project("Same title", [0]*8))
+        native[8:12] = (1).to_bytes(4, "little")
+        projects = {pack: bytes(native) for pack in files}
+        # The native bytes may be identical; rack and take files are not.
+        def entries(kind, pack):
+            if kind == 2: return sorted(c.card.packs.items())
+            if kind == 3 and pack in projects: return [(5, "Same title")]
+            if kind == 5 and pack in files:
+                return [(slot, value[0]) for slot, value in files[pack].items()]
+            return []
+
+        def file(kind, pack, slot):
+            if kind == 3 and slot == 5: return projects.get(pack)
+            if kind == 5: return files.get(pack, {}).get(slot, (None, None))[1]
+            return None
+
+        c.card.entries, c.card.file = entries, file
+        c.rhythm.apply_project(5)
+        c._hub_in([0xcf, 5])
+        c.pump(100)
+        test_hub_rack_save.HubRackSave.focus_resample(c)
+        self.assertEqual(c.fm1_value("hub_rack_35"), 40)
+        self.assertEqual(c.fm1_value("take_frames"), 221)
+        for pack, depth, notes, frames in ((8, 91, 8, 441), (7, 40, 2, 221)):
+            with self.subTest(pack=pack):
+                start = len(c.hub_log)
+                before = len(c.card.reads)
+                self.open_songs()
+                self.search_all()
+                if pack == 8:
+                    c.fm1_turn("SELECT", 1)
+                    c.pump(100)
+                self.assertEqual(c.fm1_value("songs_test_row_pack"), pack)
+                self.assertEqual(c.fm1_value("songs_project"), 5)
+                c.fm1_tap("SEL"); c.fm1_tap("EDIT"); c.pump(1800)
+                self.assertEqual(c.fm1_value("songs_test_dep_ready"), 1,
+                                 f"Songs error {c.fm1_value('songs_error')}")
+                c.fm1_turn("K3", 1); c.pump(100)
+                self.manual_pack(pack)
+                self.assertEqual(c.fm1_value("songs_test_guide_stage"), 2)
+                c.rhythm.apply_project(5); c.pump(1500)
+                c.rhythm.apply_project(5); c.pump(3000)
+                self.assertEqual(c.fm1_value("songs_test_guide_reported"), 5)
+                self.assertEqual(c.card.reads[before:], [(3, pack, 5)],
+                                 "no background parts/take recall behind the guide")
+                c.fm1_tap("SEL"); c.pump(2200)
+                self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5)
+                self.assertEqual(c.card.reads[before:], [(3, pack, 5), (3, pack, 5)])
+                c.fm1_tap("HOME"); c.pump(200)
+                test_hub_rack_save.HubRackSave.focus_resample(c)
+                self.assertEqual(c.card.reads[before:], [
+                    (3, pack, 5), (3, pack, 5), (5, pack, 2), (5, pack, 3),
+                ])
+                self.assertEqual(c.fm1_value("track_kind3"), 3)
+                self.assertEqual(c.fm1_value("track_kind4"), 6)
+                self.assertEqual(c.fm1_value("hub_rack_35"), depth)
+                self.assertEqual(c.fm1_value("hub_part_notes"), notes)
+                self.assertEqual(c.fm1_value("take_frames"), frames)
+                self.assertEqual(c.fm1_value("take_pcm_hash"), 0)
+                self.assertEqual(c.fm1_value("take_playing"), 0)
+                self.assertFalse(any(m and m[0] in (0xcf, 0xfa, 0xfb, 0xfc)
+                                     for m in self.requests(start)))
+                self.assertFalse(c.card.writes)
 
     def test_manual_guide_changed_native_file_not_a_match(self):
         c=self.c
