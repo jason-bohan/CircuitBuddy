@@ -330,9 +330,12 @@ not physical dock and not an automatic manifest-based Open.
 From Songs, highlight the currently selected native source, tap SEL and EDIT
 to inspect it, then turn **K4** toward Check. The separate read-only guide
 requires SEL to acknowledge the backed-up disposable-pack condition. It
-checks the actual stopped pack and observed source slot, finds the first
-unlisted native project destination, rereads the source, and rechecks the
-pack before giving instructions. It asks the owner to toggle Track 1 /
+checks the actual stopped pack and observed source slot, reads the native
+and PCM directories, and finds the first unlisted native project destination
+with no Parts, Knobs, title or bridge JQ state (including malformed members
+of those families). It refuses malformed directory evidence or no clean
+project slot, rereads the source, and rechecks the pack before giving
+instructions. It asks the owner to toggle Track 1 /
 Pattern 1 / Step 4 in native Note View, then from native Projects arm
 SAVE **once** and tap the indicated project page/pad **only if still empty**.
 Never press SAVE twice or select an occupied destination. If SAVE has already
@@ -344,7 +347,9 @@ After an observed new destination notice, SEL initiates independent reads:
 the current pack, native project directory (only the announced destination
 may have been added), source exact file CRC, destination valid RUSE v1 and
 the specified hit-mask toggle with the checksum of all 2,047 other step
-masks unchanged. It checks the pack again before reporting the result.
+masks unchanged. A fresh PCM directory must still show no state for B.
+It checks the pack again before reporting the result; existing orphan
+state is never deleted or reassigned.
 No Program Change, transport Start or SAVE/upload command is issued by
 this guide. The preflight is a bounded observation, not a reservation:
 the owner must confirm the destination is still empty. The result verifies
@@ -446,7 +451,7 @@ checked and the original native file was unchanged, press **SAVE** to enter
 the separate Buddy copy confirmation. Confirm the displayed source and target
 with SEL. This does not issue a native SAVE. It independently lists both
 project sidecars, rejects missing or ambiguous source generations, refuses
-any existing destination sidecar, leases RAM for both exact source files,
+any existing destination sidecar or title/JQ state, leases RAM for both exact source files,
 and independently verifies any Parts-referenced take WAVs before writing.
 Duplicate preset hashes inside a Knobs archive refuse the entire copy even
 if its transport CRC matches, consistent with offline song-file verification.
@@ -458,7 +463,9 @@ membership/names and the verified source and destination CRCs, and refuses
 missing or unsupported evidence or fewer than two safe slots. Each write
 then requires another strictly parsed native project-directory listing
 matching the sealed entry count and name/slot CRC, followed by a fresh PCM
-listing and pack check. A newly listed project (even after the first copy)
+listing and pack check. Newly listed title or bridge state for B also
+refuses the remaining copy, including after the first file. A newly listed
+project (even after the first copy)
 refuses the remaining write rather than filling its potentially referenced
 missing sample. This is observed saved-file evidence, not atomic protection
 against unseen same-name in-place rewrites, edits between observations or

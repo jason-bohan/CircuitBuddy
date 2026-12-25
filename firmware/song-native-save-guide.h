@@ -5,7 +5,8 @@
  * are stored byte-aligned because the browser leases two-byte aligned pages. */
 enum { SG_SAVE_ARM=10, SG_SAVE_PACK, SG_SAVE_BASE_DIR, SG_SAVE_BASE_SOURCE,
        SG_SAVE_WAIT, SG_SAVE_POST_PACK, SG_SAVE_POST_DIR, SG_SAVE_POST_SOURCE,
-       SG_SAVE_POST_DEST, SG_SAVE_MATCH, SG_SAVE_REFUSED, SG_SAVE_READY_PACK, SG_SAVE_FINISH_PACK };
+       SG_SAVE_POST_DEST, SG_SAVE_MATCH, SG_SAVE_REFUSED, SG_SAVE_READY_PACK, SG_SAVE_FINISH_PACK,
+       SG_SAVE_BASE_PCM, SG_SAVE_POST_PCM };
 struct song_native_save_check {
     uint8_t target,old_mask,mask,reason,expected,rows,last,occupied[8];
     uint8_t baseline_rows,dir_crc[4],baseline_dir[4],mask_crc[4],baseline_masks[4];

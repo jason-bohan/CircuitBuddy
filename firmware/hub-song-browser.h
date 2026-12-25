@@ -19,7 +19,7 @@ struct sb_state {
 };
 _Static_assert(sizeof(struct sb_state)<=TRACK_BLOCK*2,"song directory fits one pool page");
 enum { ST_NONE,ST_READING,ST_VALID,ST_BAD,ST_RECHECK,ST_WRITE_WAIT,ST_VERIFY_NATIVE,ST_GUARD_LIST,ST_GUARD_NATIVE,ST_GUARD_RELIST };
-enum { SG_PACK=1,SG_PROJECT,SG_RECHECK,SG_NATIVE,SG_MATCH,SG_CHANGED,SG_PCM,SG_DIRECTORY,SG_NAMES_CHANGED,SG_FINAL=SG_SAVE_FINISH_PACK+1 };
+enum { SG_PACK=1,SG_PROJECT,SG_RECHECK,SG_NATIVE,SG_MATCH,SG_CHANGED,SG_PCM,SG_DIRECTORY,SG_NAMES_CHANGED,SG_FINAL=SG_SAVE_POST_PCM+1 };
 struct sb_manual_guide {
     uint8_t stage,observed_pack,reported_slot,queued,busy,directory_crc[4],directory_rows,final_stage,dest_crc[4];
     struct song_native_save_check save;
@@ -74,7 +74,7 @@ static struct song_native_deps *sb_deps(const struct sb_state *s){
     return !s || s->deps_page==HP_NONE?0:(struct song_native_deps *)track_pcm[s->deps_page];
 }
 static struct sb_manual_guide *sb_guide(const struct song_native_deps *d);
-static int sb_save_mode(const struct sb_manual_guide *g){return g && g->stage>=SG_SAVE_ARM && g->stage<=SG_SAVE_FINISH_PACK;}
+static int sb_save_mode(const struct sb_manual_guide *g){return g && g->stage>=SG_SAVE_ARM && g->stage<=SG_SAVE_POST_PCM;}
 static unsigned sb_pack(void){
     if(sc.stage==SC_PREWRITE_DIR)return sc.pack;
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
@@ -305,6 +305,7 @@ static void sb_guide_finish(struct sb_state *s,struct sb_manual_guide *g,unsigne
 static enum direct_job sb_save_job(struct sb_manual_guide *g){
     switch(g->stage){
     case SG_SAVE_BASE_DIR:case SG_SAVE_POST_DIR:nsg_dir_reset(&g->save);return DR_SONG_PROJECTS;
+    case SG_SAVE_BASE_PCM:case SG_SAVE_POST_PCM:g->save.expected=255;g->save.rows=g->save.last=0;return DR_SONG_PCM;
     case SG_SAVE_BASE_SOURCE:case SG_SAVE_POST_SOURCE:case SG_SAVE_POST_DEST:nsg_mask_reset(&g->save);return DR_SONG_PROJECT;
     default:return DR_SONG_GUIDE_SETTINGS;
     }
@@ -479,7 +480,7 @@ static int sb_save_native_done(struct sb_state *s,struct song_native_deps *d,str
         sb_save_refuse(s,g,4);return 1;
     }
     for(unsigned i=0;i<4;i++)g->dest_crc[i]=(uint8_t)(~direct.crc>>(8*i));
-    sb_end_read();sb_save_stage(s,g,SG_SAVE_FINISH_PACK);return 1;
+    sb_end_read();sb_save_stage(s,g,SG_SAVE_POST_PCM);return 1;
 }
 static int sb_native_done(void){
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
@@ -921,7 +922,41 @@ static void sb_save_directory(struct sb_state *s,struct song_native_deps *d,stru
         if(target==64){sb_save_refuse(s,g,5);return;}
         v->target=(uint8_t)target;v->baseline_rows=v->rows;memcpy(v->baseline_dir,v->dir_crc,4);
     }
-    sb_end_read();sb_save_stage(s,g,post?SG_SAVE_POST_SOURCE:SG_SAVE_BASE_SOURCE);
+    sb_end_read();sb_save_stage(s,g,post?SG_SAVE_POST_SOURCE:SG_SAVE_BASE_PCM);
+}
+/* The first empty native slot is not necessarily a fresh song: a deleted
+ * project's Buddy state may still be listed in PCM. Reserve all such slots
+ * before showing an owner a pad, then check again after native readback. */
+static void sb_save_pcm_directory(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g,const uint8_t *h,unsigned n){
+    struct song_native_save_check *v=&g->save;
+    unsigned post=g->stage==SG_SAVE_POST_PCM;
+    if(g->stage!=SG_SAVE_BASE_PCM && !post){sb_save_refuse(s,g,6);return;}
+    if(!sb_save_binding(d,post?v->target:d->project)){sb_save_refuse(s,g,1);return;}
+    if(n<10 || h[8]!=5 || h[9]!=d->pack)return;
+    if(h[7]==11){
+        if(n!=12 || v->expected!=255 || h[10]+128u*h[11]>128){sb_save_refuse(s,g,6);return;}
+        v->expected=(uint8_t)(h[10]+128u*h[11]);
+    }else if(h[7]==12){
+        if(n<=11 || n>sizeof direct.header || v->expected==255 || v->rows>=v->expected){sb_save_refuse(s,g,6);return;}
+        unsigned slot=h[10],end=n;while(end>11 && !h[end-1])end--;
+        if(slot>=128 || (v->rows && slot<=v->last) || end==11){sb_save_refuse(s,g,6);return;}
+        for(unsigned i=11;i<end;i++)if(h[i]<32 || h[i]>=127){sb_save_refuse(s,g,6);return;}
+        v->last=(uint8_t)slot;v->rows++;
+        unsigned p=sc_archive_project(h+11,end-11,1);
+        if(p){
+            p--;
+            if(post && p==v->target){sb_save_refuse(s,g,7);return;}
+            if(!post)v->occupied[p/8]|=(uint8_t)(1u<<(p%8));
+        }
+    }else return;
+    direct.deadline=plat_ms()+4000;
+    if(v->expected!=v->rows)return;
+    if(!post){
+        unsigned target=0;while(target<64 && nsg_occupied(v,target))target++;
+        if(target==64){sb_save_refuse(s,g,5);return;}
+        v->target=(uint8_t)target;
+    }
+    sb_end_read();sb_save_stage(s,g,post?SG_SAVE_FINISH_PACK:SG_SAVE_BASE_SOURCE);
 }
 static void sb_list_pcm_directory(struct sb_state *s,struct sb_title_list *list,const uint8_t *h,unsigned n){
     if(n<10 || h[8]!=5 || h[9]!=s->pack)return;
@@ -990,6 +1025,7 @@ static void sb_directory(const uint8_t *h,unsigned n){
     struct song_native_deps *d=sb_deps(s);struct sb_manual_guide *g=sb_guide(d);
     if(d && sb_guard_active() && direct.job==DR_SONG_PROJECTS){sb_guard_directory(s,d,h,n);return;}
     if(sb_save_mode(g) && direct.job==DR_SONG_PROJECTS){sb_save_directory(s,d,g,h,n);return;}
+    if(sb_save_mode(g) && direct.job==DR_SONG_PCM){sb_save_pcm_directory(s,d,g,h,n);return;}
     struct sb_title_list *list=sb_list();
     if(direct.job==DR_SONG_PCM){if(list)sb_list_pcm_directory(s,list,h,n);else sb_pcm_directory(s,h,n);return;}
     unsigned packs=s->kind==2,at=packs?9u:10u,limit=packs?32u:64u;
@@ -1459,11 +1495,12 @@ static void sb_save_detail(const struct sb_state *s,const struct song_native_dep
             footer="SAVE Buddy copy";
         }else if(g->stage==SG_SAVE_REFUSED){
             if(i==0){msg="Native save not verified";ink=P_WARN;}
-            if(i==1)msg=v->reason==1?"Wrong pack or project":v->reason==2?"Project directory differs":v->reason==3?"Source file changed":v->reason==4?"Expected mask check differs":"No empty project slot";
+            if(i==1)msg=v->reason==1?"Wrong pack or project":v->reason==2?"Project directory differs":v->reason==3?"Source file changed":v->reason==4?"Expected mask check differs":v->reason==6?"PCM directory unverified":v->reason==7?"Target has Buddy files":"No clean project slot";
             if(i==3)msg="No writes sent by FM-1";
         }else{
             if(i==0)msg=g->stage==SG_SAVE_PACK || g->stage==SG_SAVE_POST_PACK || g->stage==SG_SAVE_READY_PACK || g->stage==SG_SAVE_FINISH_PACK?"Checking active pack":
-                g->stage==SG_SAVE_BASE_DIR || g->stage==SG_SAVE_POST_DIR?"Checking native directory":"Reading native file bytes";
+                g->stage==SG_SAVE_BASE_DIR || g->stage==SG_SAVE_POST_DIR?"Checking native directory":
+                g->stage==SG_SAVE_BASE_PCM || g->stage==SG_SAVE_POST_PCM?"Checking orphan song files":"Reading native file bytes";
             if(i==2)msg="No writes sent by FM-1";
             footer="SEQ Cancel";
         }
