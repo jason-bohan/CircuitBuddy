@@ -88,6 +88,10 @@ class HubSongLoad(song_open.HubSongOpen):
         self.assertEqual(c.rhythm.applies, applies)
         c.fm1_tap("SEL"); c.pump(3500)
         self.assertEqual(self.program_changes(start), [[0xcf, 5]], "one instant Program Change")
+        sent = self.requests(start)
+        before_pc = sent[:sent.index([0xcf, 5])]
+        self.assertEqual(before_pc[-1], [0xF0, 0x00, 0x20, 0x29, 0x01, 0x63, 0x49, 0xF7],
+                         "sent right after a fresh settings query (the pack check)")
         self.assertEqual(c.rhythm.applies, applies + 1)
         self.assertEqual(c.fm1_value("songs_load"), 0)
         self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5,
@@ -102,15 +106,40 @@ class HubSongLoad(song_open.HubSongOpen):
         self.assertFalse(any(m and m[0] in (0xfa, 0xfb, 0xfc) for m in self.requests(start)))
         self.assertFalse(c.card.writes)
 
-    def test_echoed_program_change_also_confirms(self):
+    def test_pack_changed_on_the_rhythm_before_the_send_loads_nothing(self):
+        """Pacdot's review: the owner switches packs on the Rhythm between the
+        arm and the second SEL, with no notice the FM-1 sees. The Program
+        Change names only a slot, so the fresh settings reply must name the
+        guide's pack before anything is sent."""
         c = self.c
-        c.rhythm.program_change_echo = True
         self.guide_to_project_step()
-        start = len(c.hub_log)
+        start, applies = len(c.hub_log), c.rhythm.applies
         c.fm1_tap("SEL"); c.pump(300)
-        c.fm1_tap("SEL"); c.pump(3500)
+        self.assertEqual(c.fm1_value("songs_load"), 1)
+        c.rhythm.pack = c.card.pack = 7
+        c.fm1_tap("SEL"); c.pump(4500)
+        self.assertIn([0xF0, 0x00, 0x20, 0x29, 0x01, 0x63, 0x49, 0xF7], self.requests(start),
+                      "a fresh settings query before any send")
+        self.assertEqual(self.program_changes(start), [], "no Program Change into pack A")
+        self.assertEqual(c.rhythm.applies, applies)
+        self.assertEqual(c.fm1_value("songs_load"), 0)
+        self.assertFalse(c.card.writes)
+
+    def test_low_program_change_alone_does_not_confirm(self):
+        """The Renode 7474 sent no Program Change back, so one arriving after a
+        rejected load is no proof of it."""
+        c = self.c
+        c.rhythm.load_accepted = False
+        self.guide_to_project_step()
+        start, reads = len(c.hub_log), len(c.card.reads)
+        c.fm1_tap("SEL"); c.pump(300)
+        c.fm1_tap("SEL"); c.pump(150)
         self.assertEqual(self.program_changes(start), [[0xcf, 5]])
-        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5)
+        c._hub_in([0xcf, 5]); c.pump(4000)
+        self.assertEqual(c.rhythm.slot, 2)
+        self.assertNotEqual(c.fm1_value("songs_test_guide_stage"), 5, "never a match from the Program Change alone")
+        self.assertNotEqual(c.fm1_value("songs_open_status"), text_hash("Project loaded on Rhythm"))
+        self.assertNotIn((3, 8, 5), c.card.reads[reads:], "no recheck read of pack B's project")
 
     def test_rejected_load_is_not_confirmed(self):
         """Renode 7474, 2026-12-25: a rejected load still moves the load count

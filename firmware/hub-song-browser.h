@@ -176,6 +176,7 @@ static void sb_direct_fail(void){
     sb_failed(d?(sb_guide(d)?11:d->check_state==1?10:9):0);}
 static void so_open_forget(void);   /* song-open.h: What differs belongs to one guide */
 static void so_load_poll(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g);   /* song-open.h: Load on Rhythm */
+static int so_load_settings(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g,unsigned pack);
 static void sb_context_changed(void){
     struct sb_state *s=sb();
     so_open_forget();
@@ -574,6 +575,7 @@ static int sb_guide_settings_done(unsigned pack){
         }else sb_save_stage(s,g,initial?SG_SAVE_BASE_DIR:SG_SAVE_POST_DIR);
         return 1;
     }
+    if(so_load_settings(s,d,g,pack))return 1;   /* Load on Rhythm: the pack check before the send */
     if(g->stage==SG_PACK){
         g->observed_pack=(uint8_t)pack;g->reported_slot=255;g->queued=g->busy=0;
         g->stage=pack==d->pack?SG_PROJECT:SG_PACK;
