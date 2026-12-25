@@ -84,6 +84,22 @@ def ccbisect_scenario():
     return steps
 
 
+def cc7bisect_scenario():
+    """Which stock track control silences Track 7 (ccnotes left it at -63 dB, plain notes8 at -26): note 60 on track 7
+    (held 300 ms), then each control of ccnotes in turn on track 7 alone, each followed by the note again. Then Reverb send
+    (CC 31) = 11 and Delay send (CC 32) = 22 on track 5 only, so the track block (0x0307C8 + 32*t) shows which words they set."""
+    def note():
+        return [("note on track 7 note 60 vel 100", "midi", ["09963c64"]), ("hold", "tick", 300),
+                ("note off track 7", "midi", ["08863c00"]), ("gap", "tick", 300)]
+    steps = [("idle", "tick", 300)] + note()
+    for cc, v in ((21, 64), (23, 64), (27, 127), (29, 100), (30, 64)):
+        steps.append(("cc %d=%d track 7" % (cc, v), "midi", ["0bb6%02x%02x" % (cc, v)]))
+        steps.append(("after", "tick", 100))
+        steps += note()
+    steps += [("cc 31=11 cc 32=22 track 5", "midi", ["0bb41f0b", "0bb42016"]), ("after", "tick", 100)]
+    return steps
+
+
 def notes_scenario():
     """A short note check for after a long boot (the sample upload): note 60 on tracks 1 to 4, then track 1 at notes 48 and
     72, each held 300 ms with 300 ms between."""
@@ -219,7 +235,7 @@ def adcsweep_scenario():
 
 
 SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
-             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario, "ccnotes": ccnotes_scenario, "ccbisect": ccbisect_scenario, "notes2to8": notes2to8_scenario,
+             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario, "ccnotes": ccnotes_scenario, "ccbisect": ccbisect_scenario, "cc7bisect": cc7bisect_scenario, "notes2to8": notes2to8_scenario,
              "adcsweep": adcsweep_scenario}
 PANEL_SCENARIOS = ("panelsweep", "adcsweep")
 
