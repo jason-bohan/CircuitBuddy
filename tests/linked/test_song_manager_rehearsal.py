@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_hub_resample_sequence as hub_fixture
-from chain import build_serve_host
+from chain import Chain, build_serve_host
 from hub_walkthrough import CARD
 from rhythm_card import project
 
@@ -70,6 +70,38 @@ class SongManagerRehearsal(unittest.TestCase):
         fixture[8:12] = (1).to_bytes(4, "little")
         (pcm / "05_Rehearsal.ncs").write_bytes(fixture)
 
+    def cold_recall_export(self, recovered):
+        # A fresh compiled FM-1 / shipped Grid with no preloaded card files.
+        # Supply only the recovered tree, then wait for the actual module
+        # applied-project parity; no synthetic PC or live hardware access.
+        # Wire pack zero is the internal pack, where Parts files are
+        # intentionally refused. The independently expected fixture is SD 7.
+        card = Chain(self.host, {}, pack=7, hub=True, hub_project=False)
+        self.addCleanup(card.close)
+        native, = (recovered / "Sessions").glob("*.ncs")
+        slot = int(native.name.split("_", 1)[0])
+        card.card.projects = {slot: ("Recovered", native.read_bytes())}
+        card.card.samples = {int(f.name.split("_", 1)[0]): (f.name, f.read_bytes())
+                             for f in (recovered / "PCM").glob("*.wav")}
+        card.pump(1500)
+        self.assertEqual(card.fm1_value("direct_project"), 0)
+        card.rhythm.apply_project(slot)
+        card.pump(1200)
+        self.assertEqual(card.fm1_value("direct_project"), slot+1)
+        card.rhythm_tap(8); card.rhythm_tap(2); card.pump(5000)
+        self.assertEqual(card.fm1_value("track_kind3"), 3,
+                         f"slot {slot} reads {card.card.reads} files {list(card.card.samples)} "
+                         f"job {card.fm1_value('direct_job')} project {card.fm1_value('direct_project')} "
+                         f"last messages {card.hub_log[-12:]}")
+        self.assertEqual(card.fm1_value("hub_part_notes"), 1)
+        self.assertGreater(card.fm1_value("take_pcm_peak"), 100)
+        self.assertEqual(card.fm1_value("take_playing"), 0)
+        for file in (recovered / "PCM").glob("*.wav"):
+            if "CB Parts" in file.name or "CB Take" in file.name:
+                self.assertIn((5, 7, int(file.name.split("_", 1)[0])), card.card.reads)
+        self.assertEqual(card.card.writes, [])
+        return card.fm1_value("take_frames"), card.fm1_value("take_pcm_hash")
+
     def test_linked_song_contract_and_cold_rebuild(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -83,7 +115,7 @@ class SongManagerRehearsal(unittest.TestCase):
             title = subprocess.check_output([str(name_binary)], text=True).strip()
             self.assertEqual(title, "Song Z1")
 
-            a, take_a, _ = self.save_bound_take()
+            a, take_a, frames_a = self.save_bound_take()
             native_a = a.card.projects[5][1]
             self.stage(root, "a1", a, take_a, native_a)
             # Same song's second actual hub Parts generation, bound to a new take.
@@ -116,6 +148,22 @@ class SongManagerRehearsal(unittest.TestCase):
             self.assertFalse((catalog / "a2.commit.json").exists())
             # New Node process, no in-memory gate/index from the writer remains.
             self.assertIn("cold publication, named browser and selection rehearsal passed", run("cold"))
+            recovered = root / "recovered-a1"
+            # The export contains all of A1's exact dependencies, not only
+            # native bytes. No old working hub memory or fallback samples.
+            exported = {f.name: f.read_bytes() for folder in ("Sessions", "PCM")
+                        for f in (recovered / folder).iterdir()}
+            original = {f.name: f.read_bytes() for f in (root / "source" / "a1").iterdir()}
+            self.assertEqual(exported, original)
+            self.assertNotEqual((root / "interrupted-a2" / "05_Rehearsal.ncs").read_bytes(),
+                                exported["05_Rehearsal.ncs"])
+            recalled_frames, recalled_hash = self.cold_recall_export(recovered)
+            self.assertLessEqual(abs(recalled_frames-frames_a), 2)
+            self.assertNotEqual(recalled_hash, 0)
+            # A separate fresh control boots from the pre-overwrite source;
+            # compare the actual converted FM-1 PCM, not only the WAV hash.
+            self.assertEqual((recalled_frames, recalled_hash),
+                             self.cold_recall_export(root / "retained-source"))
 
 
 if __name__ == "__main__":

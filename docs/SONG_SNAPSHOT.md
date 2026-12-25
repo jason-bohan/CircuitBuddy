@@ -23,7 +23,37 @@ On Windows, use the corresponding quoted local paths. The destination's parent m
 - Write `archive.json` last, with a fresh snapshot ID, the exact manifest and object mapping. Independently re-read the metadata and each object through the same format and dependency observer, supplying actual measured size/checksum to the existing retained-snapshot verifier. An interrupted copy may leave a partial new directory; verification refuses it, with no automatic repair, overwrite or deletion. Choose another new destination for a retry. Local file flush does not prove physical SD-card or filesystem crash durability.
 - Cold verification requires the independently expected manifest, not just a claim inside the backup. Recheck native base and explicit Sample Flip references, Parts/take links, file formats and generation from the retained objects, even for an old archive created by a hash-only writer. Valid object hashes alone cannot authorize missing dependencies. The archive mapping is scoped to retained objects, not a live inventory or proof of absence. Refuse missing/extra object inventory, symlinks/nonregular files, changed bytes, ambiguous object keys, malformed metadata or conflicting revision. It does not modify the backup or source.
 
-A success receipt explicitly states `retained-verified` and `offline-copy-not-live`. This proves the retained byte copy relative to the expected manifest, not native save, applied project identity or independent semantic feature completeness. Only a live transaction with the additional current-project, transport and evidence gates may decide what can be saved. There is deliberately **no restore command**.
+A success receipt explicitly states `retained-verified` and `offline-copy-not-live`. This proves the retained byte copy relative to the expected manifest, not native save, applied project identity or independent semantic feature completeness. Only a live transaction with the additional current-project, transport and evidence gates may decide what can be saved. There is deliberately **no live restore command**.
+
+## Export recovered song files to a fresh offline folder
+
+The previously retained revision can be materialized without using a changed
+source pack or overwriting the snapshot. Supply the independently expected
+manifest and a **new ordinary local directory** outside the retained archive:
+
+```sh
+node tools/song_snapshot.mjs export-recovery "/path/to/expected-manifest.json" "/path/to/local-backup" "/path/to/new-local-recovery"
+```
+
+The tool first verifies the entire retained tree. It rejects unsupported or
+ambiguous names, including native filenames whose numeric slot does not
+match the expected project, then writes the exact verified dependency
+bytes to new `Sessions` and `PCM` folders, using exclusive files. It
+independently lists and reads the exported files, verifies the full
+manifest digests, native/PCM formats and Parts/take references, and
+re-verifies the original snapshot before returning
+`recovery-copy-verified` with scope `offline-copy-not-live`. A corrupt
+object or wrong expected revision refuses before creating the destination;
+an interruption may leave an incomplete new folder. No auto-repair,
+overwrite or deletion. This is not a publication marker or a live SAVE
+receipt.
+
+**Recovered song files are not a complete Rhythm pack.** They do not include
+unlisted projects or samples, the pack's metadata, its separate Grid FX
+bank, or all other content from a full card backup. Do not install this
+folder or point the export at the actual Rhythm card. The exported files
+are for local recovery inspection and the disposable linked test hub; a
+safe live adapter and physical validation are still required.
 
 ## Separate pack-wide Grid FX evidence
 
