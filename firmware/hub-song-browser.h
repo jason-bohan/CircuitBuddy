@@ -83,12 +83,20 @@ static unsigned sb_pack(void){
     if(d && (sb_save_mode(sb_guide(d)) || sb_guard_active()))return d->pack;
     return (direct.job==DR_SONG_PROJECT || direct.job==DR_SONG_PCM || direct.job==DR_SONG_PCM_READ) && d?d->pack:s?s->pack:0;
 }
+/* While naming a completed Buddy copy, keep both inspected identities.
+ * The source remains read-only and only the guide destination can be named. */
+static int sb_copy_done(const struct sb_state *s){
+    return s && s->copy && !sc.title && sc.stage==SC_DONE;
+}
+static int sb_copy_target(const struct sb_state *s){
+    return s && s->copy && (sc_armed() || sb_copy_done(s));
+}
 static unsigned sb_slot(void){
     if(sb_title_ctx.state==ST_GUARD_NATIVE)return sb_guard()->project;
     struct sb_title_list *list=sb_list();
     if(list)return direct.job==DR_SONG_PCM_READ?list->slot[list->project]:list->project;
     struct song_native_deps *d=sb_deps(sb());struct sb_manual_guide *g=sb_guide(d);
-    if(g && (g->stage==SG_SAVE_POST_DEST || (sb()->copy && sc_armed() && sb_title_ctx.state==ST_RECHECK)))return g->save.target;
+    if(g && (g->stage==SG_SAVE_POST_DEST || (sb_copy_target(sb()) && sb_title_ctx.state==ST_RECHECK)))return g->save.target;
     return d?(direct.job==DR_SONG_PCM_READ?(sb_title_ctx.state==ST_READING?sb_title_ctx.history.slot:d->check_slot):d->project):255;
 }
 static void sb_check_release(struct song_native_deps *d){
@@ -152,7 +160,7 @@ static void sb_guard_refuse(struct sb_state *s,const char *why);
 static void sb_failed(unsigned error){
     struct sb_state *s=sb();
     if(!s || s->phase==SB_CLOSING)return;
-    if(s->copy && sc_armed() && (sb_guard_active() || sb_title_ctx.state==ST_RECHECK || sb_title_ctx.state==ST_WRITE_WAIT)){sb_guard_refuse(s,"Copy reference check failed");return;}
+    if(sb_copy_target(s) && (sb_guard_active() || sb_title_ctx.state==ST_RECHECK || sb_title_ctx.state==ST_WRITE_WAIT)){sb_guard_refuse(s,"Copy reference check failed");return;}
     sb_list_release();sb_filter_release(s);sb_label_release(s);sb_deps_release(s);sb_end_read();s->phase=SB_FAILED;s->error=(uint8_t)error;
     s->rows=s->total=s->detail=0;
     app_redraw();
@@ -316,7 +324,7 @@ static enum direct_job sb_save_job(struct sb_manual_guide *g){
 }
 static int sb_save_binding(const struct song_native_deps *d,unsigned project);
 static unsigned sb_guard_current(const struct sb_state *s,const struct song_native_deps *d){
-    return s->copy && sc_armed()?sc.dest:d->project;
+    return sb_copy_target(s)?sc.dest:d->project;
 }
 static const uint8_t *sb_guard_crc(const struct sb_state *s,const struct song_native_deps *d){
     return sb_guard_current(s,d)==d->project?d->native_crc:sb_guide(d)->dest_crc;
@@ -328,7 +336,8 @@ static void sb_poll(void){
     if(sc.stage==SC_PREWRITE_DIR && !sc_binding()){sc_cancel();return;}
     struct sb_state *s=sb();
     if(!s || s->phase==SB_CLOSING)return;
-    if(s->joined || (s->copy && !(sc_armed() && (sb_guard_active() || sb_title_ctx.state==ST_RECHECK || sb_title_ctx.state==ST_WRITE_WAIT))))return; /* actual writers own transport */
+    const int guarding=sb_guard_active() || sb_title_ctx.state==ST_RECHECK || sb_title_ctx.state==ST_WRITE_WAIT;
+    if(s->joined || (s->copy && !(guarding && sb_copy_target(s))))return;
     struct song_native_deps *title_d=sb_deps(s);
     if(title_d && sb_guard_active() && (!sb_save_binding(title_d,sb_guard_current(s,title_d)) || cb_song_recording_busy())){
         sb_guard_refuse(s,"Project changed during reference check");return;
@@ -349,10 +358,14 @@ static void sb_poll(void){
             if(!sc_armed()){sb_title_release(title_d);s->phase=SB_READY;app_redraw();}
             return;
         }
-        s->copy=1;
-        if(!t || !guard || !guard->sealed || !sc_title_start(title_d->pack,title_d->project,title_d->native_crc,guard->refs,guard->dir_crc,guard->total,t,&sb_title_ctx.history)){
-            s->copy=0;sb_guard_refuse(s,"Title writer unavailable");return;
+        unsigned target=sb_guard_current(s,title_d);
+        const uint8_t *crc=sb_guard_crc(s,title_d);
+        if(!t || !guard || !guard->sealed || !sc_title_start(title_d->pack,target,crc,
+                guard->refs,guard->dir_crc,guard->total,t,&sb_title_ctx.history)){
+            sb_guard_refuse(s,"Title writer unavailable");return;
         }
+        /* Let the writer's progress and final result replace Preparing writer. */
+        sb_title_ctx.state=ST_NONE;s->copy=1;
         s->phase=SB_READY;app_redraw();return;
     }
     if(s->phase==SB_FAILED){
@@ -1154,10 +1167,22 @@ static int sb_unchanged_name(const struct song_name_editor *e,const struct st_ob
     return e->intent==SONG_NAME_RENAME && t && e->length==t->record.body[7] &&
         !memcmp(e->text,t->record.body+12,e->length);
 }
+static int sb_can_name_copy(const struct sb_state *s,const struct song_native_deps *d){
+    const struct sb_manual_guide *g=sb_guide(d);
+    return sb_copy_done(s) && s->phase==SB_READY && sb_title_ctx.state==ST_NONE &&
+        g && g->stage==SG_SAVE_MATCH && sc.pack==d->pack && sc.source==d->project &&
+        sc.dest==g->save.target && sc.dest!=sc.source && sb_save_binding(d,sc.dest) &&
+        !cb_song_recording_busy();
+}
 static void sb_title_begin(struct sb_state *s,struct song_native_deps *d){
-    const int rename=sb_can_rename(d);
-    const struct st_observer *old=(rename || sb_rebind(s,d))?sb_title(d):0;
-    if(!sb_title_writable(d) || (!old && (sb_title_ctx.history.count || sb_title_ctx.history.bad))){
+    const int rename=!s->copy && sb_can_rename(d);
+    const struct st_observer *old=(rename || (!s->copy && sb_rebind(s,d)))?sb_title(d):0;
+    if(s->copy){
+        if(!sb_can_name_copy(s,d))return;
+        /* This is a first title in a different slot. The guarded writer
+           refuses an intervening title even if its bytes are malformed. */
+        memset(&sb_title_ctx.history,0,sizeof sb_title_ctx.history);
+    }else if(!sb_title_writable(d) || (!old && (sb_title_ctx.history.count || sb_title_ctx.history.bad))){
         direct_status("Title unavailable - inspect active project");return;
     }
     if((s->filter_page=hp_lease())==HP_NONE){direct_status("Track RAM full");return;}
@@ -1186,7 +1211,7 @@ static void sb_copy_guard_begin(struct sb_state *s){
 static void sb_title_input(struct sb_state *s,uint32_t push,int sel,int k1,int k2){
     struct song_native_deps *d=sb_deps(s);struct song_name_editor e;
     memcpy(&e,track_pcm[s->filter_page],sizeof e);
-    if(!d || !sb_save_binding(d,d->project) || cb_song_recording_busy() || (push&(1u<<B_HOME))){
+    if(!d || !sb_save_binding(d,sb_guard_current(s,d)) || cb_song_recording_busy() || (push&(1u<<B_HOME))){
         sb_filter_release(s);app_redraw();return;
     }
     if(k2)song_name_bank(&e,1,k2);
@@ -1255,7 +1280,7 @@ static void sb_filter_frame(const struct sb_state *s){
     const int rename=s->title_edit && e.intent==SONG_NAME_RENAME;
     const int rebind=s->title_edit && !rename && sb_title_ctx.history.count;
     const int unchanged=rename && sb_unchanged_name(&e,sb_title(sb_deps(s)));
-    panel_header("SONGS",rename?"Rename":rebind?"Rebind":s->title_edit?"Title":"Search",P_MINT,left);
+    panel_header("SONGS",s->copy?"Name copy":rename?"Rename":rebind?"Rebind":s->title_edit?"Title":"Search",P_MINT,left);
     if(!s->title_edit)sb_named_header(s,left,P_MINT);
     cv_begin(240,7,C_BLACK);cv_blit(0,18);song_panel_title(&e);
     cv_begin(240,32,C_BLACK);
@@ -1263,13 +1288,13 @@ static void sb_filter_frame(const struct sb_state *s){
     static const char *const banks[]={"ABC","abc","123","Symbols"};
     cv_text(232-text_w(&FONT_XS,banks[e.bank]),0,&FONT_XS,banks[e.bank],P_SKY);
     cv_text(130,0,&FONT_XS,"K2 Bank",P_GRAY);
-    if(rebind || rename){
+    if(rebind || rename || s->copy){
         const struct song_native_deps *d=sb_deps(s);
         char location[36];
         panel_value(location,rebind?"Changed: pack ":"Pack ",d->pack+1u," / slot ");
-        cb_number(d->project+1u,location+panel_len(location));
+        cb_number(sb_guard_current(s,d)+1u,location+panel_len(location));
         cv_text(8,16,&FONT_XS,location,rebind?P_WARN:P_MINT);
-        if(rename && (unchanged || !e.length) && song_draft.length){
+        if((rename || s->copy) && (unchanged || !e.length) && song_draft.length){
             const char *hint="EDIT Draft";
             cv_text(232-text_w(&FONT_XS,hint),16,&FONT_XS,hint,P_SKY);
         }
@@ -1332,7 +1357,11 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
         else sb_context_changed();
         return 1;
     }
-    if(s->copy){if(push&(1u<<B_SEL))sb_copy_guard_begin(s);return 1;}
+    if(s->copy){
+        if(push&(1u<<B_SEL))sb_copy_guard_begin(s);
+        else if(k4<0 && sb_copy_done(s))sb_title_begin(s,sb_deps(s));
+        return 1;
+    }
     if(s->joined)return 1;
     if(s->phase==SB_FAILED){
         if(push&(1u<<B_SEL)){sb_queue(s,2,s->pack,0,0);sb_poll();}
@@ -1636,6 +1665,10 @@ static void sb_guide_detail(const struct sb_state *s,const struct song_native_de
 }
 static void sb_native_detail(const struct sb_state *s){
     struct song_list_row row;sb_native_row(s,&row);
+    if(s->copy && (sc.title || sb_copy_done(s))){
+        row.name=sc.title?"Title destination":"Buddy copy destination";
+        row.pack_slot=sc.pack;row.project_slot=sc.dest+1;
+    }
     song_detail_draw(&row,0,0,0,0);sb_named_header(s,"SEQ  Back",P_LILAC);
     const struct song_native_deps *d=sb_deps(s);
     if(!d){song_list_footer(s->error==8?"Track RAM full":"EDIT Inspect","Open blocked",P_WARN);return;}
@@ -1644,21 +1677,21 @@ static void sb_native_detail(const struct sb_state *s){
         sb_named_header(s,"Title refused",P_LILAC);
         for(unsigned i=0;i<5;i++){
             cv_begin(240,24,C_BLACK);
-            const char *msg=i==0?"Title not saved":i==1?direct.status:i==2?"No title write opened":i==4?"EDIT Inspect to retry":0;
+            const char *msg=i==0?"Title not saved":i==1?direct.status:i==2?"No title write opened":i==4?(s->copy?"SEQ Exit":"EDIT Inspect to retry"):0;
             if(msg)song_list_text(10,3,220,&FONT_XS,msg,i==0?P_WARN:P_TEXT);
             cv_blit(0,88+i*24);
         }
-        song_list_footer("SEQ Back","EDIT Inspect",P_WARN);return;
+        song_list_footer(s->copy?"SEQ Exit":"SEQ Back",s->copy?"Copy kept":"EDIT Inspect",P_WARN);return;
     }
     if(sb_guard_active() || sb_title_ctx.state==ST_RECHECK || sb_title_ctx.state==ST_WRITE_WAIT){
         const struct sb_title_guard *guard=title_guard;
-        sb_named_header(s,s->copy?"Copy safety":"Title safety",P_LILAC);
+        sb_named_header(s,sc_armed()?"Copy safety":"Title safety",P_LILAC);
         for(unsigned i=0;i<5;i++){
             cv_begin(240,24,C_BLACK);
             char progress[32];
             const char *msg=i==0?"Checking pack sample refs":i==1?
                 (sb_title_ctx.state==ST_GUARD_LIST?"List saved projects":sb_title_ctx.state==ST_GUARD_RELIST?"Recheck project list":sb_title_ctx.state==ST_RECHECK?"Recheck current project":sb_title_ctx.state==ST_WRITE_WAIT?"Preparing writer":0):
-                i==3?"No files changed yet":i==4?"SEQ Exit":0;
+                i==3?(sb_copy_done(s)?"No title written yet":"No files changed yet"):i==4?"SEQ Exit":0;
             if(i==2 && guard && sb_title_ctx.state==ST_GUARD_NATIVE){
                 panel_value(progress,"Projects ",guard->checked," / ");cb_number(guard->total,progress+panel_len(progress));msg=progress;
             }
@@ -1668,6 +1701,7 @@ static void sb_native_detail(const struct sb_state *s){
         song_list_footer("SEQ Cancel","Checking references",P_WARN);return;
     }
     if(s->copy){
+        const int name_copy=sb_can_name_copy(s,d);
         sb_named_header(s,sc.title?"Song title":"Buddy copy",P_LILAC);
         char route[32];panel_value(route,"Source ",sc.source+1u," to ");cb_number(sc.dest+1u,route+panel_len(route));
         for(unsigned i=0;i<5;i++){
@@ -1675,7 +1709,7 @@ static void sb_native_detail(const struct sb_state *s){
             const struct st_observer *t=sb_title(d);
             const char *msg=sc.title?(i==0 && t?t->title:i==1?direct.status:i==2?"Saved native bytes only":i==3?"Not a whole-song save":i==4?"SEQ Exit":0):
                 i==0?route:i==1?direct.status:i==2?"Never overwrites source files":
-                i==3?"Same-pack take refs shared":i==4?(sc.stage==SC_ARM?"SEL Confirm copy":"SEQ Exit / stop pending"):0;
+                i==3?"Same-pack take refs shared":i==4?(sc.stage==SC_ARM?"SEL Confirm copy":name_copy?"K4 left Name copy":"SEQ Exit / stop pending"):0;
             if(msg)song_list_text(10,3,220,&FONT_XS,msg,sc.stage==SC_DONE?P_MINT:P_TEXT);
             cv_blit(0,88+i*24);
         }
