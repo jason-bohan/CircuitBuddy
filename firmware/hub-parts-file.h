@@ -276,6 +276,9 @@ static void hpf_name(unsigned id,const uint8_t *s,unsigned len){
         if(f->tried==2)return;
         f->tried=2;   /* a target row must positively match the new name */
     }
+    /* A joined SAVE counts the knob file's listed generations from this
+       same fresh listing, to size its slot preflight (#1014). */
+    if(!confirming && bs_join_state==BS_PARTS && bs_knob_files<2 && ks_name_gen(s,len,f->project+1u))bs_knob_files++;
     unsigned i=0;
     while(i<len && s[i]>='0' && s[i]<='9')i++;
     if(i && i<len && s[i]=='_'){
@@ -317,7 +320,7 @@ static void hpf_list_reset(void){
     struct hpf_state *f=hpf(0);
     if(f){
         if(f->phase==HPF_CONFIRM_LIST)f->tried=0;
-        else{f->slot[0]=f->slot[1]=HPF_NONE;f->gen[0]=f->gen[1]=0;f->listed=0;}
+        else{f->slot[0]=f->slot[1]=HPF_NONE;f->gen[0]=f->gen[1]=0;f->listed=0;bs_knob_files=0;}
     }
 }
 static const uint8_t *hpf_check_ref(struct hpf_state *f){
@@ -758,23 +761,31 @@ static void hpf_list_done(void){
     }
     if(f->phase==HPF_ALLOC_LIST){
         struct pack_ref_guard *g=prg();
+        const unsigned rotate=bs_parts_rotates;
         if(!g || g->owner!=PRG_PARTS || g->stage!=PRG_SEALED ||
-           !hpf_confirm_valid(f) || f->slot[1]!=HPF_NONE ||
+           !hpf_confirm_valid(f) || (f->slot[1]!=HPF_NONE)!=rotate ||
            f->newgen!=(f->slot[0]==HPF_NONE?1u:f->gen[0]%9999u+1u)){
             f->load_pending=0;f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
             direct_status("Parts allocation changed - save again");return;
         }
         /* A joined SAVE whose knob file also needs a new slot reserves both
            from this one scan, or writes nothing (#1014). */
-        const unsigned need=1u+(bs_join_state==BS_PARTS && bs_knobs_need_slot());
+        const unsigned need=!rotate+(bs_join_state==BS_PARTS && bs_knobs_need_slot());
         unsigned safe=0;
         for(unsigned id=0;id<128;id++)safe+=!((direct.seen[id/8]|g->refs[id/8])&(1u<<(id%8)));
-        if(safe && safe<need){
+        if(bs_join_state==BS_PARTS && safe<need && (safe || rotate)){
             f->load_pending=0;f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
             bp_store_drop_snapshot();
-            bs_join_status(BS_REFUSED,"Need 2 unreferenced slots: nothing saved");return;
+            bs_join_status(BS_REFUSED,need==2?"Need 2 unreferenced slots: nothing saved":
+                                              "No unreferenced slot for knobs: nothing saved");return;
         }
-        if(bs_join_state==BS_PARTS)bs_proof_keep(g->refs,f->pack,f->project);
+        if(bs_join_state==BS_PARTS)bs_proof_keep(g->refs,g->projects,g->dir_crc,g->total,f->pack,f->project);
+        if(rotate){
+            /* Parts overwrites its own older generation: verify it as usual. */
+            prg_release(PRG_PARTS);
+            f->phase=HPF_VERIFY;f->tried=0;f->load_pending=2;
+            direct.quiet=plat_ms()+250;return;
+        }
         for(unsigned id=0;id<128;id++){
             if((direct.seen[id/8]|g->refs[id/8])&(1u<<(id%8)))continue;
             f->target=(uint8_t)id;
@@ -791,9 +802,18 @@ static void hpf_list_done(void){
         f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
         direct_status("Project changed - parts not saved");return;
     }
-    if(f->slot[1]!=HPF_NONE){
+    bs_parts_rotates=f->slot[1]!=HPF_NONE;
+    if(bs_parts_rotates && !(bs_join_state==BS_PARTS && bs_knobs_need_slot())){
         f->phase=HPF_VERIFY;f->tried=0;f->load_pending=2;
         direct.quiet=plat_ms()+250;return;
+    }
+    if(bs_parts_rotates){
+        /* Joined SAVE: Parts rotates, but the knob file needs a new slot.
+           Scan once now so a short card refuses before the rotation. */
+        f->phase=HPF_REF_SCAN;
+        if(prg_start(PRG_PARTS,f->pack))return;
+        f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
+        direct_status("Track RAM full - parts not saved");return;
     }
     for(unsigned id=0;id<128;id++)if(!(direct.seen[id/8]&(1u<<(id%8)))){
         /* This first directory is only a provisional capacity check. Keep the

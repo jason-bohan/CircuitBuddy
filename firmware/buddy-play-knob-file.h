@@ -105,21 +105,28 @@ static uint8_t bs_join_state,ks_rows_observed;
    references observed during that scan, not that no native file was
    silently rewritten in place afterwards. */
 static int ks_same_project(void);
-static struct { uint8_t refs[16],valid,pack,project; } bs_proof;
+static int prg_start_relist(unsigned owner,unsigned pack,const uint8_t *refs,
+                            const uint8_t *projects,const uint8_t *dir_crc,unsigned total);
+static struct { uint8_t refs[16],projects[8],dir_crc[4],total,valid,pack,project; } bs_proof;
+static uint8_t bs_knob_files,bs_parts_rotates;
 static void bs_join_status(unsigned state,const char *status){
     bs_join_state=(uint8_t)state;direct_status(status);cb_dirty=1;
     if(state<BS_PARTS || state>BS_KNOBS)bs_proof.valid=0;
 }
-static void bs_proof_keep(const uint8_t *refs,unsigned pack,unsigned project){
-    memcpy(bs_proof.refs,refs,16);bs_proof.pack=(uint8_t)pack;bs_proof.project=(uint8_t)project;
+static void bs_proof_keep(const uint8_t *refs,const uint8_t *projects,const uint8_t *dir_crc,
+                          unsigned total,unsigned pack,unsigned project){
+    memcpy(bs_proof.refs,refs,16);memcpy(bs_proof.projects,projects,8);
+    memcpy(bs_proof.dir_crc,dir_crc,4);bs_proof.total=(uint8_t)total;
+    bs_proof.pack=(uint8_t)pack;bs_proof.project=(uint8_t)project;
     bs_proof.valid=1;
 }
 static int bs_proof_current(void){
     return bs_proof.valid && bs_join_state==BS_KNOBS && ks_same_project() &&
         bs_proof.pack==direct.pack && bs_proof.project==direct.project;
 }
-/* Will the knob writer need a new slot? It has fewer than two generations. */
-static int bs_knobs_need_slot(void){return bp_ks.slot[1]==KS_NONE;}
+/* Will the knob writer need a new slot? Counted from the Parts writer's
+   own fresh listing (bs_knob_files), not from an older knob listing. */
+static int bs_knobs_need_slot(void){return bs_knob_files<2;}
 static void bs_join_stop_pending(void){
     if(bs_join_state==BS_PARTS){
         bp_store_drop_snapshot();bs_join_status(BS_PARTS_STOPPED,"Buddy SAVE stopping after parts");
@@ -134,24 +141,30 @@ static void bs_join_parts_done(void){
 static int ks_row_set(unsigned k){return (ks_snapshot_byte(k,BP_SESSION_CORE_BYTES-1)&128u)!=0;}
 
 /* ---- listing: "NN_CB Knobs PP-GGGG.wav" for the loaded project ---- */
-static void bp_store_name(unsigned id,const uint8_t *s,unsigned len){
-    if(!direct.known_project || id>=128)return;
+/* The generation of "NN_CB Knobs PP-GGGG.wav" for project number `number`, or 0. */
+static unsigned ks_name_gen(const uint8_t *s,unsigned len,unsigned number){
     unsigned i=0;
     while(i<len && s[i]>='0' && s[i]<='9')i++;
     if(i && i<len && s[i]=='_')i++;else i=0;
     while(len>i && !s[len-1])len--;
     static const char want[]="cb knobs ";
-    if(len-i!=20)return;
-    for(unsigned j=0;j<9;j++)if((s[i+j]|32)!=(unsigned)want[j] && !(want[j]==' ' && s[i+j]==' '))return;
+    if(len-i!=20)return 0;
+    for(unsigned j=0;j<9;j++)if((s[i+j]|32)!=(unsigned)want[j] && !(want[j]==' ' && s[i+j]==' '))return 0;
     const uint8_t *p=s+i+9;
     unsigned num[2]={0,0};
     for(unsigned j=0;j<7;j++){
-        if(j==2){if(p[j]!='-')return;continue;}
-        if(p[j]<'0' || p[j]>'9')return;
+        if(j==2){if(p[j]!='-')return 0;continue;}
+        if(p[j]<'0' || p[j]>'9')return 0;
         num[j>2]=num[j>2]*10u+(p[j]-'0');
     }
-    if((p[7]|0)!='.' || (p[8]|32)!='w' || (p[9]|32)!='a' || (p[10]|32)!='v')return;
-    if(num[0]!=direct.project+1u || !num[1])return;
+    if((p[7]|0)!='.' || (p[8]|32)!='w' || (p[9]|32)!='a' || (p[10]|32)!='v')return 0;
+    if(num[0]!=number || !num[1])return 0;
+    return num[1];
+}
+static void bp_store_name(unsigned id,const uint8_t *s,unsigned len){
+    if(!direct.known_project || id>=128)return;
+    unsigned num[2]={0,ks_name_gen(s,len,direct.project+1u)};
+    if(!num[1])return;
     /* Keep the two newest: slot[0] newest, slot[1] the other. */
     if(bp_ks.slot[0]==KS_NONE || ks_newer(num[1],bp_ks.gen[0])){
         bp_ks.slot[1]=bp_ks.slot[0];bp_ks.gen[1]=bp_ks.gen[0];
@@ -438,10 +451,8 @@ static void bp_store_list_done(void){
         if(bp_ks.slot[1]!=KS_NONE || bp_ks.newgen!=(bp_ks.slot[0]==KS_NONE?1u:bp_ks.gen[0]%9999u+1u)){
             bp_store_drop_snapshot();direct_status("Knob allocation changed - save again");return;
         }
-        const int joined=bs_proof_current();
         for(unsigned id=0;id<128;id++){
-            if(direct.seen[id/8]&(1u<<(id%8)))continue;
-            if(joined?(bs_proof.refs[id/8]&(1u<<(id%8))):!prg_available(PRG_KNOBS,id))continue;
+            if((direct.seen[id/8]&(1u<<(id%8))) || !prg_available(PRG_KNOBS,id))continue;
             prg_release(PRG_KNOBS);ks_start_write(id);return;
         }
         bp_store_drop_snapshot();direct_status("No unreferenced slot: knobs not saved");direct.quiet=plat_ms()+250;return;
@@ -453,13 +464,13 @@ static void bp_store_list_done(void){
     for(unsigned id=0;id<128;id++)
         if(!(direct.seen[id/8]&(1u<<(id%8)))){
             bp_ks.newgen=(uint16_t)(bp_ks.slot[0]==KS_NONE?1u:bp_ks.gen[0]%9999u+1u);
-            if(bs_proof_current()){
-                /* The joined SAVE already scanned every saved project:
-                   fresh settings and a strict relist, then allocate. */
-                bp_ks.phase=KS_ALLOC_SETTINGS;direct_begin(DR_KNOB_LIST);return;
-            }
             bp_ks.phase=KS_REF_SCAN;
-            if(prg_start(PRG_KNOBS,bp_ks.pack))return;
+            /* The joined SAVE already read every saved project: relist only
+               the project directory and require it unchanged, then fresh
+               settings and a strict PCM relist before allocating. */
+            if(bs_proof_current()?prg_start_relist(PRG_KNOBS,bp_ks.pack,bs_proof.refs,bs_proof.projects,
+                                                   bs_proof.dir_crc,bs_proof.total):
+               prg_start(PRG_KNOBS,bp_ks.pack))return;
             bp_store_drop_snapshot();direct_status("Track RAM full - knobs not saved");direct.quiet=plat_ms()+250;return;
         }
     bp_store_drop_snapshot();direct_status("No free slot: knobs not saved");direct.quiet=plat_ms()+250;
