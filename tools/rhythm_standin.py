@@ -88,9 +88,10 @@ class RhythmStandin:
         # Change 0-63 loads that project at once (Novation's programmer's reference).
         # program_change_echo: also send it back, as Program Change Tx might.
         self.program_change_rx, self.program_change_echo = True, False
-        # The Renode 7474 bench (2026-12-25) saw the load count move on every Program
-        # Change but the slot word only on some: False keeps the slot word as it was.
-        self.load_moves_slot = True
+        # The Renode 7474 bench (2026-12-25): every Program Change moves the load count,
+        # but a load the Rhythm rejects leaves the slot word (and the project) as it was.
+        # False models a rejected load.
+        self.load_accepted = True
         self.slot = None
         self.start()
 
@@ -200,7 +201,7 @@ class RhythmStandin:
         if msg[0] != 0xF0:
             self.received.append(msg)
             if msg[0] == 0xCF and len(msg) > 1 and msg[1] < 64 and self.program_change_rx:
-                self.apply_project(msg[1] if self.load_moves_slot or self.slot is None else self.slot)
+                self.apply_project(msg[1] if self.load_accepted or self.slot is None else self.slot)
                 return [[0xCF, msg[1]]] if self.program_change_echo else []
             return []
         return sdk_answer(self, msg, self.channels, self.pack)

@@ -50,7 +50,7 @@ class HubSongLoad(song_open.HubSongOpen):
     def setUp(self):
         super().setUp()
         self.c.rhythm.program_change_rx, self.c.rhythm.program_change_echo = True, False
-        self.c.rhythm.load_moves_slot = True
+        self.c.rhythm.load_accepted = True
 
     def guide_to_project_step(self, pack=8, playing_slot=2):
         """The Rhythm plays another project (slot 2) in pack A; the owner
@@ -112,20 +112,38 @@ class HubSongLoad(song_open.HubSongOpen):
         self.assertEqual(self.program_changes(start), [[0xcf, 5]])
         self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5)
 
-    def test_load_count_confirms_when_the_slot_word_stays(self):
-        """Renode 7474, 2026-12-25: every Program Change moved the load count,
-        but the stock slot word kept the old slot for some loads."""
+    def test_rejected_load_is_not_confirmed(self):
+        """Renode 7474, 2026-12-25: a rejected load still moves the load count
+        (Buddy Grid's AF 67 changes), but the slot word keeps the old project."""
         c = self.c
-        c.rhythm.load_moves_slot = False
+        c.rhythm.load_accepted = False
         self.guide_to_project_step()
-        applies, start = c.rhythm.applies, len(c.hub_log)
+        applies, start, reads = c.rhythm.applies, len(c.hub_log), len(c.card.reads)
+        c.fm1_tap("SEL"); c.pump(300)
+        c.fm1_tap("SEL"); c.pump(4500)
+        self.assertEqual(self.program_changes(start), [[0xcf, 5]])
+        self.assertEqual(c.rhythm.applies, applies + 1, "the load count moved")
+        self.assertEqual(c.rhythm.slot, 2, "the Rhythm stayed on its project")
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"), 2)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 2, "not confirmed")
+        self.assertEqual(c.fm1_value("songs_open_status"), text_hash("No load seen - Program Change Rx?"))
+        self.assertEqual(c.card.reads[reads:], [], "no recheck")
+
+    def test_reload_of_the_current_project_asks_the_owner(self):
+        """Already on the song's slot: a reload can't be told from a rejected
+        request, so the owner checks the Rhythm and confirms."""
+        c = self.c
+        self.guide_to_project_step(playing_slot=5)
+        start = len(c.hub_log)
         c.fm1_tap("SEL"); c.pump(300)
         c.fm1_tap("SEL"); c.pump(3500)
         self.assertEqual(self.program_changes(start), [[0xcf, 5]])
-        self.assertEqual(c.rhythm.applies, applies + 1)
-        self.assertEqual(c.rhythm.slot, 2, "the slot word still says 2")
         self.assertEqual(c.fm1_value("songs_test_guide_reported"), 5)
-        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5, "the load count is the proof")
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 2, "waits for SEL Confirm")
+        self.assertEqual(c.fm1_value("songs_open_status"), text_hash("Reload sent - check Rhythm, SEL"))
+        c.fm1_tap("SEL"); c.pump(2500)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5)
+        self.assertEqual(len(self.program_changes(start)), 1)
 
     def test_without_program_change_rx_nothing_loads(self):
         c = self.c
