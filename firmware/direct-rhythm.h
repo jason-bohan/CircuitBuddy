@@ -78,6 +78,8 @@ static void direct_retire_bp_project(void){
 static void bp_store_name(unsigned id,const uint8_t *s,unsigned len);
 static int bp_store_names_done(void);
 static void bp_store_list_done(void);
+static int bp_store_settings_pending(void);
+static void bp_store_settings_done(void);
 static void bp_store_read_byte(unsigned pos,uint8_t b);
 static int bp_store_read_done(void);
 static void bp_store_failed(enum direct_job job);
@@ -308,7 +310,7 @@ static void direct_begin(enum direct_job job){
     direct_end();
     if(direct.close_pending){
         /* Parts owns a leased SAVE snapshot even before the next job opens. */
-        if((job>=DR_PART_SETTINGS && job<=DR_PART_WRITE) || job==DR_SONG_PACKS || job==DR_SONG_PROJECTS || job==DR_SONG_PROJECT || job==DR_SONG_PCM || job==DR_SONG_PCM_READ || job==DR_SONG_GUIDE_SETTINGS)direct.job=job;
+        if((job>=DR_PART_SETTINGS && job<=DR_PART_WRITE) || (job==DR_KNOB_LIST && bp_store_settings_pending()) || job==DR_SONG_PACKS || job==DR_SONG_PROJECTS || job==DR_SONG_PROJECT || job==DR_SONG_PCM || job==DR_SONG_PCM_READ || job==DR_SONG_GUIDE_SETTINGS)direct.job=job;
         direct_fail("USB busy - tap again");return;
     }
     if(job==DR_NAMES && direct_sample_unknown(direct.row)){
@@ -322,7 +324,7 @@ static void direct_begin(enum direct_job job){
     if(job==DR_PLAY_NAMES || job==DR_KNOB_LIST){bp_ks.slot[0]=bp_ks.slot[1]=255;bp_ks.gen[0]=bp_ks.gen[1]=0;}
     if(job==DR_PART_LIST)hpf_list_reset();
     memset(direct.seen,0,sizeof direct.seen);
-    if(job==DR_SETTINGS || job==DR_PLAY_SETTINGS || job==DR_TAKE_SETTINGS || job==DR_PART_SETTINGS || job==DR_SWAP_SETTINGS || job==DR_SONG_GUIDE_SETTINGS){
+    if(job==DR_SETTINGS || job==DR_PLAY_SETTINGS || job==DR_TAKE_SETTINGS || job==DR_PART_SETTINGS || job==DR_SWAP_SETTINGS || job==DR_SONG_GUIDE_SETTINGS || (job==DR_KNOB_LIST && bp_store_settings_pending())){
         uint8_t query=73;
         if(!direct_send(&query,1,1))direct_fail("USB busy - tap again");
     }else{
@@ -762,6 +764,8 @@ static void direct_finish_frame(unsigned n){
             if(direct.bp_listed==direct.pack+1u)direct_play_picked();
             else if(lib_playing())direct_play_defer();
             else direct_begin(DR_PLAY_NAMES);
+        }else if(direct.job==DR_KNOB_LIST && bp_store_settings_pending()){
+            bp_store_settings_done();
         }else if(direct.job==DR_TAKE_SETTINGS){
             rs_settings_done();
         }else if(direct.job==DR_PART_SETTINGS){

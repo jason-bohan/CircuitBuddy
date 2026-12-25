@@ -54,6 +54,19 @@ def open_pack(rows):
             + frame(PREFIX[:6] + [9, 0, 1, 2, 3, 4, 10, 6, 7, *([0] * 10), 1]) + pack_listing(rows))
 
 
+def confirm_save(rows, target, generation, cutoff=55):
+    """Fresh settings, directory and exact byte read after rename ACK."""
+    new_name=f"{target:02}_CB Knobs 05-{generation:04}.wav"
+    refreshed=[(slot,name) for slot,name in rows if slot!=target]+[(target,new_name)]
+    expected=DEFAULTS.copy()
+    expected[CUTOFF]=cutoff
+    return (["wait 60", "expect direct_job 10"]
+            + frame(PREFIX[:6]+[9,0,1,2,3,4,10,6,7,*([0]*10),1])
+            + ["wait 60"]+pack_listing(refreshed)+["wait 60", "expect direct_job 9"]
+            + read_reply(target,knob_file([("Ember Bass",session_row(expected))],gen=generation))
+            + ["wait 80","expect direct_job 0",f"expect knob_slot0 {target}",f"expect knob_gen0 {generation}"])
+
+
 def sent_messages(midi):
     messages, current = [], []
     for triple in re.findall(r"ms: ([0-9A-F]{2} [0-9A-F]{2} [0-9A-F]{2}) -> USBH", midi):
@@ -147,6 +160,7 @@ class KnobFile(unittest.TestCase):
             if finish:
                 script += ack(*nib(1), 5, 1, 11) + ["wait 100"]
                 script += ack(*nib(2), 5, 1, 11) + ["wait 100"] + ack(5, 1, 11)
+                script += confirm_save(rows,11,4)
             else:
                 script += ["usbh unplug", "wait 60"]
         return self.play(script), rows, corrupt, older
@@ -242,7 +256,7 @@ class KnobFile(unittest.TestCase):
         handle = [5, 1, 0]
         script += ack() + ["wait 40"] + ack(*nib(0), *handle) + ["wait 900", BEACON, "wait 600"]
         script += ack(*nib(1), *handle) + ["wait 60"] + ack(*nib(2), *handle) + ["wait 60"] + ack(*handle)
-        script += ["wait 60", "expect direct_job 0", "expect knob_slot0 0"]
+        script += confirm_save(rows,0,1)
         self.assertEqual(self.written(self.play(script))[-1][1:4], handle)
 
     def test_a_project_without_a_file_starts_from_the_defaults(self):
@@ -262,7 +276,7 @@ class KnobFile(unittest.TestCase):
         handle = [5, 1, target]
         script += ack(*nib(0), *handle) + ["wait 1500", BEACON, "wait 1500", BEACON]
         script += ack(*nib(1), *handle) + ["wait 300"] + ack(*nib(2), *handle) + ["wait 60"] + ack(*handle)
-        script += ["wait 60", "expect direct_job 0", f"expect knob_slot0 {target}", BEACON]
+        script += confirm_save(rows,target,1)+[BEACON]
         return self.play(script)
 
     def save_during_change(self, change, before_header_ack=False):
@@ -315,7 +329,7 @@ class KnobFile(unittest.TestCase):
         self.assertEqual(int("".join(f"{d:x}" for d in header[13:21]), 16), len(data))
         self.assertEqual(int("".join(f"{d:x}" for d in crc[12:20]), 16), zlib.crc32(data))
         self.assertEqual(bytes(rename[4:]).decode(), "02_CB Knobs 05-0001.wav")
-        order = [m[0] for m in sent if m[0] in (1, 2, 3, 7)]
+        order = [m[0] for m in sent if m[0] in (2, 3, 7) or (m[0]==1 and m[12:13]==[1])]
         self.assertEqual(order[-4:], [1, 2, 3, 7])           # the name goes on after the CRC
         self.assertEqual(data[:4], b"RIFF")
         self.assertEqual(data[36:40], b"cbks")
@@ -345,7 +359,7 @@ class KnobFile(unittest.TestCase):
         handle = [5, 1, 9]
         script += ack(*nib(0), *handle) + ["wait 1500", BEACON, "wait 1500", BEACON]
         script += ack(*nib(1), *handle) + ["wait 300"] + ack(*nib(2), *handle) + ["wait 60"] + ack(*handle)
-        script += ["wait 60", "expect knob_slot0 9", "expect knob_gen0 9", "expect knob_slot1 11", BEACON]
+        script += confirm_save(rows,9,9)+["expect knob_slot1 11",BEACON]
         return self.play(script)
 
     def test_a_refused_write_keeps_the_old_files_and_never_renames(self):

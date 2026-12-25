@@ -12,7 +12,8 @@
  * PP from 01, generation GGGG). Before rewriting either copy, a save verifies
  * the other one is readable. It prefers keeping the newest, but keeps the older
  * one instead if that's the only readable copy. The rename is the last
- * step, after the Rhythm has acknowledged the whole file and its CRC. Loading reads
+ * write step, after the Rhythm has acknowledged the whole file and its CRC.
+ * SAVE success requires a fresh settings/list/read verification. Loading reads
  * the newest; if that read fails it reads the other.
  *
  * SAVE on the Buddy Play page writes; nothing writes on its own. Before writing, a
@@ -39,6 +40,8 @@ static int ks_newer(unsigned a,unsigned b){
     unsigned d=(a+9999u-b)%9999u;
     return d && d<5000u;
 }
+enum { KS_BEGIN, KS_HEADER, KS_STREAM, KS_BLOCK, KS_CRC, KS_NAME, KS_CONFIRM_SETTINGS, KS_CONFIRM_LIST };
+#define KS_CONFIRM 2u
 static int ks_busy(void){return direct.job>=DR_KNOB_READ;}
 /* SAVE preflight, transfer and its backup check/queued retry are deliberate
    operations. A normal knob recall (verify=0) is not a SAVE. */
@@ -83,7 +86,21 @@ static int ks_same_project(void){
 static void ks_start_write(unsigned target);
 /* A pending SAVE owns only its listing/backup read or unopened write. Do
    not fall back to another backup or keep a queued write after Start/clock. */
+static void ks_unverified(void){
+    bp_ks.verify=bp_ks.retry=0;
+    direct_end();direct.quiet=plat_ms()+250;
+    direct_status("Knob SAVE not verified");cb_dirty=1;
+}
+static int bp_store_settings_pending(void){
+    return bp_ks.verify==KS_CONFIRM && bp_ks.phase==KS_CONFIRM_SETTINGS;
+}
+static void bp_store_settings_done(void){
+    if(!ks_same_project() || lib_playing()){ks_unverified();return;}
+    bp_ks.phase=KS_CONFIRM_LIST;
+    direct_begin(DR_KNOB_LIST);
+}
 static void ks_stop_save(void){
+    if(bp_ks.verify==KS_CONFIRM){ks_unverified();return;}
     bp_ks.verify=bp_ks.retry=0;
     if(direct.job==DR_KNOB_LIST || direct.job==DR_KNOB_READ || direct.job==DR_KNOB_WRITE)direct_end();
     direct.quiet=plat_ms()+250;
@@ -153,6 +170,14 @@ static void bp_store_read_byte(unsigned pos,uint8_t b){
     }
 }
 static int bp_store_read_done(void){
+    if(bp_ks.verify==KS_CONFIRM){
+        if(!ks_same_project() || lib_playing() || bp_ks.bad || bp_ks.readgen!=bp_ks.newgen ||
+           bp_ks.out_len!=direct.declared || bp_ks.crc!=direct.crc ||
+           bp_ks.size!=8u+KS_ROW*bp_ks.rows){ks_unverified();return 1;}
+        bp_ks.verify=bp_ks.retry=0;
+        direct_end();direct.quiet=plat_ms()+250;
+        direct_status("Knobs saved to Rhythm");cb_dirty=1;return 1;
+    }
     if(bp_ks.bad || bp_ks.size!=8u+KS_ROW*bp_ks.rows || 44u+bp_ks.size>direct.declared ||
        bp_ks.readgen!=bp_ks.gen[bp_ks.tried])return 0;
     if(bp_ks.verify){
@@ -250,6 +275,7 @@ static int ks_crc_msg(void){
     bp_ks.cache_r=bp_ks.cache_k=0;
     for(unsigned i=0;i<n;i++)crc=cb_crc32_byte(crc,ks_file_byte(i));
     uint8_t m[1+8+3+8];
+    bp_ks.crc=crc;bp_ks.out_len=n;
     m[0]=3;ks_digits(m+1,2);m[9]=5;m[10]=bp_ks.pack;m[11]=bp_ks.target;ks_digits(m+12,~crc);
     return ks_send(m,sizeof m);
 }
@@ -267,7 +293,6 @@ static int ks_rename(void){
     m[o++]='.';m[o++]='w';m[o++]='a';m[o++]='v';
     return ks_send(m,o);
 }
-enum { KS_BEGIN, KS_HEADER, KS_STREAM, KS_BLOCK, KS_CRC, KS_NAME };
 static void ks_start_write(unsigned target){
     if(lib_playing()){ks_stop_save();return;}
     bp_ks.target=(uint8_t)target;
@@ -279,6 +304,11 @@ static void ks_start_write(unsigned target){
 }
 /* With two files, filename order is not proof that either copy is usable. */
 static void bp_store_list_done(void){
+    if(bp_ks.verify==KS_CONFIRM){
+        if(!ks_same_project() || lib_playing() || bp_ks.slot[0]!=bp_ks.target ||
+           bp_ks.gen[0]!=bp_ks.newgen || bp_ks.gen[1]==bp_ks.newgen){ks_unverified();return;}
+        direct_status("Verifying saved knobs");ks_start_read(0);return;
+    }
     direct_end();
     if(!ks_same_project()){direct_status("Project changed - knobs not saved");return;}
     if(lib_playing()){ks_stop_save();return;}
@@ -317,12 +347,12 @@ static void bp_store_reply(const uint8_t *h,unsigned n){
         if(!ks_rename()){direct_fail("USB busy - knobs not saved");return;}
         bp_ks.phase=KS_NAME;break;
     case KS_NAME:{
-        /* The new file is complete and named: it is now the newest. */
-        bp_ks.slot[1]=bp_ks.slot[0]==bp_ks.target?KS_NONE:bp_ks.slot[0];
-        bp_ks.gen[1]=bp_ks.gen[0];
-        bp_ks.slot[0]=bp_ks.target;bp_ks.gen[0]=bp_ks.newgen;
-        direct_end();direct.quiet=plat_ms()+250;
-        direct_status("Knobs saved to Rhythm");cb_dirty=1;
+        /* A rename ACK is not durable-byte proof. Reconfirm the pack,
+           find the newly named generation, and read it without loading rows. */
+        bp_ks.verify=KS_CONFIRM;bp_ks.phase=KS_CONFIRM_SETTINGS;
+        if(!ks_same_project() || lib_playing()){ks_unverified();return;}
+        direct_status("Verifying saved knobs");cb_dirty=1;
+        direct_begin(DR_KNOB_LIST);
         break;}
     default: break;
     }
@@ -338,6 +368,12 @@ static int bp_store_clock_gate(void){
 }
 /* Each frame: stream the data block as room allows, or start a pending read. */
 static void bp_store_poll(void){
+    if(bp_ks.verify==KS_CONFIRM && direct.job!=DR_KNOB_LIST && direct.job!=DR_KNOB_READ){
+        /* A different direct job retired the confirmation. Do not claim
+           success or end that other job, and never queue another write. */
+        bp_ks.verify=bp_ks.retry=0;
+        direct_status("Knob SAVE not verified");cb_dirty=1;
+    }
     if(bp_store_clock_gate())return;
     if(direct.job==DR_KNOB_WRITE && bp_ks.phase==KS_STREAM){
         unsigned before=bp_ks.out;
@@ -370,6 +406,7 @@ static void bp_store_poll(void){
     }
 }
 static void bp_store_failed(enum direct_job job){
+    if(bp_ks.verify==KS_CONFIRM){ks_unverified();return;}
     if(job==DR_KNOB_READ){
         if(bp_ks.loaded==2)return;  /* project changed; old read cannot become ready */
         if(bp_ks.verify){
