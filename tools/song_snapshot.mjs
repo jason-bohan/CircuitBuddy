@@ -1,5 +1,5 @@
 // Portable retained-song snapshot from an owner-selected LOCAL COPY of a pack.
-// No physical card writes, restore, device selection or live identity claims.
+// No physical card writes, live restore, device selection or live identity claims.
 import {closeSync,constants,fstatSync,fsyncSync,lstatSync,mkdirSync,openSync,
   readSync,readdirSync,realpathSync,writeFileSync} from "node:fs";
 import {createHash,randomUUID} from "node:crypto";
@@ -159,6 +159,52 @@ export async function retainCopiedSong(expected,pack,destination){
   writeExclusive(join(output,"archive.json"),Buffer.from(JSON.stringify(archive)));
   return observeRetainedSong(manifest,output);
 }
+// Export only the independently expected song dependencies into a new
+// ordinary local directory. This is a recovery work copy, not a full pack,
+// a native Save, a committed live revision or an installable card image.
+export async function exportRetainedSong(expected,snapshot,destination){
+  const manifest=validateSongManifest(expected);requireComplete(manifest);
+  const root=directory(snapshot);
+  const output=join(directory(dirname(resolve(destination))),basename(resolve(destination)));
+  if(inside(root,output)||inside(output,root))fail("Recovery directory must be outside the snapshot.");
+  const receipt=await observeRetainedSong(manifest,root);
+  // The retained object mapping uses opaque names. Before materializing
+  // anything, require an unambiguous portable Sessions/PCM filename with
+  // the same numeric slot as the independently expected manifest.
+  const paths=receipt.archive.entries.map(({file,key})=>{
+    const {space,slot,name}=file.locator;
+    const match=/^(\d+)_.+\.(ncs|wav)$/i.exec(name);
+    const project=space==="project";
+    if(!["project","pcm"].includes(space)||!match||Number(match[1])+(project?1:0)!==slot||
+      match[2].toLowerCase()!==(project?"ncs":"wav")||/[<>|?*"\\:]/.test(name))
+      fail("Unsafe or unsupported recovery locator: "+file.id);
+    return {file,key,folder:project?"Sessions":"PCM",name};
+  });
+  if(new Set(paths.map(p=>p.folder+"/"+p.name.toLowerCase())).size!==paths.length)
+    fail("Ambiguous recovery filenames.");
+  mkdirSync(output,{mode:0o700});
+  for(const folder of ["Sessions","PCM"])mkdirSync(join(output,folder),{mode:0o700});
+  for(const {file,key,folder,name} of paths){
+    const bytes=readRegular(join(root,key),MAX_FILE);
+    if(bytes.length!==file.size||!same(checksum(bytes,file.checksum.algorithm),file.checksum))
+      fail("Retained object changed before export: "+file.id);
+    writeExclusive(join(output,folder,name),bytes);
+  }
+  // Inspect the actual new directory rather than reusing expected metadata.
+  // The observer checks complete byte identities plus native/Parts/take
+  // cross-file references. The original archive is read again independently.
+  const copied=copySource(output);
+  if(copied.inventory.length!==paths.length)fail("Unexpected recovery inventory.");
+  const evidence=await observeSongFiles(manifest,{binding:manifest.binding,
+    inventory:copied.inventory,stillCurrent:()=>true,readFile:copied.readFile});
+  if(evidence.state!=="observed"||evidence.files.length!==manifest.files.length||evidence.files.some(file=>file.state!=="verified"))
+    fail("Recovery copy dependency evidence failed: "+JSON.stringify(evidence.diagnostics));
+  const again=await observeRetainedSong(manifest,root);
+  if(!same(receipt.archive,again.archive))fail("Snapshot metadata changed during export.");
+  return {version:1,state:"recovery-copy-verified",scope:"offline-copy-not-live",
+    snapshotId:receipt.archive.snapshotId,songId:manifest.songId,revision:manifest.revision,
+    binding:manifest.binding,files:evidence.files};
+}
 // This supplemental observation is deliberately separate from v1's retained
 // snapshot receipt. Grid FX also exist in a pack-wide file. A match between
 // bytes is not proof which bank the actual Rhythm applies or that all FX
@@ -235,11 +281,15 @@ async function main(){
     const [manifestPath,dest]=args,expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
     const receipt=await observeRetainedSong(expected,dest);
     console.log(JSON.stringify(verifyRetainedSongSnapshot(expected,receipt)));
+  }else if(command==="export-recovery"&&args.length===3){
+    const [manifestPath,snapshot,dest]=args,expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
+    console.log(JSON.stringify(await exportRetainedSong(expected,snapshot,dest)));
   }else if(command==="gridfx-evidence"&&args.length===2){
     const [pack,manifestPath]=args,expected=decodeSongManifest(readRegular(manifestPath,1024*1024));
     console.log(JSON.stringify(observeCopiedGridFx(expected,pack)));
   }else fail("Usage: node tools/song_snapshot.mjs retain-copy <LOCAL-COPIED-pack> <expected-manifest.json> <new-local-folder>\n"+
     "       node tools/song_snapshot.mjs verify <expected-manifest.json> <snapshot-folder>\n"+
+    "       node tools/song_snapshot.mjs export-recovery <expected-manifest.json> <snapshot-folder> <new-local-folder>\n"+
     "       node tools/song_snapshot.mjs gridfx-evidence <LOCAL-COPIED-pack> <expected-manifest.json>");
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

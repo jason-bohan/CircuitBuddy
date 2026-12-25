@@ -56,6 +56,72 @@ test("portable copied-song snapshot verifies after source bytes change, with act
     assert.notEqual(verify(f).status,0);
   }finally{rmSync(f.root,{recursive:true,force:true});}
 });
+test("export verified retained dependencies to a fresh local tree even after source changes",()=>{
+  const f=fixture();try{
+    assert.equal(retain(f).status,0);
+    const old=readFileSync(join(f.dest,"archive.json")),changed=Buffer.from(f.native);
+    changed[20]^=1;writeFileSync(f.nativePath,changed);
+    const output=join(f.root,"recovered");
+    const r=run("export-recovery",f.expected,f.dest,output);
+    assert.equal(r.status,0,r.stderr);
+    const report=JSON.parse(r.stdout);
+    assert.equal(report.state,"recovery-copy-verified");
+    assert.equal(report.scope,"offline-copy-not-live");
+    assert.equal(report.snapshotId,JSON.parse(old).snapshotId);
+    assert.equal(report.songId,f.manifest.songId);
+    assert.equal(report.revision,1);
+    assert.equal(report.files.length,2);
+    assert.ok(report.files.every(file=>file.state==="verified"));
+    assert.equal(report.complete,undefined);
+    assert.deepEqual(readFileSync(join(output,"Sessions","05_Test.ncs")),f.native);
+    assert.deepEqual(readFileSync(join(output,"PCM","04_Sample.wav")),f.sample);
+    assert.deepEqual(readFileSync(f.nativePath),changed);
+    assert.deepEqual(readFileSync(join(f.dest,"archive.json")),old);
+    assert.equal(verify(f).status,0);
+    // A second export is forbidden even if the same bytes are already there.
+    assert.notEqual(run("export-recovery",f.expected,f.dest,output).status,0);
+    assert.deepEqual(readFileSync(join(output,"Sessions","05_Test.ncs")),f.native);
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+test("recovery export refuses wrong revision, corrupted objects and unsafe destination before writing",()=>{
+  const f=fixture();try{
+    assert.equal(retain(f).status,0);
+    const output=join(f.root,"recovered"),nested=join(f.dest,"nested");
+    assert.notEqual(run("export-recovery",f.expected,f.dest,nested).status,0);
+    assert.equal(existsSync(nested),false);
+    const wrong={...f.manifest,revision:2};writeFileSync(f.expected,encodeSongManifest(wrong));
+    assert.notEqual(run("export-recovery",f.expected,f.dest,output).status,0);
+    assert.equal(existsSync(output),false);
+    writeFileSync(f.expected,encodeSongManifest(f.manifest));
+    const path=join(f.dest,"dep-001"),original=readFileSync(path),altered=Buffer.from(original);
+    altered[44]^=1;writeFileSync(path,altered);
+    assert.notEqual(run("export-recovery",f.expected,f.dest,output).status,0);
+    assert.equal(existsSync(output),false);
+    writeFileSync(path,original);
+    assert.notEqual(run("export-recovery",f.expected,f.dest,f.pack).status,0);
+    assert.deepEqual(readFileSync(f.nativePath),f.native);
+    symlinkSync(f.pack,output,"dir");
+    assert.notEqual(run("export-recovery",f.expected,f.dest,output).status,0);
+    assert.deepEqual(readFileSync(f.samplePath),f.sample);
+  }finally{rmSync(f.root,{recursive:true,force:true});}
+});
+
+test("legacy retained objects cannot export mismatched or nonportable filenames",()=>{
+  for(const name of ["04_Wrong.ncs","05_Unportable?.ncs"]){
+    const f=fixture();try{
+      f.manifest.files[0].locator.name=name;
+      assembleLegacySnapshot(f,f.native,f.sample);
+      // Opaque retained keys can still describe the expected revision, but
+      // neither name is safe to materialize at the intended physical slot.
+      assert.equal(verify(f).status,0);
+      const output=join(f.root,"recovered"),r=run("export-recovery",f.expected,f.dest,output);
+      assert.notEqual(r.status,0);
+      assert.match(r.stderr,/Unsafe or unsupported recovery locator/);
+      assert.equal(existsSync(output),false);
+    }finally{rmSync(f.root,{recursive:true,force:true});}
+  }
+});
+
 test("changed/missing/duplicate source or symlink refuses before creating destination",()=>{
   for(const mutate of [
     f=>{const v=Buffer.from(f.sample);v[44]^=1;writeFileSync(f.samplePath,v);},

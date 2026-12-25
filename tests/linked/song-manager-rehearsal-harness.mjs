@@ -10,16 +10,16 @@ import {createSongSaveTransaction,verifyRetainedSongSnapshot} from "../../web/so
 import {createSongBrowser} from "../../web/song-browser.js";
 import {encodeSongManifest,decodeSongManifest,createSongCommitMarker,observeSongPublication} from "../../web/song-publication.js";
 import {observeSongFiles} from "../../web/song-file-evidence.js";
-import {retainCopiedSong,observeRetainedSong} from "../../tools/song_snapshot.mjs";
+import {retainCopiedSong,observeRetainedSong,exportRetainedSong} from "../../tools/song_snapshot.mjs";
 
 const [mode,root,title]=process.argv.slice(2);
 assert.ok(["save","cold"].includes(mode));
 const card="fixture-card",aID="11111111-1111-4111-8111-111111111111",bID="22222222-2222-4222-8222-222222222222";
 const dirs={a1:"a1",a2:"a2",b1:"b1"};
-const bindings={a1:{libraryId:card,packId:"fixture-pack-a",packSlot:0,projectSlot:6},
-  a2:{libraryId:card,packId:"fixture-pack-a",packSlot:0,projectSlot:6},
-  b1:{libraryId:card,packId:"fixture-pack-b",packSlot:1,projectSlot:6}};
-const inventory=[{packId:"fixture-pack-a",packSlot:0},{packId:"fixture-pack-b",packSlot:1}];
+const bindings={a1:{libraryId:card,packId:"fixture-pack-a",packSlot:7,projectSlot:6},
+  a2:{libraryId:card,packId:"fixture-pack-a",packSlot:7,projectSlot:6},
+  b1:{libraryId:card,packId:"fixture-pack-b",packSlot:8,projectSlot:6}};
+const inventory=[{packId:"fixture-pack-a",packSlot:7},{packId:"fixture-pack-b",packSlot:8}];
 const source=key=>join(root,"source",dirs[key]),live=binding=>join(root,"live",binding.packId);
 const catalog=join(root,"catalog");
 const hash=bytes=>({algorithm:"sha256",value:createHash("sha256").update(bytes).digest("hex")});
@@ -282,9 +282,26 @@ if(mode==="save"){
   try{await assert.rejects(readRetained(a1),/Retained dependency evidence failed/);}
   finally{writeFileSync(takePath,originalTake);}
   const recovered=await readRetained(a1);
-  const nativeKey=recovered.archive.entries.find(entry=>entry.file.kind==="ncs").key;
-  // Explicit fixture-only recovery of native image; no automatic restore.
-  copyFileSync(join(retainedDirectory,nativeKey),join(live(a1.binding),"05_Rehearsal.ncs"));
+  // Export a complete verified tree from retained objects, not from the
+  // already-mutated fixture. No destination dependency exists beforehand.
+  const recovery=join(root,"recovered-a1");
+  const exported=await exportRetainedSong(a1,retainedDirectory,recovery);
+  assert.equal(exported.state,"recovery-copy-verified");
+  assert.equal(exported.scope,"offline-copy-not-live");
+  assert.equal(exported.snapshotId,recovered.archive.snapshotId);
+  assert.equal(exported.files.length,a1.files.length);
+  // This proves the offline copy does not magically repair the live slot.
+  assert.equal(await latest(aID),null);
+  const interrupted=join(root,"interrupted-a2");
+  renameSync(live(a1.binding),interrupted);
+  mkdirSync(live(a1.binding));
+  for(const folder of ["Sessions","PCM"])
+    for(const name of readdirSync(join(recovery,folder)))
+      copyFileSync(join(recovery,folder,name),join(live(a1.binding),name));
+  // Rebind only the disposable test adapter to the recovered file set.
+  // The original interrupted copy remains intact for inspection.
+  const changedNative=readManifest("a2").files.find(file=>file.kind==="ncs");
+  assert.deepEqual(hash(fileBytes(interrupted,changedNative)),changedNative.checksum);
   assert.equal((await latest(aID)).revision,1);
   const browser=createSongBrowser(),v=await readyBrowser(browser);
   assert.equal(v.rows.length,2);
