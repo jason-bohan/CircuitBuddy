@@ -4,9 +4,11 @@ Compiled FM-1 host on the test hub, shipped Buddy Grid module, disposable
 card fixtures. Reuses the Songs browser rig and its test probes; only the
 tests written here run from this file. See docs/SONG_OPEN.md.
 """
+import shutil
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_hub_rack_save
@@ -14,8 +16,52 @@ import test_hub_song_browser as songs
 from rhythm_card import project
 
 
+PROBES = r"""
+    else if(!strcmp(what,"songs_open_diff")){
+        struct song_native_deps *d=sb_deps(sb());*got=sb_guide(d)?(int)so_diff_count(d,sb_guide(d)):-1;
+    }
+    else if(!strcmp(what,"songs_open_diff_view"))*got=so_open.diff;
+    else if(!strncmp(what,"songs_open_diff_item",20) && what[20]>='0' && what[20]<='9' && !what[21]){
+        struct song_native_deps *d=sb_deps(sb());struct sb_manual_guide *g=sb_guide(d);*got=-1;
+        if(g && so_diff_count(d,g)>(unsigned)(what[20]-'0')){
+            char line[32];so_diff_item(d,g,what[20]-'0',line);
+            uint32_t h=0;for(const char *p=line;*p;p++)h=31u*h+(uint8_t)*p;*got=(int)(h&0x7fffffffu);
+        }
+    }"""
+
+
+KICK = bytes.fromhex("524946462800000057415645666d7420100000000100010080bb00000077010002001000646174610400000000000000")
+
+
+def text_hash(text):
+    h = 0
+    for ch in text.encode():
+        h = (31*h + ch) & 0xffffffff
+    return h & 0x7fffffff
+
+
 class HubSongOpen(songs.HubSongBrowser):
     """The browser rig, without re-running the browser's own tests."""
+
+    @classmethod
+    def setUpClass(cls):
+        # The browser rig adds its probes inside its own copytree wrapper;
+        # this wrapper runs first and adds the Open probes beside them.
+        original = shutil.copytree
+        firmware = Path(__file__).resolve().parents[2] / "firmware"
+
+        def with_open_probes(src, dst, *args, **kwargs):
+            result = original(src, dst, *args, **kwargs)
+            if Path(src).resolve() == firmware:
+                app = Path(dst) / "app.c"
+                source = app.read_text()
+                needle = 'else if(!strcmp(what,"direct_job"))*got=direct.job;'
+                assert source.count(needle) == 1
+                app.write_text(source.replace(needle, needle + PROBES))
+            return result
+
+        with patch("shutil.copytree", side_effect=with_open_probes):
+            super().setUpClass()
 
     def two_packs(self):
         """Pack A and Pack B: the same native title, slot and bytes, but
@@ -24,6 +70,8 @@ class HubSongOpen(songs.HubSongBrowser):
         c = self.c
         c.card.packs = {7: "Pack A", 8: "Pack B"}
         files = {pack: test_hub_rack_save.HubRackSave.pack_files(pack) for pack in (7, 8)}
+        for pack in files:   # the native project's sample (PCM 0), so a K2 All scan is complete
+            files[pack][0] = ("00_Kick.wav", KICK)
         native = bytearray(project("Same title", [0]*8))
         native[8:12] = (1).to_bytes(4, "little")
         projects = {pack: bytes(native) for pack in files}
@@ -32,7 +80,7 @@ class HubSongOpen(songs.HubSongBrowser):
             if kind == 2: return sorted(c.card.packs.items())
             if kind == 3 and pack in projects: return [(5, "Same title")]
             if kind == 5 and pack in files:
-                return [(slot, value[0]) for slot, value in files[pack].items()]
+                return sorted((slot, value[0]) for slot, value in files[pack].items())
             return []
 
         def file(kind, pack, slot):
@@ -41,6 +89,15 @@ class HubSongOpen(songs.HubSongBrowser):
             return None
 
         c.card.entries, c.card.file = entries, file
+        return files
+
+    def start_on_pack_a_files(self):
+        c = self.c
+        files = self.two_packs()
+        c.rhythm.pack = c.card.pack = 7
+        c.rhythm.apply_project(5)
+        c._hub_in([0xcf, 5])
+        c.pump(3000)
         return files
 
     def start_on_pack_a(self):
@@ -138,6 +195,98 @@ class HubSongOpen(songs.HubSongBrowser):
         c._hub_in([0xfc]); c.pump(4000)
         self.assertEqual(c.fm1_value("hub_rack_35"), 91, "the Open finishes after Stop")
         self.assertFalse(c.card.writes)
+
+
+    def guide_with_changed_files(self, change):
+        """The browser's sample fixture (pack 12, project 2: PCM 7 and a
+        Flip on PCM 99), K2 All scan, then the guide with one file changed
+        between the owner's selection and the recheck."""
+        c = self.c
+        native, samples = self.guide_pcm_fixture()
+        c.fm1_turn("K3", 1); c.pump(100)
+        self.manual_pack(12)
+        c.rhythm.apply_project(1); c._hub_in([0xcf, 1]); c.pump(1800)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"), 1)
+        change(native, samples)
+        c.fm1_tap("SEL"); c.pump(3500)
+        return native, samples
+
+    def test_what_differs_lists_each_changed_sample(self):
+        c = self.c
+        def change(native, samples):
+            samples[99][-1] ^= 1
+            samples[7][-2] ^= 1
+        self.guide_with_changed_files(change)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5)
+        self.assertEqual(c.fm1_value("songs_open_diff"), 2)
+        self.assertEqual(c.fm1_value("songs_open_diff_item0"), text_hash("PCM 7 changed"))
+        self.assertEqual(c.fm1_value("songs_open_diff_item1"), text_hash("PCM 99 changed"))
+        self.assertEqual(c.fm1_value("songs_open_diff_view"), 0)
+        c.fm1_tap("EDIT"); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_open_diff_view"), 1)
+        c.fm1_tap("EDIT"); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_open_diff_view"), 0)
+        before = len(c.card.reads)
+        c.fm1_tap("SEL"); c.pump(300)
+        self.assertEqual(c.fm1_value("songs_open_diff_view"), 1, "first SEL shows the list")
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5)
+        self.assertEqual(c.card.reads[before:], [])
+        self.assertFalse(c.card.writes)
+
+    def test_open_anyway_restores_parts_and_leaves_a_changed_take_empty(self):
+        c = self.c
+        files = self.start_on_pack_a_files()
+        self.open_songs()
+        self.search_all()
+        c.fm1_turn("SELECT", 1); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_test_row_pack"), 8)
+        c.fm1_tap("SEL"); c.fm1_tap("EDIT"); c.pump(1800)
+        c.fm1_turn("K2", 1); c.pump(100)
+        c.fm1_tap("SEL"); c.pump(4000)          # K2 All: samples, archives, takes
+        self.assertEqual(c.fm1_value("songs_test_scan_skips"), 0, "complete scan")
+        self.assertEqual(c.fm1_value("songs_test_takes"), 256 + 1, "one take, matching")
+        c.fm1_turn("K3", 1); c.pump(100)
+        self.manual_pack(8)
+        c.rhythm.apply_project(5); c.pump(1500)
+        c.rhythm.apply_project(5); c.pump(3000)
+        self.assertEqual(c.fm1_value("songs_test_guide_reported"), 5)
+        # Pack B's take changes on the card (same name and length).
+        name, take = files[8][3]
+        changed = bytearray(take); changed[-1] ^= 1
+        files[8][3] = (name, bytes(changed))
+        c.fm1_tap("SEL"); c.pump(4000)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5)
+        self.assertEqual(c.fm1_value("songs_open_diff"), 1)
+        self.assertEqual(c.fm1_value("songs_open_diff_item0"), text_hash("Takes differ: 1"))
+        start = len(c.hub_log)
+        c.fm1_tap("SEL"); c.pump(200)
+        self.assertEqual(c.fm1_value("songs_open_diff_view"), 1)
+        c.fm1_tap("SEL"); c.pump(4000)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 0, "Open anyway leaves Songs")
+        self.assertEqual(c.fm1_value("hub_rack_35"), 91)
+        self.assertEqual(c.fm1_value("hub_part_notes"), 8)
+        test_hub_rack_save.HubRackSave.focus_resample(c)
+        self.assertEqual(c.fm1_value("take_frames"), 0, "the changed take stays empty")
+        self.assertFalse(any(m and m[0] in (0xcf, 0xfa, 0xfb, 0xfc) for m in self.requests(start)))
+        self.assertFalse(c.card.writes)
+
+    def test_what_differs_names_a_changed_saved_project(self):
+        c = self.c
+        def change(native, samples):
+            native[20] ^= 1
+        self.guide_with_changed_files(change)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 6)
+        self.assertEqual(c.fm1_value("songs_open_diff"), 1)
+        self.assertEqual(c.fm1_value("songs_open_diff_item0"), text_hash("Saved project file changed"))
+        self.assertFalse(c.card.writes)
+
+    def test_clean_match_has_nothing_to_list(self):
+        c = self.c
+        self.guide_with_changed_files(lambda native, samples: None)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5)
+        self.assertEqual(c.fm1_value("songs_open_diff"), 0)
+        c.fm1_tap("EDIT"); c.pump(100)
+        self.assertEqual(c.fm1_value("songs_open_diff_view"), 0)
 
 
 # Inherited browser tests run from test_hub_song_browser.py, not here.
