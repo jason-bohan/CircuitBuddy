@@ -19,9 +19,9 @@ struct sb_state {
     char name[4][49],query[SB_QUERY_MAX+1];
 };
 _Static_assert(sizeof(struct sb_state)<=TRACK_BLOCK*2,"song directory fits one pool page");
-enum { SG_PACK=1,SG_PROJECT,SG_RECHECK,SG_NATIVE,SG_MATCH,SG_CHANGED,SG_PCM,SG_DIRECTORY,SG_NAMES_CHANGED };
+enum { SG_PACK=1,SG_PROJECT,SG_RECHECK,SG_NATIVE,SG_MATCH,SG_CHANGED,SG_PCM,SG_DIRECTORY,SG_NAMES_CHANGED,SG_FINAL=SG_SAVE_FINISH_PACK+1 };
 struct sb_manual_guide {
-    uint8_t stage,observed_pack,reported_slot,queued,busy,directory_crc[4],directory_rows;
+    uint8_t stage,observed_pack,reported_slot,queued,busy,directory_crc[4],directory_rows,final_stage;
     struct song_native_save_check save;
 };
 _Static_assert(sizeof(struct sb_manual_guide)<=TRACK_BLOCK*2,"manual guide fits one pool page");
@@ -35,7 +35,7 @@ static struct song_native_deps *sb_deps(const struct sb_state *s){
     return !s || s->deps_page==HP_NONE?0:(struct song_native_deps *)track_pcm[s->deps_page];
 }
 static struct sb_manual_guide *sb_guide(const struct song_native_deps *d);
-static int sb_save_mode(const struct sb_manual_guide *g){return g && g->stage>=SG_SAVE_ARM;}
+static int sb_save_mode(const struct sb_manual_guide *g){return g && g->stage>=SG_SAVE_ARM && g->stage<=SG_SAVE_FINISH_PACK;}
 static unsigned sb_pack(void){
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
     if(d && sb_save_mode(sb_guide(d)))return d->pack;
@@ -184,6 +184,13 @@ static void sb_save_stage(struct sb_state *s,struct sb_manual_guide *g,unsigned 
 static void sb_save_refuse(struct sb_state *s,struct sb_manual_guide *g,unsigned reason){
     sb_end_read();g->save.reason=(uint8_t)reason;g->stage=SG_SAVE_REFUSED;s->phase=SB_READY;app_redraw();
 }
+/* Addressed files remain readable even after a silent active-pack switch.
+ * Do not publish the owner-confirmed result until a fresh settings reply
+ * closes the readback lease. The final observation is not native RAM proof. */
+static void sb_guide_finish(struct sb_state *s,struct sb_manual_guide *g,unsigned result){
+    g->final_stage=(uint8_t)result;
+    sb_save_stage(s,g,SG_FINAL);
+}
 static enum direct_job sb_save_job(struct sb_manual_guide *g){
     switch(g->stage){
     case SG_SAVE_BASE_DIR:case SG_SAVE_POST_DIR:nsg_dir_reset(&g->save);return DR_SONG_PROJECTS;
@@ -287,7 +294,7 @@ static int sb_native_done(void){
             struct song_take_plan *t=sb_takes(d);if(t)t->present=0;
             g->stage=SG_DIRECTORY;s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();return 1;
         }
-        sb_scan_release(d);g->stage=SG_CHANGED;s->phase=SB_READY;app_redraw();return 1;
+        sb_scan_release(d);sb_guide_finish(s,g,SG_CHANGED);return 1;
     }
     for(unsigned i=0;i<4;i++)d->native_crc[i]=(uint8_t)(~direct.crc>>(8*i));
     sb_end_read();d->native_ready=1;sb_pcm_begin(s,d);return 1;
@@ -328,9 +335,13 @@ static int sb_guide_settings_done(unsigned pack){
         g->stage=pack==d->pack?SG_PROJECT:SG_PACK;
         sb_end_read();s->phase=SB_READY;app_redraw();return 1;
     }
-    if(g->stage!=SG_RECHECK || pack!=d->pack || g->queued || g->reported_slot!=d->project ||
+    if((g->stage!=SG_RECHECK && g->stage!=SG_FINAL) || pack!=d->pack || g->queued || g->reported_slot!=d->project ||
        !direct.known_project || direct.project!=d->project || direct.parts_parked==PARTS_QUEUED)return 0;
-    sb_end_read();g->stage=SG_NATIVE;s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();return 1;
+    sb_end_read();
+    if(g->stage==SG_FINAL){
+        g->stage=g->final_stage;g->final_stage=0;s->phase=SB_READY;app_redraw();return 1;
+    }
+    g->stage=SG_NATIVE;s->phase=SB_WAIT;s->wait_at=(uint16_t)plat_ms();app_redraw();return 1;
 }
 static void sb_guide_begin(struct song_native_deps *d){
     struct song_pcm_scan *scan=sb_scan(d);
@@ -412,7 +423,7 @@ static void sb_scan_queue(struct sb_state *s,struct song_native_deps *d,struct s
         if(slot>=128){
             scan->active=0;d->check_state=0;
             struct sb_manual_guide *g=sb_guide(d);
-            if(g && g->stage==SG_PCM)g->stage=SG_MATCH;
+            if(g && g->stage==SG_PCM){sb_guide_finish(s,g,SG_MATCH);return;}
             s->phase=SB_READY;app_redraw();return;
         }
     }
@@ -587,7 +598,7 @@ static void sb_pcm_directory(struct sb_state *s,const uint8_t *h,unsigned n){
             struct song_take_plan *t=sb_takes(d);if(t)t->next=t->ok=0;
             g->stage=SG_PCM;sb_scan_queue(s,d,scan);return;
         }
-        sb_scan_release(d);g->stage=same?SG_MATCH:SG_NAMES_CHANGED;
+        sb_scan_release(d);sb_guide_finish(s,g,same?SG_MATCH:SG_NAMES_CHANGED);return;
     }else{
         d->ready=1;
         /* Incomplete native plans deliberately remain native-only. Do
@@ -1053,7 +1064,7 @@ static void sb_guide_detail(const struct sb_state *s,const struct song_native_de
         cv_begin(240,24,C_BLACK);
         const char *msg=0;uint16_t ink=P_TEXT;char progress[32];
         if(s->phase!=SB_READY){
-            if(i==1)msg=g->stage==SG_PCM?(scan && scan->archive_total?"Rechecking song files":"Rechecking native PCM"):g->stage==SG_NATIVE?"Re-reading saved project":g->stage==SG_DIRECTORY?"Rechecking file names":"Reading live pack";
+            if(i==1)msg=g->stage==SG_PCM?(scan && scan->archive_total?"Rechecking song files":"Rechecking native PCM"):g->stage==SG_NATIVE?"Re-reading saved project":g->stage==SG_DIRECTORY?"Rechecking file names":g->stage==SG_FINAL?"Checking active pack":"Reading live pack";
             if(i==2 && g->stage==SG_PCM && scan){
                 const struct song_take_plan *t=sb_takes(d);
                 panel_value(progress,"Checked ",scan->done+scan->archive_done+(t?t->next:0)," / ");
