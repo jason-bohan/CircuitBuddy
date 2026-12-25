@@ -76,6 +76,7 @@ static struct song_native_deps *sb_deps(const struct sb_state *s){
 static struct sb_manual_guide *sb_guide(const struct song_native_deps *d);
 static int sb_save_mode(const struct sb_manual_guide *g){return g && g->stage>=SG_SAVE_ARM && g->stage<=SG_SAVE_FINISH_PACK;}
 static unsigned sb_pack(void){
+    if(sc.stage==SC_PREWRITE_DIR)return sc.pack;
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
     if(d && (sb_save_mode(sb_guide(d)) || sb_guard_active()))return d->pack;
     return (direct.job==DR_SONG_PROJECT || direct.job==DR_SONG_PCM || direct.job==DR_SONG_PCM_READ) && d?d->pack:s?s->pack:0;
@@ -163,7 +164,9 @@ static void sb_guard_refuse(struct sb_state *s,const char *why){
     sb_end_read();sb_guard_release();sb_title_ctx.state=ST_BAD;s->phase=SB_READY;
     direct_status(why);app_redraw();
 }
-static void sb_direct_fail(void){struct song_native_deps *d=sb_deps(sb());
+static void sb_direct_fail(void){
+    if(sc.stage==SC_PREWRITE_DIR){sc_fail();return;}
+    struct song_native_deps *d=sb_deps(sb());
     if(d && (sb_guard_active() || sb_title_ctx.state==ST_RECHECK)){sb_guard_refuse(sb(),direct.status?direct.status:"Pack references unverified");return;}
     if(d && (sb_title_ctx.state==ST_READING || sb_title_ctx.state==ST_VERIFY_NATIVE)){
         sb_end_read();sb_title_ctx.state=ST_BAD;sb()->phase=SB_READY;app_redraw();return;
@@ -314,6 +317,10 @@ static const uint8_t *sb_guard_crc(const struct sb_state *s,const struct song_na
     return sb_guard_current(s,d)==d->project?d->native_crc:sb_guide(d)->dest_crc;
 }
 static void sb_poll(void){
+    /* The realtime playing edge calls this before draining another USB
+       message. The copy directory now uses a Songs job, so retire its
+       read here too: a Start/Stop pulse must not revive the writer. */
+    if(sc.stage==SC_PREWRITE_DIR && !sc_binding()){sc_cancel();return;}
     struct sb_state *s=sb();
     if(!s || s->phase==SB_CLOSING)return;
     if(s->joined || (s->copy && !(sc_armed() && (sb_guard_active() || sb_title_ctx.state==ST_RECHECK || sb_title_ctx.state==ST_WRITE_WAIT))))return; /* actual writers own transport */
@@ -333,12 +340,12 @@ static void sb_poll(void){
         struct sb_title_guard *guard=sb_guard();
         if(s->copy && sc_armed()){
             if(!guard || !guard->sealed){sb_guard_refuse(s,"Copy references unverified");return;}
-            sc_begin(guard->refs);
+            sc_begin(guard->refs,guard->dir_crc,guard->total);
             if(!sc_armed()){sb_title_release(title_d);s->phase=SB_READY;app_redraw();}
             return;
         }
         s->copy=1;
-        if(!t || !guard || !guard->sealed || !sc_title_start(title_d->pack,title_d->project,title_d->native_crc,guard->refs,t->title,t->record.body[7])){
+        if(!t || !guard || !guard->sealed || !sc_title_start(title_d->pack,title_d->project,title_d->native_crc,guard->refs,guard->dir_crc,guard->total,t->title,t->record.body[7])){
             s->copy=0;sb_guard_refuse(s,"Title writer unavailable");return;
         }
         s->phase=SB_READY;app_redraw();return;
@@ -976,6 +983,7 @@ static void sb_guard_directory(struct sb_state *s,struct song_native_deps *d,con
     guard->total=guard->rows;guard->project=0;sb_guard_next(s);
 }
 static void sb_directory(const uint8_t *h,unsigned n){
+    if(sc.stage==SC_PREWRITE_DIR && direct.job==DR_SONG_PROJECTS){sc_project_directory(h,n);return;}
     struct sb_state *s=sb();
     if(!s || s->phase!=SB_READING || !sb_job())return;
     if(!sb_stopped()){sb_failed(sb_stop_error());return;}

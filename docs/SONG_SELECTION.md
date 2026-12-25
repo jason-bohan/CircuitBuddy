@@ -453,9 +453,14 @@ in free PCM slots not referenced by any listed saved native project in the pack.
 Before opening a write, the FM-1 checks all complete supported native files
 (including base sample and active Sample Flip references), rechecks directory
 membership/names and the verified source and destination CRCs, and refuses
-missing or unsupported evidence or fewer than two safe slots. This is
-observed saved-file evidence, not atomic protection against unseen concurrent
-edits or unsaved native RAM. Source bytes, generations and unrelated card
+missing or unsupported evidence or fewer than two safe slots. Each write
+then requires another strictly parsed native project-directory listing
+matching the sealed entry count and name/slot CRC, followed by a fresh PCM
+listing and pack check. A newly listed project (even after the first copy)
+refuses the remaining write rather than filling its potentially referenced
+missing sample. This is observed saved-file evidence, not atomic protection
+against unseen same-name in-place rewrites, edits between observations or
+unsaved native RAM. Source bytes, generations and unrelated card
 files are preserved. The pair and shared take dependencies are rechecked
 after both writes. Take references in the same pack are shared, not
 independent new take files. Reload the destination to recall its copied data.
@@ -479,7 +484,9 @@ base assignments and active Sample Flips. A PCM slot referenced by **any** saved
 project is excluded even when its sample is missing. The project directory is
 checked again and the original selected file is re-read before the existing
 verified writer checks the active pack and chooses an unlisted, unreferenced
-slot. Incomplete reads, unknown reference formats, changes observed during
+slot. Before opening it, the writer matches the sealed native project
+directory again and rechecks PCM occupancy and the active pack. Incomplete
+reads, unknown reference formats, changes observed during
 the check, or no safe slot refuse the write. On a large pack this scan may be
 slow; SEQ or HOME cancels before the writer starts. It never modifies or saves
 native project files, overwrites an existing title, or starts playback.
