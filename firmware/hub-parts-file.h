@@ -74,6 +74,7 @@ enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTING
 struct hpf_state {
     uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7];
     uint8_t load_pending, flags, pack, project, defer_notice, take_check;
+    uint8_t listed;      /* this project's parts files in the last listing, all of them (slot[] keeps two) */
     uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[5], rd_flags, rd_parts, rd_bars, rd_layout[9], rd_rk, rd_rack[HPF_RACK], rd_ref_n, rd_refs[HPF_REFS]; /* rd_parts: records per section */
     uint16_t gen[2], newgen, readgen, size, pos, block_len, wire, wire_len, crc_lo, crc_hi;
     uint16_t rd_size, rd_left, rd_count;
@@ -89,6 +90,8 @@ static uint16_t hpf_page = HP_NONE;
 static int so_open_wants_recall(void);   /* song-open.h */
 static void so_open_poll(void);
 static void so_open_loaded(unsigned parts);
+static int so_open_wants_previous(void);
+static void so_open_no_previous(int tied);
 /* The same direct file service also carries an explicitly staged Save As
    copy. Keep its independent state and buffer implementation below. */
 static int sc_active(void);
@@ -301,6 +304,7 @@ static void hpf_name(unsigned id,const uint8_t *s,unsigned len){
         if(num[1]==f->newgen)f->tried=id==f->target?1:2;
         return;
     }
+    if(f->listed<255)f->listed++;
     if(f->slot[0]==HPF_NONE || hpf_newer(num[1],f->gen[0])){
         f->slot[1]=f->slot[0];f->gen[1]=f->gen[0];
         f->slot[0]=(uint8_t)id;f->gen[0]=(uint16_t)num[1];
@@ -313,7 +317,7 @@ static void hpf_list_reset(void){
     struct hpf_state *f=hpf(0);
     if(f){
         if(f->phase==HPF_CONFIRM_LIST)f->tried=0;
-        else{f->slot[0]=f->slot[1]=HPF_NONE;f->gen[0]=f->gen[1]=0;}
+        else{f->slot[0]=f->slot[1]=HPF_NONE;f->gen[0]=f->gen[1]=0;f->listed=0;}
     }
 }
 static const uint8_t *hpf_check_ref(struct hpf_state *f){
@@ -739,6 +743,15 @@ static void hpf_list_done(void){
         }
         if(lib_playing()){hpf_pause_recall(f);return;}
         direct.quiet=plat_ms()+250;
+        if(so_open_wants_previous()){   /* Songs Open previous: the older generation, never the newest */
+            /* Exactly two saves, whose generations are distinct and strictly ordered (wrap
+               included). A tie, a gap past half the range, or a third file (SAVE keeps two)
+               proves no single older one, so refuse rather than guess. */
+            if(f->slot[1]==HPF_NONE || f->listed!=2 || !hpf_newer(f->gen[0],f->gen[1])){
+                f->phase=HPF_IDLE;so_open_no_previous(f->slot[1]!=HPF_NONE);hpf_release();return;
+            }
+            f->tried=1;f->load_pending=2;return;
+        }
         if(f->slot[0]==HPF_NONE){f->phase=HPF_IDLE;so_open_loaded(2);hpf_release();return;}   /* nothing saved yet */
         f->tried=0;f->load_pending=2;               /* read from hpf_poll */
         return;
@@ -990,7 +1003,7 @@ static void hpf_failed(void){
     if(f->phase==HPF_READING){
         hp_clear();
         if(!f->tried && f->slot[1]!=HPF_NONE && direct.known_project){f->tried=1;f->load_pending=2;return;}
-        direct_status("Parts file unreadable");
+        direct_status(so_open_wants_previous()?"Previous version unreadable":"Parts file unreadable");
     }
     f->phase=HPF_IDLE;hpf_release();
 }

@@ -92,6 +92,24 @@ Up to four lines show, then **+N more**. The last line suggests the fix: **Put t
 - **Warm A → B → A with a changed take:** A's take changes on the card while B is open. Back on A, A's rack and parts return, the take stays empty (B's take never stands in), and the last line is **Song opened - 1 take needs WAV**.
 - **Open after an interrupted SAVE, no power cycle:** B is open with an unsaved note, and the SAVE's data stream is cut. The FM-1 never says saved and keeps the note; the card lists only B's previous generation. The owner's same-slot reload on the Rhythm (seen here through its Program Change) drops the unsaved note, as any project reload does, and Open brings back B's previous revision. Open writes nothing.
 
+## Previous version (SM5, #1014)
+
+Each project keeps its two newest Parts saves on the card (`CB Parts PP-GGGG`). Open reads the newest, and the older one only when the newest can't be read. To go back on purpose:
+
+1. Run the guide to a clean result (the footer says **SEL Open**).
+2. Press **EDIT**. The footer says **EDIT Newest** and **SEL Open previous**. EDIT again goes back to the newest.
+3. Press **SEL**. The FM-1 says **Parts in RAM will be replaced** and the footer says **SEL Replace parts**. HOME or SEQ leaves without changing anything.
+4. Press **SEL** again. The FM-1 recalls the older save: rack, parts, kit layout, then its CRC-checked takes. The last line is **Previous version opened**, or **Previous opened - N takes need WAV**.
+
+- With only one save, it says **No previous version - nothing changed** and reads nothing.
+- With two saves of the same generation, saves not clearly ordered, or more than two parts files for the project (SAVE keeps two), no single save is provably the previous one: it says **Saves not ordered - nothing changed** and reads nothing. Order across 9999 → 0001 is kept.
+- If the older save can't be read, it says **Previous version unreadable**. It never loads the newest instead. The parts in RAM are cleared, as for any unreadable parts file, so SAVE the newest first if you want to keep your edits.
+- Only on a clean result: What differs has no Open previous.
+- Buddy Play knobs aren't changed. The knob file keeps its own two generations, which aren't paired with the Parts saves, so loading an older pair could mix two revisions.
+- Nothing is written. The next SAVE works as usual: it keeps the newest save as the backup and writes over the older one. The card then holds the save you went back from, plus your new save, which starts from the older one.
+
+[`test_song_open_previous.py`](../tests/linked/test_song_open_previous.py) gives pack B a second, newer save (Track 4's depth 77 against 91). Open reads generation 2. Previous reads generation 1 and its take, and restores depth 91 and 8 notes. EDIT twice goes back to the newest. Pack A, with one save, reads nothing. Two saves both of generation 1, or a third parts file, read nothing either, and 9999 → 0001 still reads 9999 as the older. A cut-short older save says unreadable and never reads generation 2.
+
 ## Bench
 
 Bench row 1.57 in [BENCH_SESSION.md](BENCH_SESSION.md).
