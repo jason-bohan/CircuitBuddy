@@ -113,8 +113,8 @@ static void ks_start_read(unsigned which){
 static int bp_store_names_done(void){
     if(!direct.known_project){
         if(bp_ks.loaded==2){
-            /* Do not reuse the previous project's stored knobs while unknown.
-               An initially unbound session can still edit and play as before. */
+            /* Do not reuse the previous project, pack or link's knobs while
+               unknown. An initially unbound session can still edit and play. */
             memset(bp_session_knobs,0,sizeof bp_session_knobs);
             bp_ks.loaded=0;
         }

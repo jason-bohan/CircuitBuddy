@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host
 from hub_walkthrough import BLUNT, BP_CARD
+from rhythm_card import project as native_project
 from rhythm_standin import RhythmStandin
 from test_buddy_play_knob_file import DEFAULTS, knob_file, session_row
 
@@ -206,6 +207,98 @@ class BuddyPlayProjectFollow(unittest.TestCase):
         self.assertEqual(c.fm1_value("bp_ready"), 2, c.hub_log_text(30))
         self.assertEqual(c.card.reads, reads)
         self.assertEqual([m for m in c.to_rhythm[start:] if m[:2]==[0xb9, 27]][-1], [0xb9, 27, 38])
+
+    def select_pack(self, c, pack, cutoff=None, corrupt=False):
+        c.rhythm.pack = c.card.pack = pack
+        c.card.projects = {5: ("Same title", native_project("Same title", [0]*8))}
+        c.card.samples = {slot: entry for slot, entry in c.card.samples.items() if "CB Knobs" not in entry[0]}
+        if cutoff is not None:
+            knobs = DEFAULTS.copy(); knobs[0] = cutoff
+            c.card.samples[2] = ("02_CB Knobs 06-0001.wav",
+                                 b"invalid" if corrupt else knob_file([("Blunt", session_row(knobs))]))
+        self.route(c, c.rhythm.channels)
+        c.pump(250)
+
+    def recall_pack(self, c, pack, cutoff, read=True):
+        start = len(c.hub_log); n = len(c.card.reads)
+        c._hub_in([0xcf, 5]); c.pump(400)
+        c.fm1_turn("PRESET", 1); c.pump(3000)
+        self.assert_cutoff(c, cutoff, start)
+        self.assertEqual(c.card.reads[n:], [(5, pack, 2)] if read else [])
+        self.assertEqual(c.card.writes, [])
+
+    def test_same_slot_knob_file_recall_is_pack_specific(self):
+        c = self.rig(lanes=(3,))
+        self.assert_cutoff(c, 38)
+        for pack, cutoff, corrupt in ((8, 91, False), (7, 38, False), (8, None, False),
+                                      (7, 38, True), (8, 91, False)):
+            with self.subTest(pack=pack, cutoff=cutoff, corrupt=corrupt):
+                self.select_pack(c, pack, cutoff, corrupt)
+                self.assertEqual(c.fm1_value("direct_project"), 0)
+                self.recall_pack(c, pack, 127 if cutoff is None or corrupt else cutoff, cutoff is not None)
+        c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail"))); c.pump(400)
+        c.fm1_cmd("usbh plug Circuit_Rhythm", lambda t: t.startswith(("ok", "fail"))); c.pump(3000)
+        self.assertEqual(c.fm1_value("direct_project"), 0)
+        self.recall_pack(c, 8, 91)
+
+    def test_unbound_knob_edits_are_not_carried_to_a_new_pack(self):
+        c = self.rig(lanes=(3,))
+        # Queued project clears the previous saved binding, then the user is
+        # allowed to work with defaults without claiming an applied project.
+        self.follow(c, 0x40 | 6, 127, None)
+        c.fm1_turn("K1", -10); c.pump(200)
+        self.assert_cutoff(c, 117)
+        # Same-pack settings refresh must not discard that local session edit.
+        self.route(c, c.rhythm.channels); c.pump(200)
+        self.assert_cutoff(c, 117)
+        self.select_pack(c, 8, 91)
+        self.assertEqual(c.fm1_value("direct_project"), 0)
+        start = len(c.hub_log); n = len(c.card.reads)
+        c.fm1_turn("PRESET", 1); c.pump(3000)
+        self.assert_cutoff(c, 127, start)
+        self.assertNotIn(117, [m[2] for _, way, m in c.hub_log[start:] if way == "F->R" and len(m)==3 and m[0]&0xf0==0xb0 and m[1]==27])
+        self.assertEqual(c.card.reads[n:], [], "unknown project cannot load a saved knob file")
+        self.recall_pack(c, 8, 91)
+
+    def test_unbound_knob_edits_do_not_cross_a_new_link(self):
+        c = self.rig(lanes=(3,))
+        self.follow(c, 0x40 | 6, 127, None)
+        c.fm1_turn("K1", -10); c.pump(200)
+        self.assert_cutoff(c, 117)
+        c.fm1_cmd("usbh unplug", lambda t: t.startswith(("ok", "fail"))); c.pump(400)
+        start = len(c.hub_log); n = len(c.card.reads)
+        c.fm1_cmd("usbh plug Circuit_Rhythm", lambda t: t.startswith(("ok", "fail"))); c.pump(3000)
+        if c.fm1_value("bp_ready") != 2:
+            c.fm1_turn("PRESET", 1); c.pump(3000)
+        self.assertEqual(c.fm1_value("direct_project"), 0)
+        self.assert_cutoff(c, 127, start)
+        self.assertNotIn(117, [m[2] for _, way, m in c.hub_log[start:] if way == "F->R" and len(m)==3 and m[0]&0xf0==0xb0 and m[1]==27])
+        self.assertEqual(c.card.reads[n:], [])
+        self.recall_pack(c, 7, 38)
+
+    def test_late_knob_footer_from_other_pack_never_prepares_tracks(self):
+        c = self.rig(choose=False)
+        answer = c.card.answer; prefix = [0xf0, 0, 32, 41, 1, 99, 3]; footer = []
+        def pause(msg):
+            replies = answer(msg)
+            if len(msg)>=20 and msg[:8]==prefix+[1] and msg[19]==2 and msg[18]==2:
+                footer.extend(r for r in replies if r[:8]==prefix+[3])
+                return [r for r in replies if r[:8]!=prefix+[3]]
+            return replies
+        c.card.answer = pause
+        c.rhythm_tap(3)
+        for _ in range(25):
+            c.pump(80)
+            if footer: break
+        self.assertTrue(footer, c.hub_log_text(30))
+        self.select_pack(c, 8, 91)
+        c.card.answer = answer
+        start = len(c.to_rhythm)
+        for packet in footer: c._hub_in(packet)
+        c.pump(500)
+        self.assertEqual(c.fm1_value("bp_ready"), 0)
+        self.assertEqual([m for m in c.to_rhythm[start:] if len(m)==3 and m[0]&0xf0==0xb0], [])
+        self.recall_pack(c, 8, 91)
 
     def test_a_b_a_uses_each_projects_own_knob_file(self):
         c = self.rig()
