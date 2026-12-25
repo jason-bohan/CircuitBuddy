@@ -1179,14 +1179,7 @@ class HubSongBrowser(unittest.TestCase):
             result[8:12] = (1).to_bytes(4, "little")
             return bytes(result)
 
-        def marker(pack, slot, title, data):
-            name = title.encode()
-            body = b"CBN1" + bytes((1, pack, slot, len(name))) + crc32(data).to_bytes(4, "little") + name.ljust(64, b"\0")
-            body += crc32(body).to_bytes(4, "little")
-            fmt = b"\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0"
-            rest = b"WAVEfmt " + (16).to_bytes(4, "little") + fmt + b"cbnm" + len(body).to_bytes(4, "little") + body + b"data" + (4800).to_bytes(4, "little") + bytes(4800)
-            return b"RIFF" + len(rest).to_bytes(4, "little") + rest
-
+        marker = self.title_wave
         projects = {(7, i): native(f"Native {i}") for i in range(6)}
         projects[12, 1] = native("Other native")
         samples = {
@@ -2215,6 +2208,34 @@ class HubSongBrowser(unittest.TestCase):
         self.assertEqual(c.fm1_value("songs_test_guide_stage"),0)
         self.assertEqual(c.fm1_value("track_pages_used"),pages)
         self.assertEqual(self.requests(before),[])
+        self.assertFalse(c.card.writes)
+
+    @staticmethod
+    def title_wave(pack, slot, title, data):
+        name = title.encode()
+        body = b"CBN1" + bytes((1, pack, slot, len(name))) + crc32(data).to_bytes(4, "little") + name.ljust(64, b"\0")
+        body += crc32(body).to_bytes(4, "little")
+        fmt = b"\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0"
+        rest = b"WAVEfmt " + (16).to_bytes(4, "little") + fmt + b"cbnm" + len(body).to_bytes(4, "little") + body + b"data" + (4800).to_bytes(4, "little") + bytes(4800)
+        return b"RIFF" + len(rest).to_bytes(4, "little") + rest
+
+    def test_pcm_scan_rejects_renamed_title_in_base_and_flip(self):
+        c = self.c
+        self.batch_fixture()
+        original = c.card.file
+        title = self.title_wave(12, 1, "Song", original(3, 12, 1))
+        # Leave the directory names Kit seven.wav and Flip.wav unchanged.
+        def file(kind, pack, slot):
+            if (kind, pack) == (5, 12) and slot in (7, 99):
+                return title
+            return original(kind, pack, slot)
+        c.card.file = file
+        before = len(c.card.reads)
+        c.fm1_turn("K2", 1); c.pump(100)
+        c.fm1_tap("SEL"); c.pump(4000)
+        self.assertEqual(c.card.reads[before:], [(5,12,0),(5,12,7),(5,12,99)])
+        self.assertEqual(c.fm1_value("songs_test_scan_done"), 3)
+        self.assertEqual(c.fm1_value("songs_test_scan_ok"), 1, "only plain silence is audio")
         self.assertFalse(c.card.writes)
 
     def batch_fixture(self):

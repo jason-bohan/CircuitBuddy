@@ -343,6 +343,9 @@ function draftSidecar(kind,generation,take){
   }else{
     body.writeUInt16LE(1234,8);body[25]=128;
   }
+  return metadataWave(kind,body);
+}
+function metadataWave(kind,body){
   const end=44+body.length+(body.length&1),wave=Buffer.alloc(end+4808);
   wave.write("RIFF");wave.writeUInt32LE(wave.length-8,4);wave.write("WAVEfmt ",8);
   wave.writeUInt32LE(16,16);wave.writeUInt16LE(1,20);wave.writeUInt16LE(1,22);
@@ -363,6 +366,29 @@ function draftFixture(){
   writeFileSync(join(pcm,"15_CB Knobs 06-0003.wav"),draftSidecar("cbks",3));
   writeFileSync(join(pcm,"16_CB Parts 07-0002.wav"),draftSidecar("cbpt",2,f.sample));
   return {...f,pcm,identity};
+}
+for(const [slot,name] of [["04","Sample"],["99","Flip"]]){
+  for(const label of ["CB Title 06-0001",name]){
+    test("draft-copy rejects title metadata in "+slot+"_"+label+".wav",()=>{
+      const f=draftFixture();
+      try{
+        const body=Buffer.alloc(80);
+        body.write("CBN1");body.set([1,4,5,4],4);
+        body.writeUInt32LE(crc32(readFileSync(f.nativePath)),8);
+        body.write("Song",12);body.writeUInt32LE(crc32(body.subarray(0,76)),76);
+        unlinkSync(join(f.pcm,slot+"_"+name+".wav"));
+        const path=join(f.pcm,slot+"_"+label+".wav");
+        writeFileSync(path,metadataWave("cbnm",body));
+        const r=run("draft-copy",f.pack,f.identity);
+        assert.notEqual(r.status,0);assert.equal(r.stdout,"");
+        assert.match(r.stderr,/sidecar is not a sample/);
+        // Identical silent PCM with an unrelated RIFF chunk remains audio.
+        writeFileSync(path,metadataWave("JUNK",body));
+        const ok=run("draft-copy",f.pack,f.identity);
+        assert.equal(ok.status,0,ok.stderr);
+      }finally{rmSync(f.root,{recursive:true,force:true});}
+    });
+  }
 }
 test("draft-copy derives exact native, flipped sample, wrapping Parts and knob archive and take bytes",()=>{
   const f=draftFixture();try{
