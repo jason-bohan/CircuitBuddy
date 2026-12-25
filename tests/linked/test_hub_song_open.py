@@ -327,6 +327,35 @@ class HubSongOpen(songs.HubSongBrowser):
         self.assertEqual(c.fm1_value("songs_open_status"), text_hash("Song opened - 1 take needs WAV"))
         self.assertFalse(c.card.writes)
 
+    def test_left_warning_does_not_arm_the_next_guide(self):
+        """What differs opened on one guide, then left with SEQ: a new
+        mismatched guide's first SEL only shows its own list (#1016 review)."""
+        c = self.c
+        def change(native, samples):
+            samples[99][-1] ^= 1
+        native, samples = self.guide_with_changed_files(change)
+        c.fm1_tap("SEL"); c.pump(300)
+        self.assertEqual(c.fm1_value("songs_open_diff_view"), 1)
+        c.fm1_tap("SEQ"); c.pump(300)                # leave Songs with the list open
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 0)
+        # A fresh Songs visit: same row, K2 All, guide, another change.
+        self.select_global_native_row()
+        c.fm1_tap("EDIT"); c.pump(1800)
+        c.fm1_turn("K2", 1); c.pump(100)
+        c.fm1_tap("SEL"); c.pump(2000)
+        c.fm1_turn("K3", 1); c.pump(100)
+        self.manual_pack(12)
+        c.rhythm.apply_project(1); c._hub_in([0xcf, 1]); c.pump(1800)
+        samples[7][-2] ^= 1
+        c.fm1_tap("SEL"); c.pump(3500)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5)
+        self.assertEqual(c.fm1_value("songs_open_diff_view"), 0, "no list carried over")
+        before = len(c.card.reads)
+        c.fm1_tap("SEL"); c.pump(1500)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 5, "first SEL only shows the list")
+        self.assertEqual(c.fm1_value("songs_open_diff_view"), 1)
+        self.assertEqual(c.card.reads[before:], [])
+
 # Inherited browser tests run from test_hub_song_browser.py, not here.
 for _name in dir(songs.HubSongBrowser):
     if _name.startswith("test_") and _name not in HubSongOpen.__dict__:
