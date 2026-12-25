@@ -190,17 +190,26 @@ pack-select commands.
    fresh settings reply must still report the same pack and current
    reported slot, then read the exact saved RUSE file again through the
    ordinary full size/packet/CRC gate. Compare the full observed CRC with
-   the preselection file observation. If a complete PCM scan was retained
-   and the native CRC matches, reread every referenced PCM slot from
-   the same target pack and compare each full CRC with the original.
+   the preselection file observation. If the native CRC matches, request a
+   fresh PCM directory. Compare the ordered slot/name CRC and row count for
+   all native base/flip references and every recognizable Parts/Knobs archive
+   generation for that project. A renamed or moved referenced sample, or a
+   newly listed/removed archive, invalidates the earlier file plan; unrelated
+   files do not. **Song file names differ** means re-inspect before continuing.
+   This is only locator evidence, not proof of archive payloads or which
+   generation loaded. If the directory matches and a complete PCM scan was
+   retained, reread every referenced PCM slot from the same target pack and
+   compare each full CRC with the original.
    Nothing is loaded or played. Progress is shown during the second pass.
    A different CRC or invalid WAV is reported as Native PCM differs; a
    read failure retires the attempt. Native changes skip the PCM comparison
    instead of treating old references as current.
 4. Only after this sequence does the guide display Owner confirmed,
    Reported pack/slot match, and Saved file CRC matches or changed.
+   **File name CRCs match** indicates the relevant directory check alone.
    An optional **Native PCM CRCs match** or **Native PCM differs** line
-   reports the second-pass result, not a saved-revision certificate.
+   reports the second-pass result after the directory check, not a
+   saved-revision certificate.
    **Applied revision unknown / Whole restore unverified / Open blocked**
    (or the combined **Applied / restore unverified** line) remain explicit.
    The stock settings reply has no request nonce; the adapter can drain old replies but cannot certify their freshness cryptographically. A matching saved-file CRC is not a comparison with
