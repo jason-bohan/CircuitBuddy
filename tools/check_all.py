@@ -36,6 +36,7 @@ if "--shard" in sys.argv:
     SHARD, SHARDS = (int(x) for x in sys.argv[sys.argv.index("--shard") + 1].split("/"))
     assert 1 <= SHARD <= SHARDS, "--shard K/N needs 1 <= K <= N"
 PIECE_SECONDS = 150
+AUDIO_BUDGET = "tests/firmware/test_audio_budget.py"
 results = []
 
 
@@ -108,7 +109,7 @@ def shard_tests(shard=None, shards=None):
     items = {}
     for path in sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").rglob("test_*.py")):
         took = seconds.get(path, 60 if path.startswith("tests/linked/") else 1)
-        pieces = -(-int(took) // PIECE_SECONDS)
+        pieces = 1 if path == AUDIO_BUDGET else -(-int(took) // PIECE_SECONDS)
         if pieces < 2:
             items[path] = took
         else:
@@ -131,7 +132,7 @@ def run_workers(shard, shards, count):
 
     def worker(root, part):
         label = f"{part}/{count * shards}"
-        cmd = [sys.executable, "-u", "tools/check_all.py", "--shard", label]
+        cmd = [sys.executable, "-u", "tools/check_all.py", "--shard", label, "--worker"]
         with subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace") as proc:
             for line in proc.stdout:
@@ -144,8 +145,16 @@ def run_workers(shard, shards, count):
             roots.append(shutil.copytree(ROOT, Path(folder) / str(i), symlinks=True,
                                          ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv", "build")))
         parts = [shard + i * shards for i in range(count)]
+        benchmark = any(AUDIO_BUDGET in (shard_tests(part, count * shards) or []) for part in parts)
         with ThreadPoolExecutor(max_workers=count) as pool:
             results = list(pool.map(worker, roots, parts))
+        # The audio cost model measures host cycles. Run its assigned suite once
+        # after every worker has exited so sibling simulators cannot skew it.
+        if benchmark:
+            print(f"\n=== {AUDIO_BUDGET}", flush=True)
+            results.append(subprocess.run(
+                [sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests/firmware",
+                 "-p", Path(AUDIO_BUDGET).name], cwd=ROOT).returncode)
         return int(any(results))
 
 
@@ -176,6 +185,8 @@ def run_piece(path, piece):
 
 def linux_suites():
     tests = shard_tests()
+    if "--worker" in sys.argv and tests and AUDIO_BUDGET in tests:
+        tests.remove(AUDIO_BUDGET)
     env = dict(os.environ, QUICK="1" if QUICK else "0", CB_FIRST_PART="1" if SHARD == 1 else "0")
     if tests is not None:
         env["CB_TESTS"] = " ".join(tests) or "none"

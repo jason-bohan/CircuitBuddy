@@ -58,9 +58,10 @@ class Shards(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp, patch.object(check_all, "ROOT", Path(tmp)):
                 script = Path(tmp) / "tools/check_all.py"
                 script.parent.mkdir()
+                (script.parent / "check_times.json").write_text("{}")
                 script.write_text(f"""import sys
 from pathlib import Path
-part = sys.argv[-1]
+part = sys.argv[sys.argv.index("--shard") + 1]
 assert part in ("2/36", "14/36", "26/36")
 with open("built", "x") as out:
     out.write(part)
@@ -68,6 +69,26 @@ sys.exit(int(part == {failed!r}))
 """)
                 self.assertEqual(check_all.run_workers(2, 12, 3), int(bool(failed)))
                 self.assertEqual((Path(tmp) / "built").read_text(), "2/36")
+
+    def test_audio_benchmark_runs_once_after_workers_and_can_fail_job(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(check_all, "ROOT", Path(tmp)):
+            root = Path(tmp)
+            (root / "tools").mkdir()
+            (root / "tools/check_times.json").write_text("{}")
+            (root / "tools/check_all.py").write_text("""import sys
+assert "--worker" in sys.argv
+""")
+            audio = root / check_all.AUDIO_BUDGET
+            audio.parent.mkdir(parents=True)
+            audio.touch()
+            # With no other suites the benchmark is scheduled on part 2.
+            with patch("subprocess.run") as run:
+                run.return_value.returncode = 1
+                self.assertEqual(check_all.run_workers(1, 2, 2), 0)
+                run.assert_not_called()
+                self.assertEqual(check_all.run_workers(2, 2, 2), 1)
+                run.assert_called_once()
+                self.assertIn(audio.name, run.call_args.args[0])
 
     def test_interleaved_and_legacy_timings(self):
         log = """2026-01-01T01:00:00.000Z [1/24] === tests/a.py::1/2
