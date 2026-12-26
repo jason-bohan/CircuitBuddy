@@ -190,7 +190,7 @@ class Chain:
                 self._route(line)
 
     # --- the FM-1 ------------------------------------------------------------
-    def fm1_cmd(self, line, until):
+    def fm1_cmd(self, line, until, replies=1):
         self.fm1.stdin.write(line + "\n")
         self.fm1.stdin.flush()
         got = []
@@ -200,7 +200,9 @@ class Chain:
                 raise AssertionError("FM-1 host stopped")
             got.append(text.rstrip("\n"))
             if until(text):
-                return got
+                replies -= 1
+                if not replies:
+                    return got
 
     def fm1_run(self, ms):
         lines = self.fm1_cmd(f"run {ms}", lambda t: t.startswith("ok "))
@@ -349,7 +351,8 @@ class Chain:
         else:
             cin = 0xF if msg[0] >= 0xF8 else msg[0] >> 4
             packets = [bytes([cin]) + bytes(msg).ljust(3, b"\0")]
-        for packet in packets:
+        at = 0
+        while at < len(packets):
             # The 64-slot host raw ring silently drops a packet when full,
             # whereas the physical USB host applies bulk backpressure.
             # Budget across messages, not just within a SysEx: a file's
@@ -357,8 +360,14 @@ class Chain:
             if self._hub_packets_pending >= 48:
                 self.fm1_cmd("run 2", lambda t: t.startswith("ok "))
                 self._hub_packets_pending = 0
-            self.fm1_cmd("usbh pkt " + packet.hex(), lambda t: t.startswith(("ok", "fail")))
-            self._hub_packets_pending += 1
+            # One pipe write per available burst. The host still processes
+            # each packet in order and replies once, even on a dropped packet
+            # after unplug. Drain every reply before advancing simulated time.
+            batch = packets[at:at + 48 - self._hub_packets_pending]
+            commands = "\n".join("usbh pkt " + packet.hex() for packet in batch)
+            self.fm1_cmd(commands, lambda t: t.startswith(("ok", "fail")), replies=len(batch))
+            self._hub_packets_pending += len(batch)
+            at += len(batch)
 
     def _hub_out(self, data):
         """Bytes the FM-1 sent its USB device (midi_out.txt, USBH): whole messages to the card and the module."""
