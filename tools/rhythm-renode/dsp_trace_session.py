@@ -183,16 +183,16 @@ def pitch2_scenario():
 
 
 def pads_scenario():
-    """The velocity pads, pressed through the pad pressure event: pads 0, 8, 16 and 24 at full pressure, then pad 0 at
-    pressure 64, each held 300 ms."""
+    """The velocity pads, struck through the pad hit event: pads 0 and 8 (top half, the step pads in the boot view), then
+    16, 20, 24 and 28 (bottom half) at full velocity, then pad 16 at velocity 64 and 128, each held 300 ms."""
     steps = [("idle", "tick", 300)]
-    for pad, value in ((0, 255), (8, 255), (16, 255), (24, 255), (0, 64)):
+    for pad, value in ((0, 255), (8, 255), (16, 255), (20, 255), (24, 255), (28, 255), (16, 64), (16, 128)):
         steps += [("pad %d=%d" % (pad, value), "pad", ([[pad, value]], 300)), ("after", "tick", 400)]
     return steps
 
 
 def padviews_scenario():
-    """Which view plays the pads: each view button found by panelsweep pressed, then pads 0, 16 and 24 at full pressure."""
+    """Which view plays the pads: each view button found by panelsweep pressed, then pads 0, 16 and 24 at full velocity."""
     steps = [("idle", "tick", 300)]
     for position, bit in ((0, 0), (0, 2), (0, 3), (0, 4), (7, 2), (7, 3), (7, 4), (14, 4)):
         steps += [("panel %d:%d" % (position, bit), "panel", ([[position, bit]], 150)), ("after", "tick", 250)]
@@ -346,22 +346,26 @@ POT_CTX = 0x2004EA40      # the context the panel events pass (seen at the press
 
 
 # The 32 velocity pads. On the panel they are sensed on ADC unit 2, rank 4 (held high there, every pad reports full
-# pressure), through a selector that is not modelled yet, so a pad is pressed one layer up: the firmware's panel event
-# thunk for pad pressure (the button, pot, pressure and encoder thunks are 12 bytes apart from 0x080295D0) is called
-# with the pad (0-31), the pressure (1-255, 0 releases) and the panel context, as the pad scanner (0x0802B872) does.
-# In the views tried so far (`padviews`) this reaches the event layer but plays no note, and neither does the ADC
-# path: what turns a pad into a note is not found yet.
-PAD_THUNK = 0x080295E9
+# pressure), through a selector that is not modelled yet, so a pad is pressed one layer up. The pad scanner
+# (0x0802B81E) sends two events through listener lists: a hit, with velocity, on its list at +44 (state 1 of its
+# classifier), and pressure (aftertouch, state 2) on its list at +48. Their listeners (0x0803FFAD, 0x0803FFD1) call
+# the panel's pad entries: the hit thunk 0x080295B5 with (pad, velocity, pressed, context) and the pressure thunk
+# 0x080295E9 with (pad, pressure, context). In the boot view the sub-views' pressure method is empty, and a hit on
+# the bottom 16 pads plays the selected track (note 60, MIDI velocity = velocity / 2; `pads`); the top 16 are the
+# step pads there. inject_pad calls the hit thunk (velocity 0 releases), as the hit listener does.
+PAD_HIT_THUNK = 0x080295B5
+PAD_PRESSURE_THUNK = 0x080295E9
 
 
 def inject_pad(machine, server, pad, value, budget_ms=200):
     if not 0 <= int(pad) <= 31 or not 0 <= int(value) <= 255:
-        raise ValueError("pad 0-31 and pressure 0-255 expected")
-    r = _inject_panel_event(machine, server, PAD_THUNK, int(pad), int(value), budget_ms)
+        raise ValueError("pad 0-31 and velocity 0-255 expected")
+    r = _inject_panel_event(machine, server, PAD_HIT_THUNK, int(pad), int(value), budget_ms,
+                            args=(int(pad), int(value), 1 if int(value) else 0, POT_CTX))
     return {"pad": int(pad), "value": int(value), "returned_ms": r["returned_ms"]}
 
 
-def _inject_panel_event(machine, server, thunk, which, value, budget_ms=200):
+def _inject_panel_event(machine, server, thunk, which, value, budget_ms=200, args=None):
     from Antmicro.Renode.Peripherals.CPU import RegisterValue
     rv = lambda v: RegisterValue.Create(v & 0xFFFFFFFF, 32)
     cpu = machine["sysbus.cpu"]
@@ -378,6 +382,8 @@ def _inject_panel_event(machine, server, thunk, which, value, budget_ms=200):
     cpu.SetRegisterUnsafe(0, rv(which))
     cpu.SetRegisterUnsafe(1, rv(value))
     cpu.SetRegisterUnsafe(2, rv(POT_CTX))
+    for r, v in enumerate(args or ()):   # r0-r3 in place of (which, value, context)
+        cpu.SetRegisterUnsafe(r, rv(v))
     cpu.SetRegisterUnsafe(14, rv(back | 1))
     cpu.PC = rv(thunk & ~1)
     for _ in range(budget_ms // 5):
@@ -516,7 +522,7 @@ def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=No
                         keys.Release(position, bit)
                 packets.extend(server.pump(50, 5))
             elif kind == "pad":
-                # arg = (pads, hold_ms): [[pad 0-31, pressure 1-255], ...] pressed, held for hold_ms, then released.
+                # arg = (pads, hold_ms): [[pad 0-31, velocity 1-255], ...] struck, held for hold_ms, then released.
                 pads, hold_ms = arg
                 for pad, value in pads:
                     summary.setdefault("pads", []).append(inject_pad(machine, server, pad, value))
