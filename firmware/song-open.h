@@ -53,7 +53,7 @@ static unsigned so_missing_refs(const struct song_native_deps *d,uint8_t out[16]
  * CRC, every sample the project names present, and, when the optional
  * scan ran, every PCM, archive and take. */
 static int so_guide_clean(struct song_native_deps *d,const struct sb_manual_guide *g){
-    if(!d || !g || g->stage!=SG_MATCH)return 0;
+    if(!d || !g || g->stage!=SG_MATCH || g->prior_scan_failed)return 0;
     uint8_t missing[16];
     if(so_missing_refs(d,missing))return 0;
     const struct song_pcm_scan *scan=sb_scan(d);
@@ -293,7 +293,18 @@ static unsigned so_diff_item(struct song_native_deps *d,const struct sb_manual_g
     }
     if(d->unknown_flips){if(want==n)so_copy(out,"Unknown sample references");n++;}
     const struct song_pcm_scan *scan=sb_scan(d);
-    if(!scan)return n;
+    if(!scan){
+        if(g->prior_scan_failed){
+            for(unsigned slot=0;slot<128;slot++)if(sps_has(g->prior_scan_bad,slot) && !sps_has(missing,slot)){
+                if(want==n)panel_value(out,sps_has(g->prior_scan_archives,slot)?"Archive slot ":"PCM ",slot," check failed");
+                n++;
+            }
+            /* No failed slot may be known if the scan could not finish.
+               Existing missing-reference items already describe skipped files. */
+            if(!n){if(want==n)so_copy(out,"Media checks incomplete");n++;}
+        }
+        return n;
+    }
     for(unsigned slot=0;slot<128;slot++)if(sps_has(scan->bad,slot)){
         if(want==n)panel_value(out,sps_has(scan->archives,slot)?"Archive slot ":"PCM ",slot," changed");
         n++;

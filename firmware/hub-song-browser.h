@@ -23,6 +23,9 @@ enum { SG_PACK=1,SG_PROJECT,SG_RECHECK,SG_NATIVE,SG_MATCH,SG_CHANGED,SG_PCM,SG_D
 struct sb_manual_guide {
     uint8_t stage,observed_pack,reported_slot,queued,busy,directory_crc[4],directory_rows,final_stage,dest_crc[4];
     struct song_native_save_check save;
+    /* A failed K2 scan cannot supply a CRC baseline, but its negative
+       evidence belongs to this inspected project until leaving the guide. */
+    uint8_t prior_scan_failed,prior_scan_bad[16],prior_scan_archives[16];
 };
 _Static_assert(sizeof(struct sb_manual_guide)<=TRACK_BLOCK*2,"manual guide fits one pool page");
 struct sb_pack_label { uint8_t id; char name[103]; uint8_t row_pack[4],title_crc[4][4],generation[128]; };
@@ -610,16 +613,23 @@ static int sb_guide_settings_done(unsigned pack){
 static void sb_guide_begin(struct song_native_deps *d){
     so_open_forget();
     struct song_pcm_scan *scan=sb_scan(d);
+    struct sb_manual_guide initial={.stage=SG_PACK,.observed_pack=255,.reported_slot=255};
     /* Only a complete, all-valid, unskipped preselection scan is a
-     * baseline. A partial scan must never look like whole PCM evidence. */
+     * baseline. A partial scan must never look like whole PCM evidence.
+     * Keep only its negative receipt before releasing the pooled CRC pages. */
     if(scan && (scan->active || !scan->total || scan->done!=scan->total || scan->ok!=scan->total ||
        scan->missing || scan->reserved || scan->unknown || scan->archive_done!=scan->archive_total ||
-       scan->archive_ok!=scan->archive_total))sb_scan_release(d);
+       scan->archive_ok!=scan->archive_total)){
+        initial.prior_scan_failed=1;
+        memcpy(initial.prior_scan_bad,scan->bad,sizeof initial.prior_scan_bad);
+        memcpy(initial.prior_scan_archives,scan->archives,sizeof initial.prior_scan_archives);
+        sb_scan_release(d);
+    }else if(!scan && d->scan_error)initial.prior_scan_failed=1;
     sb_check_release(d);d->scan_mode=d->check_state=0;
     d->guide_page=hp_lease();
     struct sb_manual_guide *g=sb_guide(d);
     if(!g){sb_scan_release(d);d->guide_error=1;app_redraw();return;}
-    d->guide_error=0;*g=(struct sb_manual_guide){.stage=SG_PACK,.observed_pack=255,.reported_slot=255};app_redraw();
+    d->guide_error=0;*g=initial;app_redraw();
 }
 static void sb_save_begin(struct sb_state *s,struct song_native_deps *d){
     sb_check_release(d);sb_scan_release(d);sb_take_release(d);d->scan_mode=d->check_state=0;
