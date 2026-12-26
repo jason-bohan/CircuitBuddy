@@ -73,6 +73,56 @@ class SongOpenPairing(bp_open.BuddyPlaySongOpen):
     def status(self):
         return self.c.fm1_value("songs_open_status")
 
+    def previous(self, older, bad_crc=(), warm=False, interrupted=False):
+        c = self.c
+        self.card((10, "10_CB Parts 07-0001.wav", PARTS_1), (11, "11_CB Parts 07-0002.wav", PARTS_2),
+                  (3, "03_CB Knobs 07-0007.wav", older),
+                  (12, "12_CB Knobs 07-0008.wav", knobs(77, 8, parts=PARTS_2, slot=11, parts_gen=2)),
+                  bad_crc=bad_crc)
+        if interrupted:
+            c.card.samples.pop(12)  # interrupted after Parts, before newer Knobs
+        if warm:
+            self.assertEqual(self.last_cutoff(self.open_b()), 77)
+        self.guide_to_project_b()
+        start = len(c.hub_log)
+        c.fm1_tap("EDIT"); c.pump(100)
+        c.fm1_tap("SEL"); c.pump(200)
+        c.fm1_tap("SEL"); c.pump(6500)
+        self.assertEqual(c.fm1_value("songs_open_pending"), 0)
+        self.assertIn((5, 7, 10), c.card.reads)
+        self.assertFalse(c.card.writes)
+        return start
+
+    def test_previous_finds_knobs_by_bytes_not_generation_or_slot(self):
+        start = self.previous(knobs(91, 7, parts=PARTS_1, slot=55, parts_gen=1))
+        self.assertEqual(self.last_cutoff(start), 91)
+        self.assertEqual(self.status(), text_hash("Previous version opened"))
+
+    def test_previous_accepts_only_surviving_commit_after_interruption(self):
+        start = self.previous(knobs(91, 7, parts=PARTS_1, slot=10, parts_gen=1), interrupted=True)
+        self.assertEqual(self.last_cutoff(start), 91)
+        self.assertEqual(self.status(), text_hash("Previous version opened"))
+
+    def test_previous_replaces_newer_live_knobs(self):
+        start = self.previous(knobs(91, 7, parts=PARTS_1, slot=10, parts_gen=1), warm=True)
+        self.assertEqual(self.last_cutoff(start), 91)
+        self.assertEqual(self.status(), text_hash("Previous version opened"))
+
+    def test_previous_refuses_legacy_pair_without_native_proof(self):
+        start = self.previous(knobs(91, 7, version=2, parts=PARTS_1, slot=10, parts_gen=1))
+        self.assertNotIn(self.last_cutoff(start), (77, 91))
+        self.assertEqual(self.status(), text_hash("Previous parts - knobs not restored"))
+
+    def test_previous_rejects_changed_native(self):
+        start = self.previous(knobs(91, 7, parts=PARTS_1, slot=10, parts_gen=1, native=EDITED))
+        self.assertNotIn(self.last_cutoff(start), (77, 91))
+        self.assertEqual(self.status(), text_hash("Previous parts - knobs not restored"))
+
+    def test_previous_rejects_bad_knob_transfer(self):
+        start = self.previous(knobs(91, 7, parts=PARTS_1, slot=10, parts_gen=1), bad_crc=(3,))
+        self.assertNotIn(self.last_cutoff(start), (77, 91))
+        self.assertEqual(self.status(), text_hash("Previous parts - knobs not restored"))
+
     def test_saved_together_opens_plainly(self):
         """Parts 2 with the Knobs file that names Parts 2: one revision."""
         self.card((10, "10_CB Parts 07-0001.wav", PARTS_1), (11, "11_CB Parts 07-0002.wav", PARTS_2),
@@ -178,6 +228,11 @@ class SongOpenPairingNoRoute(SongOpenPairing):
         self.assertEqual(c.fm1_value("songs_test_guide_stage"), 0, "Open leaves Songs")
         self.assertEqual(c.fm1_value("songs_open_pending"), 0)
         self.assertEqual(c.card.writes, [], "Open writes nothing")
+
+    def test_previous_without_route_reports_partial_recall(self):
+        self.previous(knobs(91, 7, parts=PARTS_1, slot=10, parts_gen=1))
+        self.assertNotIn((5, 7, 3), self.c.card.reads)
+        self.assertEqual(self.status(), text_hash("Previous parts - knobs not restored"))
 
     def test_open_without_buddy_play_route_says_knobs_not_checked(self):
         self.card((10, "10_CB Parts 07-0001.wav", PARTS_1))

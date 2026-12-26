@@ -377,6 +377,7 @@ static void bp_store_read_byte(unsigned pos,uint8_t b){
         break;
     }
 }
+static int so_previous_knobs_match(void);  /* song-open.h */
 static int bp_store_read_done(void){
     if(bp_ks.verify==KS_CONFIRM){
         if(!ks_same_project() || lib_playing() || bp_ks.bad || bp_ks.readgen!=bp_ks.newgen ||
@@ -406,6 +407,9 @@ static int bp_store_read_done(void){
         else {bp_store_drop_snapshot();direct_end();direct_status("Project changed - knobs not saved");}
         return 1;
     }
+    /* The normal read failure path clears staged rows and tries the other
+       listed file. Never make a mismatched row playable, even briefly. */
+    if(!so_previous_knobs_match())return 0;
     direct_end();
     direct.bp_ready=1;ks_rows_observed=1;
     ks_pr.version=ks_pr.pver;memcpy(ks_pr.rpair,ks_pr.prec,KS_PAIR3);ks_pr.state=2;

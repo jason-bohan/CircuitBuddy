@@ -98,15 +98,17 @@ Each project keeps its two newest Parts saves on the card (`CB Parts PP-GGGG`). 
 
 1. Run the guide to a clean result (the footer says **SEL Open**).
 2. Press **EDIT**. The footer says **EDIT Newest** and **SEL Open previous**. EDIT again goes back to the newest.
-3. Press **SEL**. The FM-1 says **Parts in RAM will be replaced** and the footer says **SEL Replace parts**. HOME or SEQ leaves without changing anything.
-4. Press **SEL** again. The FM-1 recalls the older save: rack, parts, kit layout, then its CRC-checked takes. The last line is **Previous version opened**, or **Previous opened - N takes need WAV**.
+3. Press **SEL**. With Buddy Play tracks selected, the FM-1 asks **Replace parts and recall knobs?** Otherwise it says **Parts in RAM will be replaced**. The footer says **SEL Replace parts**. HOME or SEQ leaves without changing anything.
+4. Press **SEL** again. The FM-1 recalls the older save: rack, parts, kit layout, then its CRC-checked takes. Wait for **Previous version opened** or a warning about missing takes or knobs.
 
 - With only one save, it says **No previous version - nothing changed** and reads nothing.
 - With two saves of the same generation, saves not clearly ordered, or more than two parts files for the project (SAVE keeps two), no single save is provably the previous one: it says **Saves not ordered - nothing changed** and reads nothing. Order across 9999 → 0001 is kept.
 - If the older save can't be read, it says **Previous version unreadable**. It never loads the newest instead. The parts in RAM are cleared, as for any unreadable parts file, so SAVE the newest first if you want to keep your edits.
 - Only on a clean result: What differs has no Open previous.
-- Buddy Play knobs aren't changed. Since version 2 knob files (below), the knob file's record shows which Parts save it belongs to, and Open flags a mismatch.
-- Nothing is written. The next SAVE works as usual: it keeps the newest save as the backup and writes over the older one. The card then holds the save you went back from, plus your new save, which starts from the older one.
+- With Buddy Play tracks selected and Knobs files listed, the FM-1 checks the files again, even if the newest settings are already playing. It recalls a version 3 record only when the saved Parts size and CRC match the older archive and the saved Rhythm CRC matches the guide's project. File slots and generation numbers can differ. After an interrupted SAVE, the only Knobs file left may be the one that matches.
+- **Previous parts - knobs not restored** means the older Parts opened but no matching Knobs could be applied. Check the Buddy Play track selection and the native project. Unreadable files, older formats without a native checksum and mismatched records cannot prove a match. A failed search on an active route can leave Buddy Play at defaults. If a take also failed, the FM-1 says **Previous parts - check WAVs and knobs**.
+- This command leaves the Rhythm project itself as it is. It cannot recover an older native project that was overwritten.
+- Nothing is written. The next SAVE uses the usual [backup protection](SONG_JOINED_SAVE.md). After an interrupted SAVE, that can protect the older paired Parts file.
 
 [`test_song_open_previous.py`](../tests/linked/test_song_open_previous.py) gives pack B a second, newer save (Track 4's depth 77 against 91). Open reads generation 2. Previous reads generation 1 and its take, and restores depth 91 and 8 notes. EDIT twice goes back to the newest. Pack A, with one save, reads nothing. Two saves both of generation 1, or a third parts file, read nothing either, and 9999 → 0001 still reads 9999 as the older. A cut-short older save says unreadable and never reads generation 2.
 

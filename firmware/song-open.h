@@ -116,8 +116,8 @@ static int so_open_from_guide(struct sb_state *s,struct song_native_deps *d,stru
 }
 /* SEL with Previous picked: only on a clean result (no Open anyway). The
  * first SEL says what will be lost, the second starts a fresh recall that
- * hpf_list_done points at the older generation. Buddy Play knobs are left
- * as they are: their generations aren't paired with the parts file's. */
+ * hpf_list_done points at the older generation. Knobs follow the verified
+ * Parts bytes, never the order of their generation numbers. */
 static int so_open_previous_from_guide(struct sb_state *s,struct song_native_deps *d,struct sb_manual_guide *g){
     (void)s;
     if(!so_guide_clean(d,g))return 0;
@@ -127,8 +127,13 @@ static int so_open_previous_from_guide(struct sb_state *s,struct song_native_dep
        (f && f->phase>=HPF_LOAD_SETTINGS && f->phase<=HPF_READING)){
         g->busy=1;app_redraw();return 1;
     }
-    if(!so_prev_armed){so_prev_armed=1;direct_status("Parts in RAM will be replaced");app_redraw();return 1;}
+    if(!so_prev_armed){
+        so_prev_armed=1;
+        direct_status(bp_live()?"Replace parts and recall knobs?":"Parts in RAM will be replaced");
+        app_redraw();return 1;
+    }
     unsigned pack=d->pack,project=d->project;
+    so_open.native=direct_le32(d->native_crc);
     sb_context_changed();          /* leaves Songs; releases the guide's pages */
     f=hpf(1);
     if(!f){direct_status("Track RAM full - not opened");return 1;}
@@ -168,15 +173,43 @@ static unsigned so_takes_missing(void){
         if(track_kind[i]==3 && r[0] && !track_clips[i].frames && !(r[3]&TAKE_REF_PENDING))n++;}
     return n;
 }
+/* Called before Buddy Play exposes a recalled file. Only Previous requires
+ * a positive match. Ordinary Open keeps its legacy and partial warnings. */
+static int so_previous_knobs_match(void){
+    if(!so_prev_open || so_open.pending!=3)return 1;
+    const uint8_t *r=ks_pr.prec;
+    return ks_same_project() && bp_ks.pack==so_open.pack && bp_ks.project==so_open.project &&
+        ks_parts_id.valid && ks_parts_id.pack==so_open.pack && ks_parts_id.project==so_open.project &&
+        ks_pr.pver==3 && r[0]==3 && ks_le32(r+4)==ks_parts_id.size &&
+        ks_le32(r+8)==ks_parts_id.crc && ks_le32(r+12)==so_open.native &&
+        direct.declared==52u+bp_ks.size+(bp_ks.size&1u)+2u*KS_FRAMES;
+}
 /* The final line, once the parts, every take and the knobs have been checked. */
 static void so_open_finish(void){
-    static char line[32];
+    static char line[40];
     unsigned missing=so_takes_missing();
+    if(so_prev_open && so_open.pending!=3 && hpf_knobs_listed && bp_live() && direct.bp_auto!=3){
+        /* Even a warm session can still hold the newest revision. Force a
+           new listing after the previous Parts and takes have finished. */
+        bp_ks.loaded=2;direct.bp_ready=0;direct.bp_auto=1;
+        so_open.knobs=1;
+    }
     if(so_open.knobs && so_open.pending!=3){so_open_knobs_wait();return;}
     so_open.pending=0;
     if(so_prev_open){
-        so_prev_open=0;so_open.differs=0;
-        if(missing){panel_value(line,"Previous opened - ",missing,missing==1?" take needs WAV":" takes need WAV");direct_status(line);}
+        const int restored=so_open.knobs && direct.bp_ready==2 && ks_pr.state==2 &&
+            !ks_pair_state(so_open.pack,so_open.project) && !ks_native_state(so_open.native);
+        if(so_open.knobs && direct.bp_ready!=2){
+            /* A delayed preset listing must not start a normal, unfiltered
+               load after Previous has reported a partial recall. */
+            if(direct.job==DR_PLAY_SETTINGS || direct.job==DR_PLAY_NAMES)direct_end();
+            if(direct.bp_auto!=3)direct.bp_auto=0;
+            bp_store_cancel_recall();
+        }
+        so_prev_open=0;so_open.differs=0;so_open.knobs=0;
+        if(missing && hpf_knobs_listed && !restored)direct_status("Previous parts - check WAVs and knobs");
+        else if(missing){panel_value(line,"Previous opened - ",missing,missing==1?" take needs WAV":" takes need WAV");direct_status(line);}
+        else if(hpf_knobs_listed && !restored)direct_status("Previous parts - knobs not restored");
         else direct_status("Previous version opened");
         return;
     }
@@ -215,7 +248,7 @@ static void so_open_poll(void){
     if(!so_open.pending)return;
     if(so_open.pending==3){
         if(!direct.connected || !direct.known_project || direct.pack!=so_open.pack || direct.project!=so_open.project){
-            so_open.pending=0;so_open.differs=0;so_open.knobs=0;direct_status("Project changed - song not opened");return;
+            so_prev_open=0;so_open.pending=0;so_open.differs=0;so_open.knobs=0;direct_status("Project changed - song not opened");return;
         }
         /* Done when the knobs are in, or when Buddy Play can't load them:
            tracks deselected, or no answer in time (its own status stays). */
@@ -224,7 +257,7 @@ static void so_open_poll(void){
     }
     if(so_open.pending==2){
         if(!direct.connected || !direct.known_project || direct.pack!=so_open.pack || direct.project!=so_open.project){
-            so_open.pending=0;so_open.differs=0;return;   /* the take recall reports its own cancel */
+            so_prev_open=0;so_open.pending=0;so_open.differs=0;return;   /* the take recall reports its own cancel */
         }
         if(!so_takes_waiting())so_open_finish();
         return;
