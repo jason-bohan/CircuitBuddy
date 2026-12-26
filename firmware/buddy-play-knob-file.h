@@ -48,6 +48,9 @@
 /* CBK1 v2 Parts pairing record: the one read, and the one frozen for a
    write. Plain RAM, not PLAT_POOL with bp_ks, to keep the pool reserve. */
 static struct { uint8_t version,state,pver,native_ok,rpair[KS_PAIR3],prec[KS_PAIR3],wpair[KS_PAIR3]; uint32_t native; } ks_pr;
+/* A joined SAVE armed from an inspected Songs detail freezes that detail's
+   project CRC: the knob commit must find the same project (Pacdot, PR 1221). */
+static struct { uint8_t valid; uint32_t crc; } bs_native;
 /* ks_pr.state: what the last knob recall for bp_ks.pack/project found.
    0 = not read or unreadable (defaults in use), 1 = confirmed no knob file,
    2 = a knob file loaded. Only 1 counts as nothing to pair. version and
@@ -176,7 +179,7 @@ static struct { uint8_t refs[16],projects[8],dir_crc[4],total,valid,pack,project
 static uint8_t bs_knob_files,bs_parts_rotates;
 static void bs_join_status(unsigned state,const char *status){
     bs_join_state=(uint8_t)state;direct_status(status);cb_dirty=1;
-    if(state<BS_PARTS || state>BS_KNOBS)bs_proof.valid=0;
+    if(state<BS_PARTS || state>BS_KNOBS)bs_proof.valid=bs_native.valid=0;
 }
 static void bs_proof_keep(const uint8_t *refs,const uint8_t *projects,const uint8_t *dir_crc,
                           unsigned total,unsigned pack,unsigned project){
@@ -527,6 +530,10 @@ static void ks_start_write(unsigned target){
 static void ks_native_done(int ok,uint32_t crc){
     if(bp_ks.phase!=KS_NATIVE)return;
     ks_pr.native_ok=(uint8_t)!!ok;ks_pr.native=crc;
+    if(bs_join_state==BS_KNOBS && bs_native.valid && crc!=bs_native.crc){
+        bp_store_drop_snapshot();bp_ks.phase=KS_BEGIN;direct_end();direct.quiet=plat_ms()+250;
+        bs_join_status(BS_PARTS_ONLY,"Parts saved; Rhythm project changed");return;
+    }
     if(!ks_same_project()){bp_store_drop_snapshot();direct_end();direct.quiet=plat_ms()+250;direct_status("Project changed - knobs not saved");return;}
     if(lib_playing()){ks_stop_save();return;}
     ks_write_settings();
