@@ -80,7 +80,8 @@ class SongPartsRetention(unittest.TestCase):
 
     def test_truncated_knobs_with_complete_record_cannot_authorize_rotation(self):
         data = knobs(91, 1, parts=PARTS_1, slot=100, parts_gen=1)
-        for invalid in (data[:84], data[:84] + b"junk" + data[88:]):
+        at = data.index(b"data", 44)   # the WAV's data chunk, after the CBK1 record and rows
+        for invalid in (data[:at], data[:at] + b"junk" + data[at + 4:]):
             with self.subTest(size=len(invalid)):
                 c, _ = self.save(invalid)
                 self.assertEqual(len(c.card.writes), 0)

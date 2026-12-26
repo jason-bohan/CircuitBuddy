@@ -588,10 +588,12 @@ static int hpf_pair_done(struct hpf_state *f){
     unsigned size=ks_head(h->version)+KS_ROW*h->rows;
     if(!hpf_confirm_valid(f) || p->bad || direct.declared!=52u+size+(size&1u)+2u*KS_FRAMES ||
        memcmp(h->chunk,"cbks",4) || ks_le32(h->size)!=size || memcmp(h->magic,"CBK1",4) ||
-       (h->version!=1 && h->version!=2) || h->rows>BP_NAMES ||
+       h->version<1 || h->version>3 || h->rows>BP_NAMES ||
        (h->gen[0]|(unsigned)h->gen[1]<<8)!=p->gen[p->which] ||
-       (h->version==2 && h->paired>1))return 0;
-    p->paired=h->version==2 && h->paired;
+       (h->version>=2 && h->paired>(h->version==3?3u:1u)))return 0;
+    /* v3 flags: bit 0 paired, bit 1 the saved project's CRC follows the
+       12 bytes this header keeps (#1014); only the Parts pairing counts here. */
+    p->paired=h->version>=2 && (h->paired&1u);
     /* A newer standalone knob SAVE may have no pair. Check the older
        commit before deciding that normal Parts rotation is safe. */
     if(!p->paired && ++p->which<p->count){direct_begin(DR_PART_READ);return 1;}
