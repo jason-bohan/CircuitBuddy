@@ -34,6 +34,12 @@ slot. If the Knobs check fails or the paired Parts can't be verified,
 SAVE leaves both slots alone and keeps the current edits in RAM.
 With no pairing record, SAVE keeps the newest readable Parts as before.
 
+SAVE checks the full Knobs WAV structure, including the expected audio
+length. It refuses duplicate slot IDs and relists the PCM directory just
+before rewriting a Parts slot. A change to slot IDs, filenames or listing
+order cancels the write. The directory cannot reveal an in-place edit
+that leaves the same filename and slot.
+
 [Cold retry tests](../tests/linked/test_song_parts_retention.py) cover
 interrupted SAVE, copied files, unpaired and legacy Knobs, corrupt reads,
 duplicate preset hashes and missing matching Parts on a synthetic card.
