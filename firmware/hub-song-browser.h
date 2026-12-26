@@ -1378,7 +1378,8 @@ static int sb_input(uint32_t buttons,uint32_t push,int sel,int k1,int k2){
             unsigned count=snd_count(d);
             if(s->named && sb_title_ctx.state!=ST_VALID){direct_status("Saved title changed - inspect again");return 1;}
             if((push&(1u<<B_SAVE)) && !d->scan_mode){
-                s->joined=1;hpf_join_save(d->pack,d->project);app_redraw();
+                s->joined=1;bs_native.valid=1;bs_native.crc=direct_le32(d->native_crc);
+                hpf_join_save(d->pack,d->project);app_redraw();
             }else if(k4<0 && !d->scan_mode)sb_title_begin(s,d);
             else if(k4>0)sb_save_begin(s,d);
             else if(k3>0)sb_guide_begin(d);

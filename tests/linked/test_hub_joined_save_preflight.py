@@ -402,6 +402,32 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         self.assertEqual([s for s, _, _ in c.card.written[start:]], [102, 103], log)
         self.assertEqual(log[-1], "Buddy parts + knobs saved", log)
 
+    def test_rhythm_project_saved_during_joined_save_refuses_the_knobs(self):
+        """Pacdot, PR 1221: the Rhythm project in the same slot is saved
+        after Parts are written, just before the knob SAVE reads it. The
+        knobs were frozen against the inspected project, so they aren't
+        committed under the new one: Parts only, and the status says why."""
+        c = self.joined_rig()
+        self.fill(c, (100, 101))
+        answer, changed = c.card.answer, []
+
+        def native_save(msg):
+            body = list(msg[8:-1])
+            if (not changed and c.card.written and msg[7] == 0x01 and len(body) >= 12
+                    and not (len(body) >= 20 and body[11] == 1) and tuple(body[8:11]) == (3, 7, 5)):
+                name, raw = c.card.projects[5]
+                c.card.projects[5] = (name, raw[:-1] + bytes([raw[-1] ^ 1]))
+                changed.append(True)
+            return answer(msg)
+
+        c.card.answer = native_save
+        log = self.save(c)
+        self.assertTrue(changed, log)
+        self.assertEqual([s for s, _, _ in c.card.written], [100], log)
+        self.assertNotIn(101, c.card.samples)
+        self.assertEqual(log[-1], "Parts saved; Rhythm project changed", log)
+        self.assertFalse(c.card.session)
+
 # Inherited knob tests run from test_buddy_play_knob_hub.py, not here.
 for _name in dir(knobs.BuddyPlayKnobHub):
     if _name.startswith("test_") and _name not in JoinedSavePreflight.__dict__:
