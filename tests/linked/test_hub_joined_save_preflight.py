@@ -11,8 +11,10 @@ See docs/SONG_JOINED_SAVE.md.
 """
 import re
 import shutil
+import struct
 import sys
 import unittest
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -180,6 +182,11 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         self.assertEqual(log[-1], "Buddy parts + knobs saved")
         self.assertTrue(all(c.card.samples[k] == v for k, v in before.items()))
         self.assertEqual(c.card.projects, native)
+        # The knob file (version 2) names the Parts file written just before
+        # it: paired, slot 100, generation 1, then its size and CRC-32.
+        parts, knob = c.card.samples[100][1], c.card.samples[101][1]
+        self.assertEqual(knob[48], 2)
+        self.assertEqual(knob[52:64], bytes([1, 100]) + struct.pack("<HII", 1, len(parts), zlib.crc32(parts)))
         scanned = self.project_reads(c, reads)
         self.assertEqual(sorted(scanned), [(3, 7, 5), (3, 7, 9)], "one complete scan, not two")
         self.assertEqual(c.fm1_value("jt_free_pages"), pages, "snapshots and guard leases released")

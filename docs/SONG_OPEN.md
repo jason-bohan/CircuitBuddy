@@ -105,10 +105,24 @@ Each project keeps its two newest Parts saves on the card (`CB Parts PP-GGGG`). 
 - With two saves of the same generation, saves not clearly ordered, or more than two parts files for the project (SAVE keeps two), no single save is provably the previous one: it says **Saves not ordered - nothing changed** and reads nothing. Order across 9999 → 0001 is kept.
 - If the older save can't be read, it says **Previous version unreadable**. It never loads the newest instead. The parts in RAM are cleared, as for any unreadable parts file, so SAVE the newest first if you want to keep your edits.
 - Only on a clean result: What differs has no Open previous.
-- Buddy Play knobs aren't changed. The knob file keeps its own two generations, which aren't paired with the Parts saves, so loading an older pair could mix two revisions.
+- Buddy Play knobs aren't changed. Since version 2 knob files (below), the knob file's record shows which Parts save it belongs to, and Open flags a mismatch.
 - Nothing is written. The next SAVE works as usual: it keeps the newest save as the backup and writes over the older one. The card then holds the save you went back from, plus your new save, which starts from the older one.
 
 [`test_song_open_previous.py`](../tests/linked/test_song_open_previous.py) gives pack B a second, newer save (Track 4's depth 77 against 91). Open reads generation 2. Previous reads generation 1 and its take, and restores depth 91 and 8 notes. EDIT twice goes back to the newest. Pack A, with one save, reads nothing. Two saves both of generation 1, or a third parts file, read nothing either, and 9999 → 0001 still reads 9999 as the older. A cut-short older save says unreadable and never reads generation 2.
+
+## Parts and Knobs saved together (SM5, #1014)
+
+Jason found this on the bench: he interrupted a SAVE after the new Parts file was written but before the new Knobs file. A cold Open then loaded the new notes with the old knobs and said **Song opened**. Jason chose (2026-12-25) to keep a record inside the Knobs file rather than in a separate marker file.
+
+- The FM-1 now writes knob files as **version 2** of the `cbks` chunk (format in [`buddy-play-knob-file.h`](../firmware/buddy-play-knob-file.h)). A 12-byte record after the generation names the Parts file the knobs were saved with: a paired flag, its slot and generation, and its whole-file size and CRC-32. It's the Parts file last read or verified-written for that project. In a joined SAVE that's the one written just before, so the knob file, as the last write, is the commit point of that revision.
+- Open compares the record with the Parts file it just opened, by size and CRC. A byte-for-byte copy to other slots (Save As, Duplicate) still pairs. With Buddy Play knobs loaded, the last line is:
+  - **Song opened** when they match,
+  - **Song opened - knobs from an earlier save** when the knob file names other Parts. This covers an interrupted SAVE, a newest knob file that no longer reads, and a Rhythm Save that wrote Parts alone after the knobs were saved. Open never silently drops the newest notes. **Open previous version** above loads the older Parts save when the knobs belong to it.
+  - **Song opened - knobs not paired** for a version 1 knob file, saved before the record existed.
+- A knob load outside Open (PRESETS) says **Knobs from an earlier save** in place of **Saved knobs loaded** when the record names other Parts.
+- Version 1 files still read everywhere. The Song Manager's offline evidence ([`song-file-evidence.js`](../web/song-file-evidence.js)) and the FM-1's Buddy copy accept both versions.
+
+[`test_song_open_pairing.py`](../tests/linked/test_song_open_pairing.py) opens project B through the guide on the Buddy Play rig. It checks that a matching pair opens plainly, that Jason's interrupted case and a newest knob file that fails its CRC are both flagged, that a version 1 knob file is not paired, and that a copy in other slots still pairs. [`test_hub_joined_save_preflight.py`](../tests/linked/test_hub_joined_save_preflight.py) checks that a joined SAVE's knob file names the Parts file just written.
 
 ## Bench
 

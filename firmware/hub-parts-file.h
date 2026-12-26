@@ -519,6 +519,7 @@ static int hpf_read_done(void){
            direct.crc!=(f->crc_lo|(uint32_t)f->crc_hi<<16)){
             hpf_unverified();return 1;
         }
+        ks_parts_seen(f->pack,f->project,f->target,f->newgen,f->size,~(f->crc_lo|(uint32_t)f->crc_hi<<16));
         /* Addressed bytes can remain readable after the active pack changes. */
         f->phase=HPF_FINAL_SETTINGS;
         direct_begin(DR_PART_SETTINGS);return 1;
@@ -533,6 +534,7 @@ static int hpf_read_done(void){
     }
     if(lib_playing()){hpf_pause_recall(f);return 1;}
     if(!d)return 0;
+    ks_parts_seen(f->pack,f->project,f->slot[f->tried],f->gen[f->tried],direct.declared,~direct.crc);
     f->phase=HPF_IDLE;
     direct_end();direct.quiet=plat_ms()+250;
     if(f->rd_flags&2u)hub_layout_loaded(f->rd_layout);
@@ -755,7 +757,7 @@ static void hpf_list_done(void){
             }
             f->tried=1;f->load_pending=2;return;
         }
-        if(f->slot[0]==HPF_NONE){f->phase=HPF_IDLE;so_open_loaded(2);hpf_release();return;}   /* nothing saved yet */
+        if(f->slot[0]==HPF_NONE){ks_parts_id.valid=0;f->phase=HPF_IDLE;so_open_loaded(2);hpf_release();return;}   /* nothing saved yet */
         f->tried=0;f->load_pending=2;               /* read from hpf_poll */
         return;
     }
