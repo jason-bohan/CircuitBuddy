@@ -70,7 +70,7 @@ function takeWrapper(bytes){
   if(!tag(bytes,36,"data")||v.getUint32(40,true)!==bytes.length-44||
     bytes.length<46||(bytes.length&1))fail("invalid take PCM");
 }
-function sampleWrapper(bytes){
+export function sampleWrapper(bytes){
   // Rhythm's own recorder can leave RIFF size zero; the full data chunk and
   // independent file digest still have to match. Do not accept sidecar chunks
   // masquerading as a sample, duplicate fmt/data, or trailing partial chunks.

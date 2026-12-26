@@ -1,13 +1,16 @@
 // Native directory names are location hints, not verified Song Manager revisions.
 // The USB Bridge never loads or saves a project from this catalogue.
 import {rhythmDirectory,rhythmProjects,fetchRhythmProject,fetchRhythmSample} from "./rhythm-sample.js";
+import {nativeReferencedSampleSlots,sampleWrapper} from "./song-file-evidence.js";
 import {songTitleLocator,decodeSongTitleRecord,SONG_TITLE_BYTES,NATIVE_PROJECT_BYTES} from "./song-title-record.js";
 const online=pair=>pair?.input?.state==="connected"&&pair?.output?.state==="connected";
 const stoppedError=playing=>Error(playing?"Rhythm reports playing. Press Stop before scanning native project names.":"No Stop observed on this connection. Press Stop on the Rhythm before scanning native project names.");
 
 export function bridgeSongInventory({access,canScan=()=>true,onInvalidated=()=>{}}){
   let link=null,stop=null,playing=false,epoch=0;
+  let catalog=new Set();
   function invalidate(reason){
+    catalog.clear();
     epoch++;
     onInvalidated(reason);
   }
@@ -32,12 +35,23 @@ export function bridgeSongInventory({access,canScan=()=>true,onInvalidated=()=>{
     }
   }
   function cancel(){invalidate("Song scan cancelled.");}
-  async function scan({includeBuddyTitles=false,onProgress=()=>{}}={}){
+  function readScope(){
     const pair=link,interval=stop,ticket=++epoch;
     if(!online(pair)||!interval)throw stoppedError(playing);
     const permit=()=>ticket===epoch&&pair===link&&online(pair)&&stop===interval&&canScan();
     const check=()=>{if(!permit())throw Error("Song scan interrupted. Stop the Rhythm and scan again.");};
-    const options={pair,permit,strict:true};
+    return {check,options:{pair,permit,strict:true}};
+  }
+  function latestTitle(locators,project){
+    const candidates=locators.filter(title=>title?.project===project);
+    candidates.sort((a,b)=>a.generation-b.generation);
+    // Only the head of an unbroken, unique title history may bind.
+    if(!candidates.length)return null;
+    return candidates.every((entry,i)=>entry.valid&&entry.generation===i+1)?candidates.at(-1):false;
+  }
+  async function scan({includeBuddyTitles=false,onProgress=()=>{}}={}){
+    catalog.clear();
+    const {check,options}=readScope();
     check();
     const packs=await rhythmDirectory(access,undefined,options);
     check();
@@ -53,15 +67,12 @@ export function bridgeSongInventory({access,canScan=()=>true,onInvalidated=()=>{
       }
       const pcm=await rhythmDirectory(access,pack.id,options);
       check();
-      const locators=pcm.map(songTitleLocator).filter(Boolean);
+      const locators=pcm.map(songTitleLocator);
       for(const project of projects){
-        const candidates=locators.filter(title=>title.project===project.id);
+        const latest=latestTitle(locators,project.id);
         const row={pack:pack.id,packName:pack.name,project:project.id,name:project.name,nativeName:project.name,
-          titleState:candidates.length?"unverified":"native"};
-        // Only the head of an unbroken, unique title history may bind.
-        candidates.sort((a,b)=>a.generation-b.generation);
-        if(candidates.length&&candidates.every((entry,i)=>entry.valid&&entry.generation===i+1)){
-          const latest=candidates.at(-1);
+          titleState:latest===null?"native":"unverified"};
+        if(latest){
           const marker=await fetchRhythmSample(access,pack.id,latest.slot,{...options,allowShortFile:true,maximumSize:SONG_TITLE_BYTES});
           check();
           const native=await fetchRhythmProject(access,pack.id,project.id,{...options,maximumSize:NATIVE_PROJECT_BYTES});
@@ -83,9 +94,50 @@ export function bridgeSongInventory({access,canScan=()=>true,onInvalidated=()=>{
     const confirmed=await rhythmDirectory(access,undefined,options);
     check();
     if(JSON.stringify(confirmed)!==JSON.stringify(packs))throw Error("Rhythm pack directory changed. Scan again.");
+    catalog=new Set(songs.map(row=>Object.freeze(row)));
     return songs;
   }
-  return {attach,observe,cancel,scan};
+  async function checkSamples(row,onProgress=()=>{}){
+    const changed=()=>{throw Error("Song or directory changed. Scan again.");};
+    if(!catalog.has(row))changed();
+    const {check,options}=readScope(),{pack,project}=row;
+    async function directories(){
+      const packs=await rhythmDirectory(access,undefined,options);check();
+      if(!packs.some(p=>p.id===pack&&p.name===row.packName))changed();
+      const projects=await rhythmProjects(access,pack,options);check();
+      if(!projects.some(p=>p.id===project&&p.name===(row.nativeName??row.name)))changed();
+      const pcm=await rhythmDirectory(access,pack,options);check();
+      return {packs,projects,pcm};
+    }
+    const before=await directories();
+    const readProject=()=>fetchRhythmProject(access,pack,project,{...options,maximumSize:NATIVE_PROJECT_BYTES});
+    const native=await readProject();check();
+    const slots=nativeReferencedSampleSlots(native);
+    if(row.titleState==="verified"){
+      const latest=latestTitle(before.pcm.map(songTitleLocator),project);
+      if(!latest)changed();
+      const marker=await fetchRhythmSample(access,pack,latest.slot,{...options,maximumSize:SONG_TITLE_BYTES});
+      check();
+      if(decodeSongTitleRecord(marker,native,pack,project,latest.generation)!==row.name)changed();
+    }
+    const listed=new Set(before.pcm.map(p=>p.id)),issues=[];
+    let done=0;
+    for(const slot of slots){
+      onProgress(++done,slots.size);
+      if(!listed.has(slot)){issues.push("PCM "+slot+" missing");continue;}
+      const bytes=await fetchRhythmSample(access,pack,slot,{...options,allowShortFile:true});
+      check();
+      try{sampleWrapper(bytes);}
+      catch{issues.push("PCM "+slot+" invalid audio");}
+    }
+    const again=await readProject();check();
+    if(again.length!==native.length||native.some((byte,i)=>again[i]!==byte))changed();
+    const after=await directories();
+    check();
+    if(JSON.stringify(before)!==JSON.stringify(after))changed();
+    return {total:slots.size,issues};
+  }
+  return {attach,observe,cancel,scan,checkSamples};
 }
 
 export function bindBridgeSongSearch(root){
@@ -93,11 +145,18 @@ export function bindBridgeSongSearch(root){
   const search=root.querySelector("#bridgeSongFilter"),list=root.querySelector("#bridgeSongList");
   const buddy=root.querySelector("#bridgeSongBuddyTitles");
   const status=root.querySelector("#bridgeSongStatus"),guide=root.querySelector("#bridgeSongGuide");
-  let api=null,connected=false,serial=0,rows=[];
+  const inspect=root.querySelector("#bridgeSongCheck"),samples=root.querySelector("#bridgeSongSamples");
+  let api=null,connected=false,serial=0,rows=[],selected=null;
+  function select(row){
+    selected=row;
+    inspect.hidden=!row;
+    samples.textContent="";
+  }
   const label=row=>`Pack ${row.pack+1} · ${row.packName} · Project ${row.project+1}`;
   function render(){
     const query=search.value.trim().normalize("NFC").toLowerCase();
     const found=rows.filter(row=>(row.name+" "+(row.nativeName??"")+" "+label(row)).normalize("NFC").toLowerCase().includes(query));
+    select(null);
     list.replaceChildren();
     guide.textContent="";
     for(const row of found){
@@ -105,6 +164,7 @@ export function bindBridgeSongSearch(root){
       button.type="button";
       button.textContent=row.name+" · "+label(row)+(row.titleState==="unverified"?" · Buddy title unverified":"");
       button.onclick=()=>{
+        select(row);
         const evidence=row.titleState==="verified"?" Buddy title matched the saved native file during the scan.":
           row.titleState==="unverified"?" Buddy title could not be verified; showing native name.":"";
         guide.textContent=`On the Rhythm, select ${label(row)} (Projects page ${Math.floor(row.project/32)+1}, pad ${row.project%32+1}). This is a saved title only; project contents and Buddy files are not verified or loaded.`+evidence;
@@ -118,11 +178,13 @@ export function bindBridgeSongSearch(root){
   function invalidate(reason="Scan saved titles after Stop."){
     serial++;
     rows=[];
+    select(null);
     list.replaceChildren();
     guide.textContent="";
     search.value="";
     search.disabled=true;
     cancel.disabled=true;
+    inspect.disabled=list.inert=false;
     scan.disabled=!connected||!api;
     status.textContent=reason;
   }
@@ -147,6 +209,29 @@ export function bindBridgeSongSearch(root){
       render();
     }catch(error){if(id===serial)status.textContent=error.message;}
     finally{if(id===serial){scan.disabled=!connected;cancel.disabled=true;}}
+  };
+  inspect.onclick=async()=>{
+    if(!api||!connected||!selected||inspect.disabled)return;
+    const id=serial;
+    scan.disabled=inspect.disabled=search.disabled=list.inert=true;
+    cancel.disabled=false;
+    samples.textContent="Reading the saved project…";
+    try{
+      const {total,issues}=await api.checkSamples(selected,(done,count)=>{
+        if(id===serial)samples.textContent=`Checking sample ${done} of ${count}…`;
+      });
+      if(id!==serial)return;
+      samples.textContent=issues.length?
+        issues.join(" · ")+". Check the assignments or restore the pack from backup, then scan again.":
+        total?`Checked ${total} distinct sample ${total===1?"slot":"slots"} including Sample Flips. WAV format and transfer checks passed.`:
+          "No assigned samples or stored Sample Flips found.";
+    }catch(error){if(id===serial)invalidate("Sample check incomplete. "+error.message);}
+    finally{
+      if(id===serial){
+        scan.disabled=inspect.disabled=search.disabled=list.inert=false;
+        cancel.disabled=true;
+      }
+    }
   };
   cancel.onclick=()=>{api?.cancel();invalidate("Song scan cancelled.");};
   buddy.onchange=()=>{api?.cancel();invalidate("Title search mode changed. Scan again after Stop.");};

@@ -1,10 +1,11 @@
 """A linked card burst must not overrun the host's 64-packet raw FIFO."""
+import io
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from chain import Chain, build_serve_host  # noqa: E402
@@ -21,7 +22,8 @@ class HubPacketBudget(unittest.TestCase):
         c=Chain.__new__(Chain)
         c.hub=True;c.hub_log=[];c.fm1_ms=0;c._hub_packets_pending=0
         queued=[];delivered=[];runs=[]
-        def cmd(line,until):
+        def cmd(line,until,replies=1):
+            self.assertEqual(replies,1)
             if line.startswith("run "):
                 runs.append(int(line.split()[1]))
                 delivered.extend(queued);queued.clear()
@@ -45,6 +47,35 @@ class HubPacketBudget(unittest.TestCase):
         self.assertEqual(delivered,
                          [bytes((9,0x90,i,100)) for i in range(100)]+
                          [bytes((8,0x80,i,0)) for i in range(48)])
+
+    def test_sysex_batches_keep_packet_order_and_drain_all_replies(self):
+        c = Chain.__new__(Chain)
+        c.hub_log, c.fm1_ms, c._hub_packets_pending = [], 0, 47
+        # 51 packets with just one free admission. A diagnostic before
+        # a failure must not count as a reply or shift the next command.
+        c.fm1 = Mock()
+        c.fm1.stdout = io.StringIO("ok\nok 2\n" + "ok\n" * 23 +
+                                   "  usbh pkt: dropped\nfail usbh\n" + "ok\n" * 24 +
+                                   "ok 4\nok\nok\nnext reply\n")
+        msg = [0xf0] + [i % 128 for i in range(151)] + [0xf7]
+        c._hub_in(msg)
+        bursts = [call.args[0].splitlines() for call in c.fm1.stdin.write.call_args_list]
+        self.assertEqual([len(b) for b in bursts], [1, 1, 48, 1, 2])
+        self.assertEqual(bursts[1], ["run 2"])
+        self.assertEqual(bursts[3], ["run 2"])
+        packets = [bytes.fromhex(line.removeprefix("usbh pkt ")) for b in bursts[::2] for line in b]
+        self.assertEqual([p[0] for p in packets], [4] * 50 + [7])
+        self.assertEqual(b"".join(p[1:] for p in packets), bytes(msg))
+        self.assertEqual(c._hub_packets_pending, 2)
+        self.assertEqual(c.fm1.stdout.read(), "next reply\n")
+
+    def test_host_exit_in_the_middle_of_a_burst_is_reported(self):
+        c = Chain.__new__(Chain)
+        c.hub_log, c.fm1_ms, c._hub_packets_pending = [], 0, 0
+        c.fm1 = Mock()
+        c.fm1.stdout = io.StringIO("ok\n")
+        with self.assertRaisesRegex(AssertionError, "FM-1 host stopped"):
+            c._hub_in([0xf0, 1, 2, 0xf7])
 
 
 @unittest.skipIf(unicorn is None, "unicorn is not installed")

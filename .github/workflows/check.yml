@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The suites take about 70 runner-minutes in all, so they run as twelve parts side by side:
+  # Each of twelve jobs runs three isolated workers, K, K+12 and K+24 of 36.
   # tools/check_all.py --shard K/12 splits them by measured time (tools/check_times.json; refresh
   # it with tools/update_check_times.py RUN_ID when parts drift apart), and splits a suite longer
   # than 150 s into pieces. tests/store/test_check_all_shards.py checks every test runs once.
@@ -45,10 +45,10 @@ jobs:
       - name: Python packages
         run: python -m pip install --upgrade pip Pillow unicorn
       - name: All suites (this part)
-        run: python tools/check_all.py --shard ${{ matrix.part }}/12
+        run: python tools/check_all.py --shard ${{ matrix.part }}/12 --workers 3
 
   # Three parts side by side: the simulator pages, then the Rhythm audio tests in two halves
-  # (alternate files of tests/browser/test_rhythm_*_audio.py), about 3-4 minutes each.
+  # (alternate files of tests/browser/test_rhythm_*_audio.py). Each runs two processes.
   simulator_browser:
     name: Simulator browser (Chromium, ${{ matrix.part }})
     # Match Playwright 1.66's supported Ubuntu 24.04 LTS release image; don't
@@ -93,33 +93,48 @@ jobs:
           python -m playwright install --with-deps --only-shell chromium
           find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -t ~/playwright-debs/ {} +
           echo "Cached apt packages: $(ls ~/playwright-debs | wc -l)"
-      - name: Play the simulator in a browser
-        if: matrix.part == 'pages'
+      - name: Run Chromium suites in parallel (${{ matrix.part }})
         env:
-          CB_BROWSER_ORGAN_FX_TEST: "1"
-          CB_BROWSER_SAVE_TEST: "1"
-          CB_BROWSER_RHYTHM_GESTURE_TEST: "1"
-          CB_BROWSER_BUDDY_KNOBS_TEST: "1"
-        # The guest cue and held-knob tests are opt-in; discovering only the
-        # song simulator skipped these real Chromium regressions in CI.
-        run: PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest test_song_simulator test_lab_fill_cue test_buddy_contextual_knobs -v
+          PART: ${{ matrix.part }}
+          PYTHONPATH: tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store
+        shell: python
+        run: |
+          import os, subprocess, sys
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+
+          part = os.environ["PART"]
+          if part == "pages":
+              # Keep the opt-in guest cue and held-knob tests alongside the song simulator.
+              os.environ.update(CB_BROWSER_ORGAN_FX_TEST="1", CB_BROWSER_SAVE_TEST="1",
+                                CB_BROWSER_RHYTHM_GESTURE_TEST="1", CB_BROWSER_BUDDY_KNOBS_TEST="1")
+              groups = [["test_song_simulator"], ["test_lab_fill_cue", "test_buddy_contextual_knobs"]]
+          else:
+              os.environ.update(CB_BROWSER_RHYTHM_MIXER_TEST="1", CB_BROWSER_RHYTHM_SENDS_TEST="1")
+              modules = sorted(p.stem for p in Path("tests/browser").glob("test_rhythm_*_audio.py"))
+              # Keep the previous odd/even allocation across jobs, then divide each half again.
+              half = modules[{"audio-1": 0, "audio-2": 1}[part]::2]
+              groups = [half[::2], half[1::2]]
+          if not all(groups):
+              sys.exit("Empty Chromium test group")
+
+          def run(modules):
+              return subprocess.run([sys.executable, "-m", "unittest", *modules, "-v"],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+          failed = False
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              for worker, result in enumerate(pool.map(run, groups), 1):
+                  print(f"::group::{part} worker {worker} (exit {result.returncode})")
+                  print(result.stdout)
+                  print("::endgroup::", flush=True)
+                  failed |= result.returncode != 0
+          sys.exit(int(failed))
       - name: Check real Bass AudioWorklet in Chromium
         if: matrix.part == 'pages'
         env:
           CB_BROWSER_BASS_WORKLET_TEST: "1"
         run: PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest discover -s tests/browser -p test_bass_worklet_browser.py -v
-      - name: Check Rhythm mixer and sends audio in Chromium (${{ matrix.part }})
-        if: startsWith(matrix.part, 'audio-')
-        env:
-          CB_BROWSER_RHYTHM_MIXER_TEST: "1"
-          CB_BROWSER_RHYTHM_SENDS_TEST: "1"
-          HALF: ${{ matrix.part == 'audio-1' && '1' || '0' }}
-        run: |
-          set -euo pipefail
-          # Alternate files of the sorted list: the two halves together are every test_rhythm_*_audio.py.
-          modules=$(ls tests/browser/test_rhythm_*_audio.py | sort | awk -v half="$HALF" 'NR % 2 == half' | xargs -n1 basename | sed 's/\.py$//')
-          test -n "$modules"
-          PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest $modules -v
       - name: Play FM-1 notes from the computer keyboard
         if: matrix.part == 'pages'
         env:

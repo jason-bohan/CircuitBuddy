@@ -750,7 +750,7 @@ export async function connectBridge(report, onScan = ()=>{}, onTake=()=>{}, onKi
     onTrackTwoBass(Object.freeze({probe,arm,note,clear,generation}));
   }
   onHostedArpReturn?.(Object.freeze({enable:hostedArp.enable,disable:hostedArp.disable}));
-  onSongInventory?.(Object.freeze({scan:songInventory.scan,cancel:songInventory.cancel}));
+  onSongInventory?.(Object.freeze({scan:songInventory.scan,cancel:songInventory.cancel,checkSamples:songInventory.checkSamples}));
   globalThis.__cbDump=()=>({
     fm1:{in:input.state,out:output.state,trackProtocol,mixerOpen,mixerTypes,nativeMask,pendingMixerSlot,ack:!!ack,latest},
     rhythm:{in:rhythm?.state??null,out:rhythmOutput?.state??null,binding:kit.binding(),kit:kit.debugState?.(),transport:transportState()},

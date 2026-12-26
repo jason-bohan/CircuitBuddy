@@ -39,8 +39,9 @@
  *
  * Each project keeps at most two such files, "CB Parts PP-GGGG.wav" (project PP from 01,
  * generation GGGG). Before overwriting either file, SAVE reads and verifies the other
- * without touching the edited parts: prefer keeping the newest, fall back to the older
- * if that is the only readable copy. Loading reads the newest, and the other if it fails.
+ * without touching the edited parts. Keep the last Knobs-paired generation when
+ * present, otherwise prefer the newest readable one. Loading reads the newest,
+ * and the other if it fails.
  *
  * Explicit SAVE freezes rack/layout/references before file lookup; knob edits after
  *   the request stay live but need a new SAVE. The snapshot uses one temporary page.
@@ -69,7 +70,7 @@
 #define HPF_REFS (6u*TAKE_REF_BYTES)
 #define HPF_FLAGS 0x3fu          /* bit 0 Fill, bit 1 kit layout, bit 2 Scan, bit 3 rack, bit 4 Bass, bit 5 takes */
 enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTINGS, HPF_SAVE_LIST,
-       HPF_VERIFY, HPF_REF_SCAN, HPF_TAKE_CHECK, HPF_WRITE_SETTINGS, HPF_ALLOC_LIST, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME,
+       HPF_VERIFY, HPF_PAIR_CHECK, HPF_REF_SCAN, HPF_TAKE_CHECK, HPF_WRITE_SETTINGS, HPF_ALLOC_LIST, HPF_ROTATE_LIST, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME,
        HPF_CONFIRM_SETTINGS, HPF_CONFIRM_LIST, HPF_CONFIRM_READ, HPF_FINAL_SETTINGS };
 struct hpf_state {
     uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7], keep;
@@ -82,7 +83,22 @@ struct hpf_state {
     uint16_t save_page;  /* separate lease: verification reuses rd_rack/rd_refs */
 };
 _Static_assert(sizeof(struct hpf_state) <= TRACK_BLOCK * 2, "the parts file state fits one pool page");
+/* The standalone writer can run without a Buddy Play selection. Its own
+   listing and read determine which Parts archive a Knobs commit protects.
+   Scratch lives with the frozen SAVE and never replaces live preset rows. */
+struct hpf_knob_header {
+    uint8_t chunk[4],size[4],magic[4],version,rows,gen[2];
+    uint8_t paired,slot,parts_gen[2],parts_size[4],parts_crc[4];
+};
+_Static_assert(sizeof(struct hpf_knob_header)==16+KS_PAIR,"CBK1 v2 header");
+struct hpf_pair {
+    uint16_t gen[2];
+    uint8_t slot[2],count,which,bad,paired;
+    uint8_t rows,dir_crc[4],again_crc[4];
+    struct hpf_knob_header header;
+};
 struct hpf_snapshot {
+    struct hpf_pair pair;
     uint8_t rack[HPF_RACK], layout[9], refs[HPF_REFS];
 };
 _Static_assert(sizeof(struct hpf_snapshot)<=TRACK_BLOCK*2,"SAVE snapshot fits one leased page");
@@ -277,6 +293,26 @@ static void hpf_name(unsigned id,const uint8_t *s,unsigned len){
         if(f->tried==2)return;
         f->tried=2;   /* a target row must positively match the new name */
     }
+    if((f->phase==HPF_SAVE_LIST && bs_join_state!=BS_PARTS) || f->phase==HPF_ROTATE_LIST){
+        struct hpf_pair *p=&hpf_snapshot(f)->pair;
+        /* The direct reader counts only distinct PCM slot IDs. A second
+           row for one ID could otherwise alias the backup and target. */
+        if(++p->rows!=direct.row_count){p->bad=1;return;}
+        uint8_t *crc=f->phase==HPF_ROTATE_LIST?p->again_crc:p->dir_crc;
+        prg_crc_byte(crc,id);prg_crc_byte(crc,len);
+        for(unsigned j=0;j<len;j++)prg_crc_byte(crc,s[j]);
+        if(f->phase==HPF_ROTATE_LIST)return;
+        unsigned gen=ks_name_gen(s,len,f->project+1u);
+        if(gen){
+            if(p->count>=2 || (p->count && gen==p->gen[0])){p->bad=1;return;}
+            unsigned i=p->count++;
+            if(i && ks_newer(gen,p->gen[0])){
+                p->gen[1]=p->gen[0];p->slot[1]=p->slot[0];i=0;
+            }
+            p->gen[i]=(uint16_t)gen;p->slot[i]=(uint8_t)id;
+            return;
+        }
+    }
     /* A joined SAVE counts the knob file's listed generations from this
        same fresh listing, to size its slot preflight (#1014). */
     if(!confirming && bs_join_state==BS_PARTS && bs_knob_files<2 && ks_name_gen(s,len,f->project+1u))bs_knob_files++;
@@ -323,6 +359,7 @@ static void hpf_list_reset(void){
     if(sc_active()){sc_list_reset();return;}
     struct hpf_state *f=hpf(0);
     if(f){
+        if(f->phase==HPF_ROTATE_LIST)return;   /* keep the verified slots */
         if(f->phase==HPF_CONFIRM_LIST)f->tried=0;
         else{f->slot[0]=f->slot[1]=HPF_NONE;f->gen[0]=f->gen[1]=0;f->listed=0;bs_knob_files=0;hpf_knobs_listed=0;}
     }
@@ -335,6 +372,10 @@ static const uint8_t *hpf_check_ref(struct hpf_state *f){
 static unsigned hpf_read_slot(void){
     if(sc_active())return sc_read_slot();
     struct hpf_state *f=hpf(0);
+    if(f && f->phase==HPF_PAIR_CHECK){
+        const struct hpf_pair *p=&hpf_snapshot(f)->pair;
+        return p->slot[p->which];
+    }
     const uint8_t *r=hpf_check_ref(f);
     return r?r[0]-1u:f?(f->phase==HPF_CONFIRM_READ?f->target:f->slot[f->tried]):0;
 }
@@ -476,7 +517,41 @@ static void hpf_parse_byte(struct hpf_state *f,unsigned pos,uint8_t b){
        (part && (!hp_add(part,n) || !hp_scan_put(part,part->count-1,scan))))f->rd_bad=1;
     if(!--f->rd_left){f->rd_rec++;f->rd_hdr=0;}
 }
-static void hpf_read_byte(unsigned pos,uint8_t b){if(sc_active())sc_read_byte(pos,b);else hpf_parse_byte(hpf(0),pos,b);}
+/* Only the direct reader owns ks_read_hashes. Check even unknown preset
+   hashes, as in Buddy Play, without loading or changing any live rows. */
+static void hpf_pair_byte(struct hpf_pair *p,unsigned pos,uint8_t b){
+    /* The transport CRC covers whatever bytes remain on the card. A
+       complete CBK1 record alone cannot prove the WAV survived a cut. */
+    if(pos<36){
+        uint8_t expected=pos<4?(uint8_t)"RIFF"[pos]:pos<8?ks_le(direct.declared-8u,pos-4):
+            pos<16?(uint8_t)"WAVEfmt "[pos-8]:pos<20?ks_le(16,pos-16):ks_fmt[pos-20];
+        if(b!=expected)p->bad=1;
+        return;
+    }
+    if(direct.declared<60u+2u*KS_FRAMES){p->bad=1;return;}
+    unsigned data=direct.declared-8u-2u*KS_FRAMES;
+    if(pos>=data){
+        unsigned i=pos-data;
+        if(i<8 && b!=(i<4?(uint8_t)"data"[i]:ks_le(2u*KS_FRAMES,i-4)))p->bad=1;
+        return;
+    }
+    if(pos-36<sizeof p->header)((uint8_t *)&p->header)[pos-36]=b;
+    unsigned start=44u+ks_head(p->header.version);
+    if(pos<start)return;
+    unsigned i=(pos-start)/KS_ROW,at=(pos-start)%KS_ROW;
+    if(i>=BP_NAMES || i>=p->header.rows)return;
+    if(!at)ks_read_hashes[i]=b;
+    if(at==1){
+        ks_read_hashes[i]|=(uint16_t)b<<8;
+        for(unsigned j=0;j<i;j++)if(ks_read_hashes[i]==ks_read_hashes[j])p->bad=1;
+    }
+}
+static void hpf_read_byte(unsigned pos,uint8_t b){
+    if(sc_active()){sc_read_byte(pos,b);return;}
+    struct hpf_state *f=hpf(0);
+    if(f && f->phase==HPF_PAIR_CHECK)hpf_pair_byte(&hpf_snapshot(f)->pair,pos,b);
+    else hpf_parse_byte(f,pos,b);
+}
 static int hpf_archive_valid(const struct hpf_state *f,unsigned size,unsigned generation){
     return !f->rd_bad && f->rd_parts && f->rd_rec==2u*f->rd_parts+!!(f->rd_flags&HPF_BASS) &&
         f->readgen==generation && (!(f->rd_flags&2u) || f->rd_hdr==9) &&
@@ -506,9 +581,26 @@ static int hpf_confirm_valid(struct hpf_state *f){
     return hpf_same_project(f) && !direct.parts_parked && !lib_playing();
 }
 static void hpf_take_next(struct hpf_state *f);
+static void hpf_verify_start(struct hpf_state *f);
+static int hpf_pair_done(struct hpf_state *f){
+    struct hpf_pair *p=&hpf_snapshot(f)->pair;
+    const struct hpf_knob_header *h=&p->header;
+    unsigned size=ks_head(h->version)+KS_ROW*h->rows;
+    if(!hpf_confirm_valid(f) || p->bad || direct.declared!=52u+size+(size&1u)+2u*KS_FRAMES ||
+       memcmp(h->chunk,"cbks",4) || ks_le32(h->size)!=size || memcmp(h->magic,"CBK1",4) ||
+       (h->version!=1 && h->version!=2) || h->rows>BP_NAMES ||
+       (h->gen[0]|(unsigned)h->gen[1]<<8)!=p->gen[p->which] ||
+       (h->version==2 && h->paired>1))return 0;
+    p->paired=h->version==2 && h->paired;
+    /* A newer standalone knob SAVE may have no pair. Check the older
+       commit before deciding that normal Parts rotation is safe. */
+    if(!p->paired && ++p->which<p->count){direct_begin(DR_PART_READ);return 1;}
+    direct_end();hpf_verify_start(f);return 1;
+}
 static int hpf_read_done(void){
     if(sc_active())return sc_read_done();
     struct hpf_state *f=hpf(0);
+    if(f && f->phase==HPF_PAIR_CHECK)return hpf_pair_done(f);
     if(f && f->phase==HPF_TAKE_CHECK){
         const uint8_t *r=hpf_check_ref(f);
         if(!r || !hpf_confirm_valid(f) || !hpf_read_size_valid(direct.declared) ||
@@ -533,7 +625,11 @@ static int hpf_read_done(void){
     if(f->phase==HPF_VERIFY){
         /* The direct reader verified the CRC. Keep this readable generation;
            verification never leases part pages or replaces the edited notes. */
-        if(!hpf_same_project(f))return 0;
+        const struct hpf_pair *p=&hpf_snapshot(f)->pair;
+        /* Slot and generation are hints only. A copied pair can move.
+           A mismatch tries the other generation through hpf_failed. */
+        if(p->paired && (ks_le32(p->header.parts_size)!=direct.declared ||
+                         ks_le32(p->header.parts_crc)!=~direct.crc))return 0;
         hpf_start_write(f,f->slot[1u-f->tried]);return 1;
     }
     if(lib_playing()){hpf_pause_recall(f);return 1;}
@@ -686,6 +782,7 @@ static int hpf_capture_snapshot(struct hpf_state *f){
     f->save_page=hp_lease();
     struct hpf_snapshot *snap=hpf_snapshot(f);
     if(!snap)return 0;
+    memset(&snap->pair,0,sizeof snap->pair);
     struct hp_dir *d=hp_table(0);
     f->flags=(uint8_t)((d && d->other_page!=HP_NONE?1:0)|(hub_layout_have()?2:0)|8);
     if(d && d->scan_root!=HP_NONE)f->flags|=HPF_SCAN;
@@ -739,7 +836,17 @@ static void hpf_start_write(struct hpf_state *f,unsigned target){
    older one (a SAVE interrupted before its knobs), keep that one and write
    over the newer, uncommitted Parts instead (#1014). */
 static void hpf_verify_start(struct hpf_state *f){
-    f->keep=(uint8_t)(f->slot[1]!=HPF_NONE && ks_commit_pins(f->pack,f->project,f->slot[1],f->gen[1]));
+    struct hpf_pair *p=&hpf_snapshot(f)->pair;
+    if(f->slot[0]==f->slot[1] || f->listed!=2 || f->gen[0]==f->gen[1]){
+        f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
+        direct_status("Ambiguous pair - parts not saved");return;
+    }
+    if(p->count && f->phase==HPF_SAVE_LIST){
+        f->phase=HPF_PAIR_CHECK;direct_status("Checking paired parts");
+        direct_begin(DR_PART_READ);return;
+    }
+    f->keep=(uint8_t)(p->paired?p->header.slot==f->slot[1]:
+        bs_join_state==BS_PARTS && ks_commit_pins(f->pack,f->project,f->slot[1],f->gen[1]));
     f->phase=HPF_VERIFY;f->tried=f->keep;f->load_pending=2;
     direct.quiet=plat_ms()+250;
 }
@@ -749,6 +856,15 @@ static void hpf_list_done(void){
     struct hpf_state *f=hpf(0);
     direct_end();          /* no quiet time before a write: the Rhythm's replies would be dropped */
     if(!f)return;
+    if(f->phase==HPF_ROTATE_LIST){
+        const struct hpf_pair *p=&hpf_snapshot(f)->pair;
+        if(!hpf_confirm_valid(f) || p->bad || memcmp(p->dir_crc,p->again_crc,4)){
+            f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
+            direct_status("Parts directory changed - save again");return;
+        }
+        f->phase=HPF_BEGIN;direct_status("Saving parts");
+        direct_begin(DR_PART_WRITE);return;
+    }
     if(f->phase==HPF_CONFIRM_LIST){
         if(f->tried!=1 || !hpf_confirm_valid(f)){hpf_unverified();return;}
         f->phase=HPF_CONFIRM_READ;
@@ -816,6 +932,12 @@ static void hpf_list_done(void){
         f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
         direct_status("Project changed - parts not saved");return;
     }
+    /* A duplicate can hide the second generation entirely. Refuse before
+       choosing either rotation or a newly allocated slot. */
+    if(hpf_snapshot(f)->pair.bad){
+        f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
+        direct_status("Ambiguous pair - parts not saved");return;
+    }
     bs_parts_rotates=f->slot[1]!=HPF_NONE;
     if(bs_parts_rotates && !(bs_join_state==BS_PARTS && bs_knobs_need_slot())){
         hpf_verify_start(f);return;
@@ -846,6 +968,12 @@ static void hpf_settings_done(void){
     if(f && f->phase==HPF_WRITE_SETTINGS){
         if(!hpf_confirm_valid(f)){direct_fail("Project changed - parts not saved");return;}
         if(prg_owner()==PRG_PARTS){f->phase=HPF_ALLOC_LIST;direct_begin(DR_PART_LIST);return;}
+        /* Standalone rotation: the target may have changed owners while
+           Knobs, Parts and the frozen take references were being read. */
+        struct hpf_pair *p=&hpf_snapshot(f)->pair;
+        if(p->rows){
+            p->rows=0;f->phase=HPF_ROTATE_LIST;direct_begin(DR_PART_LIST);return;
+        }
         f->phase=HPF_BEGIN;direct_status("Saving parts");
         direct_begin(DR_PART_WRITE);return;
     }
@@ -1028,9 +1156,12 @@ static void hpf_failed(void){
     if(!f)return;
     if(f->phase==HPF_VERIFY){
         if(hpf_same_project(f) && f->tried==f->keep && f->slot[1]!=HPF_NONE){f->tried=1u-f->keep;f->load_pending=2;return;}
-        direct_status(hpf_same_project(f)?"No readable backup: parts not saved":"Project changed - parts not saved");
+        if(!hpf_same_project(f))direct_status("Project changed - parts not saved");
+        else direct_status(hpf_snapshot(f)->pair.paired?"No paired backup: parts not saved":
+                                                       "No readable backup: parts not saved");
         f->load_pending=0;
     }
+    if(f->phase==HPF_PAIR_CHECK)direct_status("Knobs unverified - parts not saved");
     if(f->phase==HPF_TAKE_CHECK)direct_status("Take unverified - parts not saved");
     if(f->phase>=HPF_CONFIRM_SETTINGS)direct_status("Parts SAVE not verified");
     if(f->phase==HPF_READING){
