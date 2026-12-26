@@ -142,7 +142,7 @@ def run_workers(shard, shards, count):
         roots = [ROOT]
         for i in range(1, count):
             roots.append(shutil.copytree(ROOT, Path(folder) / str(i), symlinks=True,
-                                         ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv")))
+                                         ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv", "build")))
         parts = [shard + i * shards for i in range(count)]
         with ThreadPoolExecutor(max_workers=count) as pool:
             results = list(pool.map(worker, roots, parts))
