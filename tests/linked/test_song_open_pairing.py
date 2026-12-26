@@ -20,6 +20,10 @@ import test_buddy_play_song_open as bp_open
 from test_buddy_play_knob_file import DEFAULTS, knob_file, session_row
 from test_hub_parts_format_compat import part_file
 from test_hub_song_open import text_hash
+from chain import Chain
+from hub_walkthrough import BLUNT, BP_CARD
+from rhythm_card import project as native_project
+from rhythm_standin import RhythmStandin
 
 PARTS_1 = part_file(2, 1)       # project B's two Parts generations: different bytes
 PARTS_2 = part_file(2, 2)
@@ -109,10 +113,67 @@ class SongOpenPairing(bp_open.BuddyPlaySongOpen):
         self.open_b()
         self.assertEqual(self.status(), text_hash("Song opened"))
 
+    def test_unreadable_only_knob_file_is_flagged(self):
+        """Pacdot, PR 1209: the only knob file doesn't read, so defaults
+        play. That is not "no knob file": Open says the knobs weren't verified."""
+        data = knobs(91, 1, parts=PARTS_1, slot=10, parts_gen=1)
+        self.card((10, "10_CB Parts 07-0001.wav", PARTS_1),
+                  (3, "03_CB Knobs 07-0001.wav", data[:44] + b"BAD!" + data[48:]))
+        self.open_b()
+        self.assertEqual(self.status(), text_hash("Song opened - knobs not verified"))
+
+    def test_no_knob_file_opens_plainly(self):
+        """Control: a project with Parts and no knob file at all."""
+        self.c.card.samples.pop(3)
+        self.card((10, "10_CB Parts 07-0001.wav", PARTS_1))
+        self.open_b()
+        self.assertEqual(self.status(), text_hash("Song opened"))
+
+
+class SongOpenPairingNoRoute(SongOpenPairing):
+    """Pacdot, PR 1209: a cold FM-1 opens the song before any Buddy Play
+    track is chosen, so no knob file is read. The song's knobs went
+    unchecked, and Open must not say plain "Song opened"."""
+
+    def setUp(self):
+        c = self.c = Chain(self.host, {}, card=BP_CARD, hub=True)
+        self.addCleanup(c.close)
+        c.rhythm = RhythmStandin(image=BLUNT.read_bytes(), pack=7)
+        image = native_project("Song", [80]*8)
+        c.card.projects = {5: ("Song A", image), 6: ("Song B", image)}
+        c.card.samples[3] = ("03_CB Knobs 07-0001.wav", knobs(91, 1, parts=PARTS_1, slot=10, parts_gen=1))
+        c.pump(1800)
+        c._hub_in([0xfc]); c.pump(100)
+        c.to_bridge("rhythm", [0xCF, 5])
+        c.pump(3000)
+
+    def open_cold(self):
+        c = self.c
+        self.guide_to_project_b()
+        c.fm1_tap("SEL"); c.pump(6000)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 0, "Open leaves Songs")
+        self.assertEqual(c.fm1_value("songs_open_pending"), 0)
+        self.assertEqual(c.card.writes, [], "Open writes nothing")
+
+    def test_open_without_buddy_play_route_says_knobs_not_checked(self):
+        self.card((10, "10_CB Parts 07-0001.wav", PARTS_1))
+        self.open_cold()
+        self.assertNotIn((5, 7, 3), self.c.card.reads, "no route, no knob read")
+        self.assertEqual(self.status(), text_hash("Song opened - knobs not checked"))
+
+    def test_open_without_route_or_knob_file_opens_plainly(self):
+        self.c.card.samples.pop(3)
+        self.card((10, "10_CB Parts 07-0001.wav", PARTS_1))
+        self.open_cold()
+        self.assertEqual(self.status(), text_hash("Song opened"))
+
 
 for _name in dir(bp_open.BuddyPlaySongOpen):
     if _name.startswith("test_") and _name not in SongOpenPairing.__dict__:
         setattr(SongOpenPairing, _name, None)
+for _name in dir(SongOpenPairing):
+    if _name.startswith("test_") and _name not in SongOpenPairingNoRoute.__dict__:
+        setattr(SongOpenPairingNoRoute, _name, None)
 
 
 if __name__ == "__main__":
