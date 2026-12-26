@@ -96,9 +96,10 @@ function knobGeneration(bytes){
   const v=canonicalWave(bytes);
   // Version 2 adds a 12-byte Parts pairing record before the rows
   // (firmware/buddy-play-knob-file.h): flags, slot, generation, size, CRC-32.
-  if(bytes.length<52||!tag(bytes,36,"cbks")||!tag(bytes,44,"CBK1")||(bytes[48]!==1&&bytes[48]!==2))
+  // Version 3 adds the saved Rhythm project's CRC-32 to it (16 bytes).
+  if(bytes.length<52||!tag(bytes,36,"cbks")||!tag(bytes,44,"CBK1")||(bytes[48]<1||bytes[48]>3))
     fail("invalid knob sidecar");
-  const head=bytes[48]===2?20:8;
+  const head=bytes[48]===3?24:bytes[48]===2?20:8;
   const len=v.getUint32(40,true),generation=v.getUint16(50,true),rows=bytes[49],end=44+len+(len&1);
   if(len!==head+19*rows||!integer(generation,1,9999)||end+4808!==bytes.length||
     !tag(bytes,end,"data")||v.getUint32(end+4,true)!==4800)fail("invalid knob chunk or generation");

@@ -124,6 +124,19 @@ test("duplicate knob hashes cannot verify even when exact bytes and generation m
   const unique=await observeSongFiles(f.manifest,source(f));
   assert.equal(byId(unique,"knobs").state,"verified");
 });
+test("version 2 and 3 knob files verify with their pairing record before the rows",async()=>{
+  for(const [version,head] of [[2,20],[3,24]]){
+    const f=fixture();
+    const body=Buffer.alloc(head+19);body.write("CBK1");body[4]=version;body[5]=1;body.writeUInt16LE(1,6);
+    body[8]=version===3?3:1;body.writeUInt16LE(1234,head);body[head+18]=128;
+    replace(f,"knobs",wav(2400,"cbks",body));
+    const result=await observeSongFiles(f.manifest,source(f));
+    assert.equal(byId(result,"knobs").state,"verified",`v${version}`);
+    const bad=Buffer.from(body);bad[4]=4;
+    replace(f,"knobs",wav(2400,"cbks",bad));
+    assert.notEqual(byId(await observeSongFiles(f.manifest,source(f)),"knobs").state,"verified","v4 is unknown");
+  }
+});
 test("matching file hash must not hide mismatched Parts take length/CRC or missing referenced audio",async()=>{
   for(const mutate of [
     f=>{const b=Buffer.from(f.bytes.get("take"));b[44]^=1;replace(f,"take",b);},

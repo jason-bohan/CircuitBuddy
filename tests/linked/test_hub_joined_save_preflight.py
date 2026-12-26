@@ -129,6 +129,9 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
 
     @staticmethod
     def project_reads(c, since):
+        """Saved-project reads: the reference scan reads each project once,
+        and the knob writer reads the song's own project (5) once more for
+        the v3 record's project CRC."""
         return [r for r in c.card.reads[since:] if r[0] == 3]
 
     # -- red ----------------------------------------------------------------
@@ -182,13 +185,15 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         self.assertEqual(log[-1], "Buddy parts + knobs saved")
         self.assertTrue(all(c.card.samples[k] == v for k, v in before.items()))
         self.assertEqual(c.card.projects, native)
-        # The knob file (version 2) names the Parts file written just before
-        # it: paired, slot 100, generation 1, then its size and CRC-32.
+        # The knob file (version 3) names the Parts file written just before
+        # it: flags (paired, project read), slot 100, generation 1, its size
+        # and CRC-32, then the saved Rhythm project's CRC-32.
         parts, knob = c.card.samples[100][1], c.card.samples[101][1]
-        self.assertEqual(knob[48], 2)
-        self.assertEqual(knob[52:64], bytes([1, 100]) + struct.pack("<HII", 1, len(parts), zlib.crc32(parts)))
+        self.assertEqual(knob[48], 3)
+        self.assertEqual(knob[52:68], bytes([3, 100]) + struct.pack("<HII", 1, len(parts), zlib.crc32(parts))
+                         + struct.pack("<I", zlib.crc32(c.card.projects[5][1])))
         scanned = self.project_reads(c, reads)
-        self.assertEqual(sorted(scanned), [(3, 7, 5), (3, 7, 9)], "one complete scan, not two")
+        self.assertEqual(sorted(scanned), [(3, 7, 5), (3, 7, 5), (3, 7, 9)], "one complete scan, not two")
         self.assertEqual(c.fm1_value("jt_free_pages"), pages, "snapshots and guard leases released")
         self.assertFalse(c.card.session)
 
@@ -211,7 +216,7 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         self.assertEqual(c.card.samples[100], first[100], "Parts generation 1 kept")
         self.assertEqual(c.card.samples[101], first[101], "Knobs generation 1 kept")
         self.assertEqual(log[-1], "Buddy parts + knobs saved")
-        self.assertEqual(sorted(self.project_reads(c, reads)), [(3, 7, 5), (3, 7, 9)],
+        self.assertEqual(sorted(self.project_reads(c, reads)), [(3, 7, 5), (3, 7, 5), (3, 7, 9)],
                          "one complete scan for both new slots")
 
     def test_new_native_project_before_knobs_refuses(self):
@@ -262,7 +267,7 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         log = self.save(c)
         self.assertEqual(log[-1], "Buddy parts + knobs saved", log)
         self.assertEqual([s for s, _, _ in c.card.written[start:]], [100, 104], log)
-        self.assertEqual(sorted(self.project_reads(c, reads)), [(3, 7, 5), (3, 7, 9)], "one scan")
+        self.assertEqual(sorted(self.project_reads(c, reads)), [(3, 7, 5), (3, 7, 5), (3, 7, 9)], "one scan")
 
     # -- negatives between the writers -----------------------------------------
 
@@ -370,7 +375,7 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         self.assertEqual(log[-1], "Buddy parts + knobs saved", log)
         parts = c.card.samples[102][1]
         knob = c.card.samples[103][1]
-        self.assertEqual(knob[52:64], bytes([1, 102]) + struct.pack("<HII", 3, len(parts), zlib.crc32(parts)))
+        self.assertEqual(knob[52:64], bytes([3, 102]) + struct.pack("<HII", 3, len(parts), zlib.crc32(parts)))
 
 # Inherited knob tests run from test_buddy_play_knob_hub.py, not here.
 for _name in dir(knobs.BuddyPlayKnobHub):

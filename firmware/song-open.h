@@ -23,7 +23,7 @@
  * PRESETS turn would (buddy-play-direct.h), instead of waiting for one.
  * Song opened then waits for those knobs. */
 
-static struct { uint8_t pending, pack, project, diff, differs, parts, knobs, load, load_slot, load_same, load_base; uint32_t knobs_until, load_until; } so_open;   /* pending: 1 parts, 2 takes, 3 Buddy Play knobs; diff: the What differs view; differs: items an Open anyway accepted; parts 3: kept; load: SO_LOAD_* */
+static struct { uint8_t pending, pack, project, diff, differs, parts, knobs, load, load_slot, load_same, load_base; uint32_t knobs_until, load_until, native; } so_open;   /* pending: 1 parts, 2 takes, 3 Buddy Play knobs; diff: the What differs view; differs: items an Open anyway accepted; parts 3: kept; load: SO_LOAD_* */
 
 /* Leaving Songs, a context change or a new guide drops the open list
  * and any load request, so neither can arm the next guide's first SEL. */
@@ -108,6 +108,7 @@ static int so_open_from_guide(struct sb_state *s,struct song_native_deps *d,stru
     so_open.knobs=so_open_knobs();
     if(!waiting && !so_open.knobs){direct_status(differs?"Song open - parts kept, differs":"Song open - parts kept");return 1;}
     so_open.pack=(uint8_t)pack;so_open.project=(uint8_t)project;so_open.differs=(uint8_t)(differs>255?255:differs);
+    so_open.native=direct_le32(d->native_crc);   /* the Rhythm project the guide read */
     if(!waiting){so_open.parts=3;so_open_knobs_wait();return 1;}
     so_open.pending=1;
     direct_status("Opening song");
@@ -183,11 +184,16 @@ static void so_open_finish(void){
        record names the parts file just opened (#1014, Jason's choice). */
     const unsigned knobs_in=bp_live() && direct.bp_ready==2;
     const unsigned pair=so_open.parts==1 && knobs_in?ks_pair_state(so_open.pack,so_open.project):0;
+    /* A paired, loaded knob file also names the Rhythm project it was saved
+       with (v3): compare it with the one the guide read (#1014, Jason's choice). */
+    const unsigned native=so_open.parts==1 && knobs_in && !pair && ks_pr.state==2?ks_native_state(so_open.native):0;
     if(so_open.knobs && direct.bp_ready!=2)direct_status("Song opened - knobs not loaded");
     else if(pair==3)direct_status("Song opened - knobs not verified");
     else if(so_open.parts==1 && !knobs_in && hpf_knobs_listed)direct_status("Song opened - knobs not checked");
     else if(pair==1)direct_status("Song opened - knobs from an earlier save");
     else if(pair==2)direct_status("Song opened - knobs not paired");
+    else if(native==1)direct_status("Song opened - Rhythm project changed since save");
+    else if(native==2)direct_status("Song opened - Rhythm project not verified");
     else if(missing){panel_value(line,"Song opened - ",missing,missing==1?" take needs WAV":" takes need WAV");direct_status(line);}
     else if(so_open.differs){panel_value(line,"Song opened - ",so_open.differs,so_open.differs==1?" item differs":" items differ");direct_status(line);}
     else if(so_open.parts==3)direct_status("Song open - parts kept");
