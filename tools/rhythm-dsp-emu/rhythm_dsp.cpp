@@ -21,6 +21,8 @@
 //   --peek A:ADDR:N  report core 0's words A:ADDR..ADDR+N-1 (A is x, y or p) when the first frame arrives and at the
 //                  end, and how often they changed (sampled once a simulated millisecond). Repeatable.
 //   --watch A:ADDR:N log every change of those words with its trace time (same sampling), and HCSR's control bits.
+//   --snap [c0|c1]A:ADDR:N  write core 0's or core 1's words there to --snap-out FILE every --snap-ms (default 5)
+//                  between --snap-from-us and --snap-to-us. Repeatable. DSP state: keep the file local.
 //   --shi-level    keep the SHI receive interrupt asserted while HRNE (or HRFF) holds, as the hardware's level request
 //                  does, instead of only when a word arrives (dsp56300's SHI raises it per word)
 //   --no-trace     skip the per-instruction trace while frames arrive (interrupt, peripheral and shared-RAM counts)
@@ -245,6 +247,15 @@ namespace
 		struct WriteStat { uint64_t count = 0, nonzero = 0; int lo = 0, hi = 0; };
 		std::map<TWord, WriteStat> yWrites[2];   // every Y peripheral write by core
 		std::vector<uint32_t> yTx[2];            // (low address byte << 24) | value, for ESAI_1/ESAI_3 transmit registers
+		std::function<double()> now; double logFrom = 0, logTo = -1; std::vector<std::string> log;   // --snap-out: ICC writes in the snap window
+		void note(int c, TWord addr, TWord v, TWord old)
+		{
+			if(logTo < 0 || !now || log.size() >= 200000) return;
+			const double t = now();
+			if(t < logFrom || t > logTo) return;
+			std::ostringstream w; w << "ICC " << static_cast<uint64_t>(t) << " c" << c << std::hex << " " << addr << " " << old << " -> " << v;
+			log.push_back(w.str());
+		}
 
 		TWord read(int c, TWord addr)
 		{
@@ -273,11 +284,11 @@ namespace
 			++writes[c][addr - ICPR2];
 			switch(addr)
 			{
-				case ICDR1: icdr1[c] = v; nmi[c] = true; if(dsp[o]) dsp[o]->injectInterrupt(0x2A); break;
-				case ICDR3: icdr3[c] = v; mif[c] = true; if(mie[c] && dsp[o]) dsp[o]->injectInterrupt(0x2C); break;
+				case ICDR1: note(c, addr, v, icdr1[c]); icdr1[c] = v; nmi[c] = true; if(dsp[o]) dsp[o]->injectInterrupt(0x2A); break;
+				case ICDR3: note(c, addr, v, icdr3[c]); icdr3[c] = v; mif[c] = true; if(mie[c] && dsp[o]) dsp[o]->injectInterrupt(0x2C); break;
 				case ICCR3: mie[c] = v & 1; break;
 				case ICAR3: if(v & 2) ack[c] = false; break;
-				case ICPR2: icpr2[c] = v; break;
+				case ICPR2: if(v != icpr2[c]) note(c, addr, v, icpr2[c]); icpr2[c] = v; break;
 				default: break;
 			}
 		}
@@ -425,6 +436,8 @@ int main(int argc, char** argv)
 	double holdMaxUs = 2e6;         // --hold-max-us: how long the run may go on to drain a held feed
 	double spiHz = 21e6;            // --bytes: SPI2 clock. The recorder stamps a DMA burst's bytes with one time; the wire does not
 	double mips = 245.76;           // 163,840 cycles per 32-frame block at 48,046.875 Hz (Arrhythmia's budget)
+	std::vector<std::string> snapSpecs;   // --snap [c0|c1]A:ADDR:N: those words every --snap-ms, to --snap-out (DSP state, keep local)
+	std::string snapOutPath; double snapMs = 5, snapFromUs = 0, snapToUs = 1e18;
 	long c1AtPc = -1;               // --c1-at PC: from --watch-from-us on, log core 1's r0 and the words around it each time it reaches PC
 	std::string disasmCore1Path;     // --disasm-core1 FILE: core 1's internal P memory at the end of the run, disassembled (keep local)
 	std::string disasmPath;          // --disasm FILE: P memory as loaded, disassembled, then exit (Novation's program: keep the file local)
@@ -480,6 +493,11 @@ int main(int argc, char** argv)
 		else if(a == "--dump") dumpSpecs.push_back(next());
 		else if(a == "--disasm") disasmPath = next();
 		else if(a == "--disasm-core1") disasmCore1Path = next();
+		else if(a == "--snap") snapSpecs.push_back(next());
+		else if(a == "--snap-out") snapOutPath = next();
+		else if(a == "--snap-ms") snapMs = std::stod(next());
+		else if(a == "--snap-from-us") snapFromUs = std::stod(next());
+		else if(a == "--snap-to-us") snapToUs = std::stod(next());
 		else if(a == "--c1-at") c1AtPc = std::stol(next(), nullptr, 16);
 		else if(a == "--ready") readyMode = next();
 		else { std::cerr << "usage: rhythm_dsp --boot FILE [--boot-times FILE] [--rom-boot] [--jit] [--frames FILE | --bytes FILE] [--strobe none|irqa|irqb|irqd|pc8|pc8low] [--shi-level] [--hold-full] [--share-ext [--share-from HEX]] [--strobe-whole] [--split-us T] [--probe FROM_US TO_US] [--no-trace] [--core1 FILE] [--wav FILE] [--peek A:ADDR:N] [--watch A:ADDR:N] [--dump A:ADDR:N:FILE] [--mips N] [--spi-hz N] [--mem-words N] [--run-us N] [--out FILE]\n"; return 2; }
@@ -994,8 +1012,10 @@ int main(int argc, char** argv)
 			}
 		};
 		// ... and copy them to the other core once it has run
-		auto flushShared = [&sharedRef](Memory& from, Mirror& m, DSP& to, OperandDecoder& toDec)
+		bool mirroring = false;   // the harness itself is copying shared words: the write hooks ignore those
+		auto flushShared = [&sharedRef, &mirroring](Memory& from, Mirror& m, DSP& to, OperandDecoder& toDec)
 		{
+			mirroring = true;
 			for(const TWord a : m.pending)
 			{
 				const TWord v = from.get(MemArea_P, a);
@@ -1004,7 +1024,20 @@ int main(int argc, char** argv)
 				++m.words;
 			}
 			m.pending.clear();
+			mirroring = false;
 		};
+		// Every write either core makes into the shared window (instructions, REP loops, modulo addressing and DMA
+		// alike) goes to the other core after the step, instead of waiting for the next window sync
+		if(c1)
+		{
+			auto hook = [&](Mirror& m) { return [&m, &mirroring, &shareExt, &memWords](EMemArea, TWord a)
+			{
+				if(mirroring) return;
+				if((a >= 0x30000 && a < 0x38000) || (shareExt && a >= OperandDecoder::ExtShared && a < memWords)) m.pending.push_back(a);
+			}; };
+			dsp.writeHook = hook(mirror0);
+			c1->dsp.writeHook = hook(mirror1);
+		}
 		if(c1)
 		{
 			c1->periphX.setExecCallback([&]() -> uint32_t
@@ -1037,16 +1070,28 @@ int main(int argc, char** argv)
 		};
 		auto syncWindow = [&]()
 		{
+			mirroring = true;
 			if(shareExt && windowSyncs % 200 == 0) syncExt();
 			++windowSyncs;
 			for(TWord i = 0; i < 0x8000; ++i)
 			{
 				const TWord a = 0x30000 + i, v0 = memory.get(MemArea_P, a), v1 = c1->memory.get(MemArea_P, a);
 				if(v0 == v1) { sharedRef[i] = v0; continue; }
-				if(v0 != sharedRef[i]) { c1->dsp.memWriteP(a, v0); c1->decoder.forget(a); sharedRef[i] = v0; }
+				const bool to1 = v0 != sharedRef[i];
+				if(icc.logTo >= 0 && icc.log.size() < 200000)
+				{
+					const double t = traceNow();
+					if(t >= icc.logFrom && t <= icc.logTo)
+					{
+						std::ostringstream w; w << "MISS " << static_cast<uint64_t>(t) << (to1 ? " c0" : " c1") << " " << hex6(a) << " " << hex6(sharedRef[i]) << " -> " << hex6(to1 ? v0 : v1);
+						icc.log.push_back(w.str());
+					}
+				}
+				if(to1) { c1->dsp.memWriteP(a, v0); c1->decoder.forget(a); sharedRef[i] = v0; }
 				else { dsp.memWriteP(a, v1); decoder0.forget(a); sharedRef[i] = v1; }
 				++windowWords;
 			}
+			mirroring = false;
 		};
 		uint64_t nextSync = 0;
 		struct Peek { EMemArea area; char name; TWord addr, count; std::vector<TWord> last, atFirst; uint64_t changes = 0; bool watch = false; };
@@ -1118,7 +1163,35 @@ int main(int argc, char** argv)
 				}
 			}
 		};
-		uint64_t nextPeek = 0, nextDmaLog = 0;
+		uint64_t nextPeek = 0, nextDmaLog = 0, nextSnap = 0;
+		struct Snap { int core; char name; EMemArea area; TWord addr, count; };
+		std::vector<Snap> snaps;
+		for(auto spec : snapSpecs)
+		{
+			Snap sn{0, 0, MemArea_X, 0, 1};
+			if(spec.size() > 2 && spec[0] == 'c') { sn.core = spec[1] - '0'; spec = spec.substr(2); }
+			sn.name = static_cast<char>(std::tolower(spec.at(0)));
+			sn.area = sn.name == 'x' ? MemArea_X : sn.name == 'y' ? MemArea_Y : MemArea_P;
+			const auto c = spec.find(':', 2);
+			sn.addr = static_cast<TWord>(std::stoul(spec.substr(2, c - 2), nullptr, 16));
+			sn.count = c == std::string::npos ? 1 : static_cast<TWord>(std::stoul(spec.substr(c + 1)));
+			snaps.push_back(sn);
+		}
+		std::ofstream snapOut;
+		if(!snaps.empty() && !snapOutPath.empty()) { snapOut.open(snapOutPath); icc.now = traceNow; icc.logFrom = snapFromUs; icc.logTo = snapToUs; }
+		auto snapSample = [&]()
+		{
+			const double nowUs = tStart + dsp.getInstructionCounter() / mips;
+			if(nowUs < snapFromUs || nowUs > snapToUs) return;
+			for(const auto& sn : snaps)
+			{
+				if(sn.core == 1 && !c1) continue;
+				auto& mem = sn.core == 1 ? c1->memory : memory;
+				snapOut << "SNAP " << static_cast<uint64_t>(nowUs) << " c" << sn.core << sn.name << ":" << hex6(sn.addr);
+				for(TWord i = 0; i < sn.count; ++i) snapOut << " " << hex6(mem.get(sn.area, sn.addr + i));
+				snapOut << "\n";
+			}
+		};
 		std::vector<std::string> dmaLog;
 		auto advanceCore1 = [&]()
 		{
@@ -1313,6 +1386,7 @@ int main(int argc, char** argv)
 					}
 					if(dmaLog.size() < 2000) dmaLog.push_back(w.str());
 				}
+				if(snapOut.is_open() && dsp.getInstructionCounter() >= nextSnap) { snapSample(); nextSnap = dsp.getInstructionCounter() + static_cast<uint64_t>(snapMs * 1000 * mips); }
 				if(!peeks.empty() && dsp.getInstructionCounter() >= nextPeek) { peekSample(); nextPeek = dsp.getInstructionCounter() + static_cast<uint64_t>(1000 * mips); }
 				const TWord pc = dsp.getPC().toWord();
 				if(serve && pc >= 0xff0000) { c0Run = false; ++serveRomEntries; break; }   // back in the boot ROM: it takes the next load from the link
@@ -1780,6 +1854,7 @@ int main(int argc, char** argv)
 				}
 				o << "DUMP " << an << ":" << hex6(addr) << " n " << n << " nonzero " << nonzero << "\n";
 			}
+			if(snapOut.is_open()) for(const auto& w : icc.log) snapOut << w << "\n";
 			for(const auto& w : watchLog) o << w << "\n";
 			for(const auto& w : c1AtLog) o << w << "\n";
 			if(watchDropped) o << "WATCH dropped " << watchDropped << "\n";

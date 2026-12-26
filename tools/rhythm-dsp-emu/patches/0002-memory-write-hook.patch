@@ -1,0 +1,45 @@
+diff --git a/source/dsp56kEmu/dsp.cpp b/source/dsp56kEmu/dsp.cpp
+index a95301e..3cb5f9b 100644
+--- a/source/dsp56kEmu/dsp.cpp
++++ b/source/dsp56kEmu/dsp.cpp
+@@ -1172,7 +1172,9 @@ namespace dsp56k
+ 	bool DSP::memWrite( EMemArea _area, TWord _offset, TWord _value )
+ 	{
+ 		aarTranslate(_area, _offset);
+-		return mem.dspWrite( _area, _offset, _value );
++		const bool res = mem.dspWrite( _area, _offset, _value );
++		if(writeHook) writeHook(_area, _offset);
++		return res;
+ 	}
+ 
+ 	bool DSP::memWriteP(TWord _offset, TWord _value)
+@@ -1183,6 +1185,8 @@ namespace dsp56k
+ 
+ 		const auto res = mem.set(MemArea_P, _offset, _value);
+ 
++		if(writeHook) writeHook(MemArea_P, _offset);
++
+ 		if (_offset < m_opcodeCache.size() && oldValue != _value)
+ 		{
+ 			notifyProgramMemWrite(_offset);
+diff --git a/source/dsp56kEmu/dsp.h b/source/dsp56kEmu/dsp.h
+index d7152c0..800927e 100644
+--- a/source/dsp56kEmu/dsp.h
++++ b/source/dsp56kEmu/dsp.h
+@@ -1,5 +1,7 @@
+ #pragma once
+ 
++#include <functional>
++
+ #include <array>
+ #include <atomic>
+ 
+@@ -1136,6 +1138,8 @@ namespace dsp56k
+ 		// -- memory
+ 
+ 	public:
++		// Called after every X, Y or P write that goes through memWrite / memWriteP (instructions and DMA), when set
++		std::function<void(EMemArea, TWord)> writeHook;
+ 		bool	memWriteP			( TWord _offset, TWord _value );
+ 		bool	memWrite			( EMemArea _area, TWord _offset, TWord _value );
+ 		bool	memWritePeriph		( EMemArea _area, TWord _offset, TWord _value );
