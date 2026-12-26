@@ -367,17 +367,17 @@ static int sc_valid_file(struct sc_file *v){
     if(data+8u>v->size || !sc_word(v,data,"data",4) || sc_u32(v,data+4)!=v->size-data-8u ||
        sc_u32(v,data+4)!=2u*HPF_FRAMES)return 0;
     if(!sc.which)return hpf_archive_valid(hpf(0),v->size,v->gen);
-    unsigned rows=sc_at(v,49);
-    if(!sc_word(v,44,"CBK1",4) || sc_at(v,48)!=1 || p!=8u+KS_ROW*rows ||
+    unsigned rows=sc_at(v,49),version=sc_at(v,48),head=ks_head(version);   /* v2 carries the Parts pairing record */
+    if(!sc_word(v,44,"CBK1",4) || (version!=1 && version!=2) || p!=head+KS_ROW*rows ||
        rows>BP_NAMES || (sc_at(v,50)|((unsigned)sc_at(v,51)<<8))!=v->gen)return 0;
     /* The offline Song Manager rejects ambiguous preset hashes too.
        Compare the frozen rows, even for a preset unknown to this build.
        Do not bless a last-row-wins copy simply because its bytes match. */
     for(unsigned i=0;i<rows;i++){
-        unsigned at=52u+i*KS_ROW;
+        unsigned at=44u+head+i*KS_ROW;
         unsigned hash=sc_at(v,at)|((unsigned)sc_at(v,at+1u)<<8);
         for(unsigned j=0;j<i;j++){
-            unsigned earlier=52u+j*KS_ROW;
+            unsigned earlier=44u+head+j*KS_ROW;
             if(hash==(sc_at(v,earlier)|((unsigned)sc_at(v,earlier+1u)<<8)))return 0;
         }
     }

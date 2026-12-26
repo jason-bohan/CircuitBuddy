@@ -11,8 +11,10 @@ See docs/SONG_JOINED_SAVE.md.
 """
 import re
 import shutil
+import struct
 import sys
 import unittest
+import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -180,6 +182,11 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         self.assertEqual(log[-1], "Buddy parts + knobs saved")
         self.assertTrue(all(c.card.samples[k] == v for k, v in before.items()))
         self.assertEqual(c.card.projects, native)
+        # The knob file (version 2) names the Parts file written just before
+        # it: paired, slot 100, generation 1, then its size and CRC-32.
+        parts, knob = c.card.samples[100][1], c.card.samples[101][1]
+        self.assertEqual(knob[48], 2)
+        self.assertEqual(knob[52:64], bytes([1, 100]) + struct.pack("<HII", 1, len(parts), zlib.crc32(parts)))
         scanned = self.project_reads(c, reads)
         self.assertEqual(sorted(scanned), [(3, 7, 5), (3, 7, 9)], "one complete scan, not two")
         self.assertEqual(c.fm1_value("jt_free_pages"), pages, "snapshots and guard leases released")
@@ -325,6 +332,45 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         self.assertNotIn(101, c.card.samples)
         self.assertNotIn("Buddy parts + knobs saved", self.statuses(c, start))
 
+
+    def test_retry_after_two_interrupted_saves_keeps_last_complete_parts(self):
+        """Pacdot, #1014 (comment 8079686209): A saves Parts 100 + Knobs 101.
+        B writes Parts 102 then loses power on Knobs. Retry C must not rotate
+        over Parts 100, which A's knob file names: it overwrites B's
+        uncommitted Parts 102 instead, so A stays recoverable if C is cut too."""
+        c = self.joined_rig()
+        self.fill(c, (100, 101, 102, 103))
+        self.save(c)
+        self.assertEqual([s for s, _, _ in c.card.written], [100, 101])
+        a_parts = c.card.samples[100]
+        self.reopen_detail(c)
+        answer, cut = c.card.answer, []
+
+        def power_lost(msg):
+            if cut or (len(c.card.written) == 3 and msg[:8] == FILES + [0x02]):
+                cut.append(msg); return []
+            return answer(msg)
+
+        c.card.answer = power_lost
+        c.fm1_tap("SAVE")
+        for _ in range(900):
+            c.pump(20)
+            if cut: break
+        c.pump(500)
+        self.assertTrue(cut)
+        self.assertEqual([s for s, _, _ in c.card.written], [100, 101, 102])
+        c.card.answer = answer
+        c.card.session = False
+        c.pump(6000)   # the FM-1 times out the dead session
+        self.reopen_detail(c)
+        start = len(c.card.written)
+        log = self.save(c)
+        self.assertEqual([s for s, _, _ in c.card.written[start:]], [102, 103], log)
+        self.assertEqual(c.card.samples[100], a_parts, "A's Parts survives the retry")
+        self.assertEqual(log[-1], "Buddy parts + knobs saved", log)
+        parts = c.card.samples[102][1]
+        knob = c.card.samples[103][1]
+        self.assertEqual(knob[52:64], bytes([1, 102]) + struct.pack("<HII", 3, len(parts), zlib.crc32(parts)))
 
 # Inherited knob tests run from test_buddy_play_knob_hub.py, not here.
 for _name in dir(knobs.BuddyPlayKnobHub):

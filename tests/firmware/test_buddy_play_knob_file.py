@@ -38,8 +38,12 @@ def session_row(knobs, pairs=0, voices=0):
     return bytes(row)
 
 
-def knob_file(rows, gen=1):
-    payload = b"CBK1" + bytes([1, len(rows)]) + struct.pack("<H", gen)
+def knob_file(rows, gen=1, version=1, pair=bytes(12)):
+    """A knob file; version 2 (what the FM-1 writes, #1014) adds a 12-byte
+    Parts pairing record before the rows."""
+    payload = b"CBK1" + bytes([version, len(rows)]) + struct.pack("<H", gen)
+    if version == 2:
+        payload += pair
     payload += b"".join(struct.pack("<H", name_hash(n)) + r for n, r in rows)
     fmt = struct.pack("<HHIIHH", 1, 1, 48000, 96000, 2, 16)
     body = (b"WAVEfmt " + struct.pack("<I", 16) + fmt + b"cbks" + struct.pack("<I", len(payload)) + payload
@@ -80,7 +84,7 @@ def confirm_save(rows, target, generation, cutoff=55):
     return (["wait 60", "expect direct_job 10"]
             + frame(PREFIX[:6]+[9,0,1,2,3,4,10,6,7,*([0]*10),1])
             + ["wait 60"]+pack_listing(refreshed)+["wait 60", "expect direct_job 9"]
-            + read_reply(target,knob_file([("Ember Bass",session_row(expected))],gen=generation))
+            + read_reply(target,knob_file([("Ember Bass",session_row(expected))],gen=generation,version=2))
             + ["wait 80", "expect direct_job 10"]
             + save_settings()
             + ["expect direct_job 0",f"expect knob_slot0 {target}",f"expect knob_gen0 {generation}"])
@@ -209,7 +213,7 @@ class KnobFile(unittest.TestCase):
         self.assertEqual(bytes(rename[4:]).decode(), "11_CB Knobs 05-0004.wav")
         expected = DEFAULTS.copy()
         expected[CUTOFF] = 55
-        self.assertEqual(data[54:71], session_row(expected))
+        self.assertEqual(data[66:83], session_row(expected))   # v2: rows after the pairing record
 
     def test_save_does_not_overwrite_either_copy_if_both_are_unreadable(self):
         midi, _, _, _ = self.recovery_save(older_readable=False)
@@ -321,7 +325,7 @@ class KnobFile(unittest.TestCase):
         self.assertEqual(int("".join(f"{d:x}" for d in crc[12:20]), 16), zlib.crc32(data))
         expected = DEFAULTS.copy()
         expected[CUTOFF] = 55
-        self.assertEqual(data[54:71], session_row(expected))
+        self.assertEqual(data[66:83], session_row(expected))   # v2: rows after the pairing record
 
     def test_pack_switch_cannot_retarget_any_part_of_the_write(self):
         change = frame(PREFIX[:6] + [9, 0, 1, 2, 3, 4, 10, 6, 7, *([0] * 10), 2])
@@ -354,12 +358,13 @@ class KnobFile(unittest.TestCase):
         self.assertEqual(data[36:40], b"cbks")
         size = struct.unpack_from("<I", data, 40)[0]
         payload = data[44:44 + size]
-        self.assertEqual(payload[:6], b"CBK1\x01\x01")
+        self.assertEqual(payload[:6], b"CBK1\x02\x01")      # version 2, one row
         self.assertEqual(struct.unpack_from("<H", payload, 6)[0], 1)
+        self.assertEqual(payload[8:20], bytes(12))           # no Parts read here: not paired
         expected = DEFAULTS.copy()
         expected[CUTOFF] = 55
-        self.assertEqual(payload[8:10], struct.pack("<H", name_hash("Ember Bass")))
-        self.assertEqual(payload[10:27], session_row(expected))
+        self.assertEqual(payload[20:22], struct.pack("<H", name_hash("Ember Bass")))
+        self.assertEqual(payload[22:39], session_row(expected))
         self.assertNotIn([4, 1], [m[:2] for m in sent])      # never a delete or any other command
 
     def test_save_rewrites_the_older_of_two_files_and_counts_on(self):

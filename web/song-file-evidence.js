@@ -94,14 +94,17 @@ function sampleWrapper(bytes){
 }
 function knobGeneration(bytes){
   const v=canonicalWave(bytes);
-  if(bytes.length<52||!tag(bytes,36,"cbks")||!tag(bytes,44,"CBK1")||bytes[48]!==1)
+  // Version 2 adds a 12-byte Parts pairing record before the rows
+  // (firmware/buddy-play-knob-file.h): flags, slot, generation, size, CRC-32.
+  if(bytes.length<52||!tag(bytes,36,"cbks")||!tag(bytes,44,"CBK1")||(bytes[48]!==1&&bytes[48]!==2))
     fail("invalid knob sidecar");
+  const head=bytes[48]===2?20:8;
   const len=v.getUint32(40,true),generation=v.getUint16(50,true),rows=bytes[49],end=44+len+(len&1);
-  if(len!==8+19*rows||!integer(generation,1,9999)||end+4808!==bytes.length||
+  if(len!==head+19*rows||!integer(generation,1,9999)||end+4808!==bytes.length||
     !tag(bytes,end,"data")||v.getUint32(end+4,true)!==4800)fail("invalid knob chunk or generation");
   const hashes=new Set();
   for(let i=0;i<rows;i++){
-    const at=52+i*19,hash=v.getUint16(at,true);
+    const at=44+head+i*19,hash=v.getUint16(at,true);
     if(hashes.has(hash))fail("ambiguous knob hash");
     hashes.add(hash);
   }

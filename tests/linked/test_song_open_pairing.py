@@ -1,0 +1,119 @@
+"""Songs Open checks that Parts and Knobs are one saved revision (#1014).
+
+Jason found it on the bench: a SAVE interrupted after the new Parts file but
+before the new Knobs file, then a cold Open, loaded the new notes with the old
+knobs and said "Song opened". The FM-1 now writes a version 2 knob file whose
+record names the Parts file it was saved with (size and CRC-32), and Open says
+so when the knob file it loads names other Parts, or none.
+
+Compiled FM-1 hub with the shipped 08blunt.mod (Buddy Play tracks chosen), the
+Songs guide and SEL Open, and a synthetic card. See docs/SONG_OPEN.md.
+"""
+import struct
+import sys
+import unittest
+import zlib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_buddy_play_song_open as bp_open
+from test_buddy_play_knob_file import DEFAULTS, knob_file, session_row
+from test_hub_parts_format_compat import part_file
+from test_hub_song_open import text_hash
+
+PARTS_1 = part_file(2, 1)       # project B's two Parts generations: different bytes
+PARTS_2 = part_file(2, 2)
+
+
+def pair(parts, slot, gen):
+    """The v2 record: paired, slot, generation, then whole-file size and CRC-32."""
+    return bytes([1, slot]) + struct.pack("<HII", gen, len(parts), zlib.crc32(parts))
+
+
+def knobs(cutoff, gen, version=2, parts=None, slot=0, parts_gen=0):
+    row = DEFAULTS.copy()
+    row[0] = cutoff
+    record = pair(parts, slot, parts_gen) if parts is not None else bytes(12)
+    return knob_file([("Blunt", session_row(row))], gen=gen, version=version, pair=record)
+
+
+class SongOpenPairing(bp_open.BuddyPlaySongOpen):
+    """Project B (slot 6, file number 07) gets Parts and Knobs files."""
+
+    def card(self, *files, bad_crc=()):
+        c = self.c
+        for slot, name, data in files:
+            c.card.samples[slot] = (name, data)
+        c.card.bad_crc.update((5, 7, slot) for slot in bad_crc)
+
+    def open_b(self):
+        c = self.c
+        self.guide_to_project_b()
+        start = len(c.hub_log)
+        c.fm1_tap("SEL"); c.pump(6000)
+        self.assertEqual(c.fm1_value("songs_test_guide_stage"), 0, "Open leaves Songs")
+        self.assertEqual(c.fm1_value("songs_open_pending"), 0)
+        self.assertEqual(c.fm1_value("bp_ready"), 2, c.hub_log_text(40))
+        self.assertEqual(c.card.writes, [], "Open writes nothing")
+        return start
+
+    def status(self):
+        return self.c.fm1_value("songs_open_status")
+
+    def test_saved_together_opens_plainly(self):
+        """Parts 2 with the Knobs file that names Parts 2: one revision."""
+        self.card((10, "10_CB Parts 07-0001.wav", PARTS_1), (11, "11_CB Parts 07-0002.wav", PARTS_2),
+                  (3, "03_CB Knobs 07-0001.wav", knobs(91, 1, parts=PARTS_1, slot=10, parts_gen=1)),
+                  (12, "12_CB Knobs 07-0002.wav", knobs(77, 2, parts=PARTS_2, slot=11, parts_gen=2)))
+        start = self.open_b()
+        self.assertIn((5, 7, 11), self.c.card.reads, "the newest Parts file")
+        self.assertEqual(self.last_cutoff(start), 77)
+        self.assertEqual(self.status(), text_hash("Song opened"))
+
+    def test_interrupted_save_flags_knobs_from_an_earlier_save(self):
+        """Jason's case: Parts 2 was written, the SAVE stopped before Knobs 2.
+        The only knob file names Parts 1, so Open must not say plain
+        "Song opened"."""
+        self.card((10, "10_CB Parts 07-0001.wav", PARTS_1), (11, "11_CB Parts 07-0002.wav", PARTS_2),
+                  (3, "03_CB Knobs 07-0001.wav", knobs(91, 1, parts=PARTS_1, slot=10, parts_gen=1)))
+        start = self.open_b()
+        self.assertIn((5, 7, 11), self.c.card.reads)
+        self.assertEqual(self.last_cutoff(start), 91)
+        self.assertEqual(self.status(), text_hash("Song opened - knobs from an earlier save"))
+
+    def test_unreadable_newest_knobs_fall_back_and_are_flagged(self):
+        """Pacdot's control: both files were saved, then the newest Knobs file
+        no longer reads. The knob reader falls back to Knobs 1, which names
+        Parts 1, while Parts 2 is open: flagged, not "Song opened"."""
+        self.card((10, "10_CB Parts 07-0001.wav", PARTS_1), (11, "11_CB Parts 07-0002.wav", PARTS_2),
+                  (3, "03_CB Knobs 07-0001.wav", knobs(91, 1, parts=PARTS_1, slot=10, parts_gen=1)),
+                  (12, "12_CB Knobs 07-0002.wav", knobs(77, 2, parts=PARTS_2, slot=11, parts_gen=2)),
+                  bad_crc=(12,))
+        start = self.open_b()
+        self.assertEqual(self.last_cutoff(start), 91, "fell back to Knobs 1")
+        self.assertEqual(self.status(), text_hash("Song opened - knobs from an earlier save"))
+
+    def test_old_knob_file_without_record_is_not_paired(self):
+        """A version 1 knob file (saved before the record existed) can't show
+        which Parts it belongs to."""
+        self.card((11, "11_CB Parts 07-0001.wav", PARTS_1),
+                  (3, "03_CB Knobs 07-0001.wav", knobs(91, 1, version=1)))
+        self.open_b()
+        self.assertEqual(self.status(), text_hash("Song opened - knobs not paired"))
+
+    def test_record_survives_a_copy_to_other_slots(self):
+        """Matching is by the Parts file's size and CRC, not its slot or
+        number, so a byte-for-byte copy elsewhere still pairs."""
+        self.card((20, "20_CB Parts 07-0002.wav", PARTS_2),
+                  (21, "21_CB Knobs 07-0009.wav", knobs(77, 9, parts=PARTS_2, slot=11, parts_gen=2)))
+        self.open_b()
+        self.assertEqual(self.status(), text_hash("Song opened"))
+
+
+for _name in dir(bp_open.BuddyPlaySongOpen):
+    if _name.startswith("test_") and _name not in SongOpenPairing.__dict__:
+        setattr(SongOpenPairing, _name, None)
+
+
+if __name__ == "__main__":
+    unittest.main()

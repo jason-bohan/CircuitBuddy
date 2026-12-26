@@ -21,6 +21,9 @@ except ImportError:
     unicorn = None
 
 FILES = [0xF0, 0, 32, 41, 1, 99, 3]
+# The first row's Cutoff byte in a knob file the FM-1 writes: version 2
+# puts a 12-byte Parts pairing record before the rows (#1014).
+CUTOFF_AT = 44 + 8 + 12 + 2
 
 
 @unittest.skipIf(unicorn is None, "unicorn is not installed")
@@ -113,7 +116,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
         for slot, _, _ in c.card.written:
             self.assertIn((5, 7, slot), c.card.reads)
         knob_slot = c.card.written[1][0]
-        self.assertEqual(c.card.samples[knob_slot][1][54] & 127, c.join_cutoff)
+        self.assertEqual(c.card.samples[knob_slot][1][CUTOFF_AT] & 127, c.join_cutoff)
         # Reopen the actual saved Parts bytes on a fresh Grid host.
         restored = Chain(self.host, {}, card=BP_CARD, hub=True)
         self.addCleanup(restored.close)
@@ -239,7 +242,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
         else:
             self.assertNotIn((5,7,2),c.card.reads)
             self.assertNotEqual(c.fm1_value("cb_band_hash"),text_hash("Knobs saved to Rhythm"))
-        return data[54] & 127
+        return data[CUTOFF_AT] & 127
 
     def test_final_settings_gates_saved_status(self):
         for fault in ("none", "clock", "timeout"):
@@ -469,7 +472,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
                         slot=c.card.written[-1][0]
                         name,data=c.card.samples[slot]
                         if damage=="content":
-                            bad=bytearray(data);bad[54]^=1
+                            bad=bytearray(data);bad[CUTOFF_AT]^=1
                             c.card.samples[slot]=(name,bytes(bad))
                         elif damage=="missing name":
                             c.card.samples[slot]=(f"{slot:02}_Unnamed.wav",data)
@@ -583,13 +586,13 @@ class BuddyPlayKnobHub(unittest.TestCase):
         c.pump(5500)
         self.assertEqual(len(c.card.written),3)
         self.assertEqual(c.card.samples[older],before)
-        self.assertEqual(c.card.samples[newest][1][54]&127,frozen)
+        self.assertEqual(c.card.samples[newest][1][CUTOFF_AT]&127,frozen)
         self.assertEqual(c.fm1_value("bp_focus_value"),edited)
         self.assertEqual(c.fm1_value("track_pages_used"),pages)
         # A separate SAVE may publish the later edit.
         c.fm1_tap("SAVE");c.pump(7000)
         self.assertEqual(len(c.card.written),4)
-        self.assertEqual(c.card.samples[c.card.written[-1][0]][1][54]&127,edited)
+        self.assertEqual(c.card.samples[c.card.written[-1][0]][1][CUTOFF_AT]&127,edited)
         self.assertEqual(c.fm1_value("track_pages_used"),pages)
 
     def test_knob_save_copies_rows_crossing_every_snapshot_page(self):
@@ -617,8 +620,10 @@ class BuddyPlayKnobHub(unittest.TestCase):
         slot,_,verified=c.card.written[-1]
         self.assertTrue(verified)
         new=c.card.samples[slot][1]
-        self.assertEqual(new[:50]+new[52:],data[:50]+data[52:])
+        # Rewritten as version 2: the same rows after a 12-byte pairing record.
+        self.assertEqual(new[48], 2)
         self.assertEqual(new[50:52],b"\x02\x00")
+        self.assertEqual(new[64:64+len(payload)-8], payload[8:])
         self.assertEqual(c.fm1_value("track_pages_used"),pages)
 
     def test_knob_snapshot_released_on_unplug_and_settings_timeout(self):
