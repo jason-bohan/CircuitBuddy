@@ -309,6 +309,12 @@ static int bp_store_names_done(void){
     return 1;
 }
 static unsigned ks_head(unsigned version){return version==2?8u+KS_PAIR:8u;}
+/* One bounded list of hashes per incoming archive, including presets this
+   firmware does not know. Rows arrive in order; the current row overwrites
+   its entry before comparing it, so a retry never inherits an earlier read.
+   Small ordinary RAM scratch leaves the frozen SAVE rows and guaranteed
+   audio pool reserve alone. */
+static uint16_t ks_read_hashes[BP_NAMES];
 static void bp_store_read_byte(unsigned pos,uint8_t b){
     static const char head[]="cbks";
     if(bp_ks.bad)return;
@@ -318,12 +324,23 @@ static void bp_store_read_byte(unsigned pos,uint8_t b){
     unsigned p=pos-44;
     if(p<4){if(b!=(uint8_t)"CBK1"[p])bp_ks.bad=1;return;}
     if(p==4){if(b!=1 && b!=2)bp_ks.bad=1;ks_pr.version=b;memset(ks_pr.rpair,0,KS_PAIR);return;}
-    if(p==5){bp_ks.rows=b;if(ks_head(ks_pr.version)+KS_ROW*b>bp_ks.size)bp_ks.bad=1;return;}
+    if(p==5){bp_ks.rows=b;if(b>BP_NAMES || ks_head(ks_pr.version)+KS_ROW*b>bp_ks.size)bp_ks.bad=1;return;}
     if(p==6){bp_ks.readgen=b;return;}
     if(p==7){bp_ks.readgen|=(uint16_t)b<<8;return;}
     unsigned hd=ks_head(ks_pr.version);
     if(p<hd){ks_pr.rpair[p-8]=b;return;}
-    if(bp_ks.verify || p>=hd+KS_ROW*bp_ks.rows)return;
+    if(p>=hd+KS_ROW*bp_ks.rows)return;
+    unsigned i=(p-hd)/KS_ROW, at=(p-hd)%KS_ROW;
+    if(!at)ks_read_hashes[i]=b;
+    else if(at==1){
+        ks_read_hashes[i]|=(uint16_t)b<<8;
+        for(unsigned j=0;j<i;j++)if(ks_read_hashes[j]==ks_read_hashes[i]){
+            bp_ks.bad=1;return;
+        }
+    }
+    /* Backup verification also rejects duplicate hashes, without touching
+       the live rows or the snapshot page indices in bp_ks.row. */
+    if(bp_ks.verify)return;
     bp_ks.row[bp_ks.rowpos++]=b;
     if(bp_ks.rowpos<KS_ROW)return;
     bp_ks.rowpos=0;
