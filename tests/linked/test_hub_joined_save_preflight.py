@@ -254,8 +254,11 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         self.assertFalse(c.card.session)
 
     def test_parts_rotation_with_room_for_knobs_saves_both(self):
-        """Same as above with a safe slot left for Knobs: one scan, Parts
-        rotates into its older slot, Knobs takes the safe slot."""
+        """Same as above with a safe slot left for Knobs: one scan, and
+        Knobs takes the safe slot. Another file replaced Knobs 2 (103), so
+        the only knob file left names Parts 1 (100): Parts keeps that last
+        complete pair and overwrites Parts 2 (102), after checking the knob
+        record on the card (#1014)."""
         c = self.joined_rig()
         self.fill(c, (100, 101, 102, 103, 104))
         self.save(c)
@@ -266,7 +269,8 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         start, reads = len(c.card.written), len(c.card.reads)
         log = self.save(c)
         self.assertEqual(log[-1], "Buddy parts + knobs saved", log)
-        self.assertEqual([s for s, _, _ in c.card.written[start:]], [100, 104], log)
+        self.assertEqual([s for s, _, _ in c.card.written[start:]], [102, 104], log)
+        self.assertIn("Checking paired parts", log)
         self.assertEqual(sorted(self.project_reads(c, reads)), [(3, 7, 5), (3, 7, 5), (3, 7, 9)], "one scan")
 
     # -- negatives between the writers -----------------------------------------
@@ -376,6 +380,27 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         parts = c.card.samples[102][1]
         knob = c.card.samples[103][1]
         self.assertEqual(knob[52:64], bytes([3, 102]) + struct.pack("<HII", 3, len(parts), zlib.crc32(parts)))
+
+    def test_stale_pin_after_card_change_reads_the_knob_record(self):
+        """Pacdot, #1014 8080519937: Buddy Play saw no knob file, then the
+        card changed underneath: A complete (Parts 100 + Knobs 101), B's
+        Parts 102 without knobs. The FM-1's memory has no pin for A, so a
+        joined SAVE must read the knob record from the card and keep Parts
+        100, writing over B's uncommitted Parts 102."""
+        from test_song_open_pairing import knobs as paired_knobs
+        from test_hub_parts_format_compat import part_file
+        c = self.joined_rig()
+        self.fill(c, (100, 101, 102, 103))
+        a_parts, b_parts = part_file(2, 1), part_file(2, 2)
+        c.card.samples[100] = ("100_CB Parts 06-0001.wav", a_parts)
+        c.card.samples[101] = ("101_CB Knobs 06-0001.wav",
+                               paired_knobs(91, 1, parts=a_parts, slot=100, parts_gen=1, native=c.card.projects[5][1]))
+        c.card.samples[102] = ("102_CB Parts 06-0002.wav", b_parts)
+        start = len(c.card.written)
+        log = self.save(c)
+        self.assertEqual(c.card.samples[100][1], a_parts, log)
+        self.assertEqual([s for s, _, _ in c.card.written[start:]], [102, 103], log)
+        self.assertEqual(log[-1], "Buddy parts + knobs saved", log)
 
 # Inherited knob tests run from test_buddy_play_knob_hub.py, not here.
 for _name in dir(knobs.BuddyPlayKnobHub):

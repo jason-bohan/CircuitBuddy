@@ -293,7 +293,7 @@ static void hpf_name(unsigned id,const uint8_t *s,unsigned len){
         if(f->tried==2)return;
         f->tried=2;   /* a target row must positively match the new name */
     }
-    if((f->phase==HPF_SAVE_LIST && bs_join_state!=BS_PARTS) || f->phase==HPF_ROTATE_LIST){
+    if(f->phase==HPF_SAVE_LIST || f->phase==HPF_ROTATE_LIST){
         struct hpf_pair *p=&hpf_snapshot(f)->pair;
         /* The direct reader counts only distinct PCM slot IDs. A second
            row for one ID could otherwise alias the backup and target. */
@@ -843,7 +843,10 @@ static void hpf_verify_start(struct hpf_state *f){
         f->phase=HPF_IDLE;hpf_release();direct.quiet=plat_ms()+250;
         direct_status("Ambiguous pair - parts not saved");return;
     }
-    if(p->count && f->phase==HPF_SAVE_LIST){
+    /* A joined SAVE reaches here from its reference scan (ALLOC_LIST): it
+       checks the card too, rather than trust an in-RAM pin that a changed
+       card can leave stale (Pacdot, #1014 8080519937). */
+    if(p->count && (f->phase==HPF_SAVE_LIST || f->phase==HPF_ALLOC_LIST)){
         f->phase=HPF_PAIR_CHECK;direct_status("Checking paired parts");
         direct_begin(DR_PART_READ);return;
     }
