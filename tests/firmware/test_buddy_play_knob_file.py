@@ -9,7 +9,7 @@ import unittest
 import zlib
 
 from test_chord_engine import run
-from test_direct_rhythm import HOST, PREFIX, file_read, frame, nib
+from test_direct_rhythm import HOST, PREFIX, file_read, frame, native_project, nib
 from test_native_blunt import pack_listing
 
 BEACON = "usbh pkt 0aab7e56"
@@ -38,17 +38,33 @@ def session_row(knobs, pairs=0, voices=0):
     return bytes(row)
 
 
-def knob_file(rows, gen=1, version=1, pair=bytes(12)):
-    """A knob file; version 2 (what the FM-1 writes, #1014) adds a 12-byte
-    Parts pairing record before the rows."""
+def knob_file(rows, gen=1, version=1, pair=None):
+    """A knob file; version 2 (#1014) adds a 12-byte Parts pairing record
+    before the rows, version 3 (what the FM-1 writes) a 16-byte one that
+    ends with the saved Rhythm project's CRC-32."""
     payload = b"CBK1" + bytes([version, len(rows)]) + struct.pack("<H", gen)
-    if version == 2:
-        payload += pair
+    if version >= 2:
+        payload += pair if pair is not None else bytes(12 if version == 2 else 16)
     payload += b"".join(struct.pack("<H", name_hash(n)) + r for n, r in rows)
     fmt = struct.pack("<HHIIHH", 1, 1, 48000, 96000, 2, 16)
     body = (b"WAVEfmt " + struct.pack("<I", 16) + fmt + b"cbks" + struct.pack("<I", len(payload)) + payload
             + (b"\0" if len(payload) % 2 else b"") + b"data" + struct.pack("<I", 4800) + bytes(4800))
     return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+NATIVE = bytes(native_project())    # the saved project 05 the knob SAVE reads first (v3 record)
+# What a SAVE here records: no Parts read (bit 0 clear), project CRC read (bit 1).
+WRITTEN_PAIR = bytes([2]) + bytes(11) + struct.pack("<I", zlib.crc32(NATIVE))
+
+
+def native_reply():
+    """The knob SAVE's one read of the saved Rhythm project, for its CRC."""
+    out = []
+    for i, line in enumerate(file_read(3, PROJECT, NATIVE)):
+        out.append(line)
+        if i % 30 == 29:
+            out.append(BEACON)
+    return out + ["wait 60"]
 
 
 def open_pack(rows):
@@ -84,7 +100,7 @@ def confirm_save(rows, target, generation, cutoff=55):
     return (["wait 60", "expect direct_job 10"]
             + frame(PREFIX[:6]+[9,0,1,2,3,4,10,6,7,*([0]*10),1])
             + ["wait 60"]+pack_listing(refreshed)+["wait 60", "expect direct_job 9"]
-            + read_reply(target,knob_file([("Ember Bass",session_row(expected))],gen=generation,version=2))
+            + read_reply(target,knob_file([("Ember Bass",session_row(expected))],gen=generation,version=3,pair=WRITTEN_PAIR))
             + ["wait 80", "expect direct_job 10"]
             + save_settings()
             + ["expect direct_job 0",f"expect knob_slot0 {target}",f"expect knob_gen0 {generation}"])
@@ -178,7 +194,7 @@ class KnobFile(unittest.TestCase):
         script += read_reply(11, corrupt) + ["wait 300"]
         script += read_reply(9, older, bad_crc=not older_readable) + ["wait 300"]
         if older_readable:
-            script += save_settings() + ack() + ["wait 40"] + ack(*nib(0), 5, 1, 11)
+            script += native_reply() + save_settings() + ack() + ["wait 40"] + ack(*nib(0), 5, 1, 11)
             script += ["wait 1000", BEACON, "wait 500"]
             if finish:
                 script += ack(*nib(1), 5, 1, 11) + ["wait 100"]
@@ -213,7 +229,7 @@ class KnobFile(unittest.TestCase):
         self.assertEqual(bytes(rename[4:]).decode(), "11_CB Knobs 05-0004.wav")
         expected = DEFAULTS.copy()
         expected[CUTOFF] = 55
-        self.assertEqual(data[66:83], session_row(expected))   # v2: rows after the pairing record
+        self.assertEqual(data[70:87], session_row(expected))   # v3: rows after the 16-byte record
 
     def test_save_does_not_overwrite_either_copy_if_both_are_unreadable(self):
         midi, _, _, _ = self.recovery_save(older_readable=False)
@@ -256,7 +272,7 @@ class KnobFile(unittest.TestCase):
 
     def test_clock_before_write_header_refuses_late_open_ack(self):
         rows = [(3, "03_Ember Bass.wav")]
-        script = self.clock_save_prefix(rows) + ["tap SAVE", "wait 40"] + save_listing(rows) + ["wait 40"] + save_settings()
+        script = self.clock_save_prefix(rows) + ["tap SAVE", "wait 40"] + save_listing(rows) + ["wait 40"] + native_reply() + save_settings()
         script += ["wait 30", "expect direct_job 11", "usbh pkt 0ff80000", "wait 20"] + ack()
         script += ["wait 60", "expect direct_job 0"]
         messages = sent_messages(self.play(script))
@@ -275,7 +291,7 @@ class KnobFile(unittest.TestCase):
     def test_explicit_stop_with_idle_clock_permits_new_save(self):
         rows = [(3, "03_Ember Bass.wav")]
         script = self.clock_save_prefix(rows) + ["usbh pkt 0ffc0000", "usbh pkt 0ff80000", "wait 20",
-                  "tap SAVE", "wait 40", "expect direct_job 10"] + save_listing(rows) + ["wait 40"] + save_settings() + ["expect direct_job 11"]
+                  "tap SAVE", "wait 40", "expect direct_job 10"] + save_listing(rows) + ["wait 40"] + native_reply() + save_settings() + ["expect direct_job 11"]
         handle = [5, 1, 0]
         script += ack() + ["wait 40"] + ack(*nib(0), *handle) + ["wait 900", BEACON, "wait 600"]
         script += ack(*nib(1), *handle) + ["wait 60"] + ack(*nib(2), *handle) + ["wait 60"] + ack(*handle)
@@ -291,7 +307,7 @@ class KnobFile(unittest.TestCase):
         """Turn Cutoff down, press SAVE and answer as the Rhythm does."""
         script = open_pack(rows) + ["wait 80", BEACON, "wait 40", "expect bp_ready 2", "turn K1 -72 5", "wait 40",
                                     "tap SAVE", "wait 40", "expect direct_job 10"]
-        script += save_listing(rows) + ["wait 40"] + save_settings() + ["expect direct_job 11"]
+        script += save_listing(rows) + ["wait 40"] + native_reply() + save_settings() + ["expect direct_job 11"]
         script += ack() + ["wait 40"]
         if refuse_header:
             script += frame(PREFIX + [5, *([0] * 11), 9]) + ["wait 40", "expect direct_job 0"]
@@ -307,7 +323,7 @@ class KnobFile(unittest.TestCase):
         handle = [5, 1, 2]
         script = open_pack(rows) + ["wait 80", BEACON, "wait 40", "expect bp_ready 2", "turn K1 -72 5", "wait 40",
                                     "tap SAVE", "wait 40"]
-        script += save_listing(rows) + ["wait 40"] + save_settings() + ["expect direct_job 11"]
+        script += save_listing(rows) + ["wait 40"] + native_reply() + save_settings() + ["expect direct_job 11"]
         script += ack() + ["wait 40"]
         if before_header_ack:
             script += change + ["wait 40"]
@@ -325,7 +341,7 @@ class KnobFile(unittest.TestCase):
         self.assertEqual(int("".join(f"{d:x}" for d in crc[12:20]), 16), zlib.crc32(data))
         expected = DEFAULTS.copy()
         expected[CUTOFF] = 55
-        self.assertEqual(data[66:83], session_row(expected))   # v2: rows after the pairing record
+        self.assertEqual(data[70:87], session_row(expected))   # v3: rows after the 16-byte record
 
     def test_pack_switch_cannot_retarget_any_part_of_the_write(self):
         change = frame(PREFIX[:6] + [9, 0, 1, 2, 3, 4, 10, 6, 7, *([0] * 10), 2])
@@ -358,13 +374,13 @@ class KnobFile(unittest.TestCase):
         self.assertEqual(data[36:40], b"cbks")
         size = struct.unpack_from("<I", data, 40)[0]
         payload = data[44:44 + size]
-        self.assertEqual(payload[:6], b"CBK1\x02\x01")      # version 2, one row
+        self.assertEqual(payload[:6], b"CBK1\x03\x01")      # version 3, one row
         self.assertEqual(struct.unpack_from("<H", payload, 6)[0], 1)
-        self.assertEqual(payload[8:20], bytes(12))           # no Parts read here: not paired
+        self.assertEqual(payload[8:24], WRITTEN_PAIR)        # no Parts read here: not paired; project CRC
         expected = DEFAULTS.copy()
         expected[CUTOFF] = 55
-        self.assertEqual(payload[20:22], struct.pack("<H", name_hash("Ember Bass")))
-        self.assertEqual(payload[22:39], session_row(expected))
+        self.assertEqual(payload[24:26], struct.pack("<H", name_hash("Ember Bass")))
+        self.assertEqual(payload[26:43], session_row(expected))
         self.assertNotIn([4, 1], [m[:2] for m in sent])      # never a delete or any other command
 
     def test_save_rewrites_the_older_of_two_files_and_counts_on(self):
@@ -379,7 +395,7 @@ class KnobFile(unittest.TestCase):
         script = open_pack(rows) + ["wait 60"] + read_reply(11, newest) + ["wait 80", BEACON, "wait 40", "expect bp_ready 2",
                                                                 "turn K1 -72 5", "wait 40", "tap SAVE", "wait 40"]
         script += save_listing(rows) + ["wait 60"]
-        script += read_reply(11, newest) + ["wait 60"] + save_settings() + ack() + ["wait 40"]
+        script += read_reply(11, newest) + ["wait 60"] + native_reply() + save_settings() + ack() + ["wait 40"]
         handle = [5, 1, 9]
         script += ack(*nib(0), *handle) + ["wait 1500", BEACON, "wait 1500", BEACON]
         script += ack(*nib(1), *handle) + ["wait 300"] + ack(*nib(2), *handle) + ["wait 60"] + ack(*handle)

@@ -17,6 +17,12 @@
  * file in front of it is the commit point of that song revision. Version 1
  * files have no record and are read as before, but never count as paired.
  *
+ * Version 3 (#1014, Jason's choice) is what the FM-1 writes now: the same
+ * record plus a fourth 32-bit word, the standard CRC-32 of the saved Rhythm
+ * project file read just before the knob file was written (flags bit 1: set
+ * when that read succeeded). Open compares it with the project the Songs
+ * guide read, and says when the Rhythm project changed since the SAVE.
+ *
  * Each project keeps at most two such files, named "CB Knobs PP-GGGG.wav" (project
  * PP from 01, generation GGGG). Before rewriting either copy, a save verifies
  * the other one is readable. It prefers keeping the newest, but keeps the older
@@ -36,11 +42,12 @@
 #define KS_ROW 19u                 /* hash (2) + session row (BP_SESSION_BYTES) */
 #define KS_NONE 255u
 #define KS_PAIR 12u                /* v2 pairing record (see above) */
+#define KS_PAIR3 16u               /* v3: the v2 record + the Rhythm project's CRC-32 */
 /* The Parts archive last read or verified-written for a project, as the
    knob writer's pairing record names it and as Open compares it. */
 /* CBK1 v2 Parts pairing record: the one read, and the one frozen for a
    write. Plain RAM, not PLAT_POOL with bp_ks, to keep the pool reserve. */
-static struct { uint8_t version,state,pver,rpair[KS_PAIR],prec[KS_PAIR],wpair[KS_PAIR]; } ks_pr;
+static struct { uint8_t version,state,pver,native_ok,rpair[KS_PAIR3],prec[KS_PAIR3],wpair[KS_PAIR3]; uint32_t native; } ks_pr;
 /* ks_pr.state: what the last knob recall for bp_ks.pack/project found.
    0 = not read or unreadable (defaults in use), 1 = confirmed no knob file,
    2 = a knob file loaded. Only 1 counts as nothing to pair. version and
@@ -59,7 +66,7 @@ static uint32_t ks_le32(const uint8_t *b){return b[0]|(uint32_t)b[1]<<8|(uint32_
    and read back. Parts rotation keeps it (#1014, Pacdot 8079686209). */
 static struct { uint8_t valid,pack,project,slot; uint16_t gen; } ks_commit;
 static void ks_commit_from(const uint8_t *rec,unsigned version){
-    ks_commit.valid=version==2 && (rec[0]&1u);
+    ks_commit.valid=version>=2 && (rec[0]&1u);
     ks_commit.pack=bp_ks.pack;ks_commit.project=bp_ks.project;
     ks_commit.slot=rec[1];ks_commit.gen=(uint16_t)(rec[2]|rec[3]<<8);
 }
@@ -73,9 +80,16 @@ static int ks_commit_pins(unsigned pack,unsigned project,unsigned slot,unsigned 
 static unsigned ks_pair_state(unsigned pack,unsigned project){
     if(bp_ks.pack!=pack || bp_ks.project!=project || !ks_pr.state)return 3;
     if(ks_pr.state==1)return 0;                  /* confirmed no knob file: nothing to pair */
-    if(ks_pr.version!=2 || !(ks_pr.rpair[0]&1u))return 2;
+    if(ks_pr.version<2 || !(ks_pr.rpair[0]&1u))return 2;
     if(!ks_parts_id.valid || ks_parts_id.pack!=pack || ks_parts_id.project!=project)return 1;
     return ks_le32(ks_pr.rpair+4)==ks_parts_id.size && ks_le32(ks_pr.rpair+8)==ks_parts_id.crc?0:1;
+}
+/* For a loaded, paired knob file: 0 the Rhythm project read at Open is the
+   one the SAVE recorded, 1 it changed since, 2 no project CRC recorded
+   (version 1/2 file, or the SAVE couldn't read the project). */
+static unsigned ks_native_state(uint32_t native_crc){
+    if(ks_pr.version<3 || !(ks_pr.rpair[0]&2u))return 2;
+    return ks_le32(ks_pr.rpair+12)==native_crc?0:1;
 }
 _Static_assert(KS_ROW==2u+BP_SESSION_BYTES,"Update the knob file row");
 
@@ -94,13 +108,13 @@ static int ks_newer(unsigned a,unsigned b){
 }
 enum { KS_BEGIN, KS_HEADER, KS_STREAM, KS_BLOCK, KS_CRC, KS_NAME, KS_CONFIRM_SETTINGS, KS_CONFIRM_LIST,
        KS_SAVE_SETTINGS, KS_SAVE_LIST, KS_WRITE_SETTINGS, KS_FINAL_SETTINGS,
-       KS_REF_SCAN, KS_ALLOC_SETTINGS, KS_ALLOC_LIST };
+       KS_REF_SCAN, KS_ALLOC_SETTINGS, KS_ALLOC_LIST, KS_NATIVE };
 #define KS_CONFIRM 2u
 static int ks_busy(void){return direct.job>=DR_KNOB_READ;}
 /* SAVE preflight, transfer and its backup check/queued retry are deliberate
    operations. A normal knob recall (verify=0) is not a SAVE. */
 static int ks_saving(void){
-    return prg_owner()==PRG_KNOBS || direct.job==DR_KNOB_LIST || direct.job==DR_KNOB_WRITE ||
+    return prg_owner()==PRG_KNOBS || direct.job==DR_KNOB_LIST || direct.job==DR_KNOB_WRITE || direct.job==DR_KNOB_NATIVE ||
         (bp_ks.verify && (direct.job==DR_KNOB_READ || bp_ks.retry));
 }
 /* The read parser never uses its row scratch while verifying a backup.
@@ -317,7 +331,7 @@ static int bp_store_names_done(void){
     bp_ks.retry=1;bp_ks.tried=0;   /* started from bp_store_poll, once the link is quiet */
     return 1;
 }
-static unsigned ks_head(unsigned version){return version==2?8u+KS_PAIR:8u;}
+static unsigned ks_head(unsigned version){return version==3?8u+KS_PAIR3:version==2?8u+KS_PAIR:8u;}
 /* One bounded list of hashes per incoming archive, including presets this
    firmware does not know. Rows arrive in order; the current row overwrites
    its entry before comparing it, so a retry never inherits an earlier read.
@@ -332,7 +346,7 @@ static void bp_store_read_byte(unsigned pos,uint8_t b){
     if(pos<44 || pos>=44+bp_ks.size)return;
     unsigned p=pos-44;
     if(p<4){if(b!=(uint8_t)"CBK1"[p])bp_ks.bad=1;return;}
-    if(p==4){if(b!=1 && b!=2)bp_ks.bad=1;ks_pr.pver=b;memset(ks_pr.prec,0,KS_PAIR);return;}
+    if(p==4){if(b<1 || b>3)bp_ks.bad=1;ks_pr.pver=b;memset(ks_pr.prec,0,KS_PAIR3);return;}
     if(p==5){bp_ks.rows=b;if(b>BP_NAMES || ks_head(ks_pr.pver)+KS_ROW*b>bp_ks.size)bp_ks.bad=1;return;}
     if(p==6){bp_ks.readgen=b;return;}
     if(p==7){bp_ks.readgen|=(uint16_t)b<<8;return;}
@@ -368,8 +382,8 @@ static int bp_store_read_done(void){
         /* DR_KNOB_LIST also serves settings-only queries, but its opener
            resets directory candidates. The final query is not a new list:
            retain the verified generation and its backup for the next SAVE. */
-        ks_pr.version=2;memcpy(ks_pr.rpair,ks_pr.wpair,KS_PAIR);ks_pr.state=2;
-        ks_commit_from(ks_pr.wpair,2);   /* this revision is now complete */
+        ks_pr.version=3;memcpy(ks_pr.rpair,ks_pr.wpair,KS_PAIR3);ks_pr.state=2;
+        ks_commit_from(ks_pr.wpair,3);   /* this revision is now complete */
         uint8_t slot0=bp_ks.slot[0],slot1=bp_ks.slot[1];
         uint16_t gen0=bp_ks.gen[0],gen1=bp_ks.gen[1];
         bp_ks.phase=KS_FINAL_SETTINGS;
@@ -391,7 +405,7 @@ static int bp_store_read_done(void){
     }
     direct_end();
     direct.bp_ready=1;ks_rows_observed=1;
-    ks_pr.version=ks_pr.pver;memcpy(ks_pr.rpair,ks_pr.prec,KS_PAIR);ks_pr.state=2;
+    ks_pr.version=ks_pr.pver;memcpy(ks_pr.rpair,ks_pr.prec,KS_PAIR3);ks_pr.state=2;
     ks_commit_from(ks_pr.rpair,ks_pr.version);
     /* A record naming other Parts than the ones loaded: say so (#1014). */
     direct_status(ks_pair_state(bp_ks.pack,bp_ks.project)==1?"Knobs from an earlier save":"Saved knobs loaded");
@@ -400,7 +414,7 @@ static int bp_store_read_done(void){
 
 /* ---- save ---- */
 static const uint8_t ks_fmt[16]={1,0,1,0,0x80,0xbb,0,0,0,0x77,1,0,2,0,16,0};
-static unsigned ks_payload(void){return 8u+KS_PAIR+KS_ROW*bp_ks.rows;}
+static unsigned ks_payload(void){return 8u+KS_PAIR3+KS_ROW*bp_ks.rows;}
 static unsigned ks_file_size(void){unsigned p=ks_payload();return 44u+p+(p&1u)+8u+2u*KS_FRAMES;}
 static uint8_t ks_le(uint32_t v,unsigned i){return (uint8_t)(v>>(8*i));}
 /* The r-th turned preset, walked in order; the last answer is kept, so a sequential
@@ -428,11 +442,11 @@ static uint8_t ks_file_byte(unsigned pos){
     if(pos<44+p){
         unsigned q=pos-44;
         if(q<4)return (uint8_t)"CBK1"[q];
-        if(q==4)return 2;
+        if(q==4)return 3;
         if(q==5)return bp_ks.rows;
         if(q<8)return ks_le(bp_ks.newgen,q-6);
-        if(q<8u+KS_PAIR)return ks_pr.wpair[q-8];
-        unsigned r=(q-8u-KS_PAIR)/KS_ROW,o=(q-8u-KS_PAIR)%KS_ROW,k=ks_nth_row(r);
+        if(q<8u+KS_PAIR3)return ks_pr.wpair[q-8];
+        unsigned r=(q-8u-KS_PAIR3)/KS_ROW,o=(q-8u-KS_PAIR3)%KS_ROW,k=ks_nth_row(r);
         if(k>=BP_NAMES)return 0;
         if(o<2)return ks_le(ks_hash(k),o);
         return ks_snapshot_byte(k,o-2);
@@ -499,14 +513,34 @@ static int ks_rename(void){
     m[o++]='.';m[o++]='w';m[o++]='a';m[o++]='v';
     return ks_send(m,o);
 }
+static void ks_write_settings(void);
 static void ks_start_write(unsigned target){
     if(lib_playing()){ks_stop_save();return;}
     bp_ks.target=(uint8_t)target;
+    /* Read the saved Rhythm project once, for the record's project CRC
+       (v3, #1014). If it doesn't read, the knob file isn't written. */
+    ks_pr.native_ok=0;
+    bp_ks.phase=KS_NATIVE;
+    direct_begin(DR_KNOB_NATIVE);
+}
+/* The project read ended: ok with its standard CRC, or failed. */
+static void ks_native_done(int ok,uint32_t crc){
+    if(bp_ks.phase!=KS_NATIVE)return;
+    ks_pr.native_ok=(uint8_t)!!ok;ks_pr.native=crc;
+    if(!ks_same_project()){bp_store_drop_snapshot();direct_end();direct.quiet=plat_ms()+250;direct_status("Project changed - knobs not saved");return;}
+    if(lib_playing()){ks_stop_save();return;}
+    ks_write_settings();
+}
+static void ks_write_settings(void){
     /* Freeze the pairing record: the Parts archive last read or verified
        for this project (in a joined SAVE, the one just written). */
-    memset(ks_pr.wpair,0,KS_PAIR);
+    memset(ks_pr.wpair,0,KS_PAIR3);
+    if(ks_pr.native_ok){
+        ks_pr.wpair[0]=2;
+        for(unsigned i=0;i<4;i++)ks_pr.wpair[12+i]=(uint8_t)(ks_pr.native>>(8*i));
+    }
     if(ks_parts_id.valid && ks_parts_id.pack==bp_ks.pack && ks_parts_id.project==bp_ks.project){
-        ks_pr.wpair[0]=1;ks_pr.wpair[1]=ks_parts_id.slot;
+        ks_pr.wpair[0]|=1;ks_pr.wpair[1]=ks_parts_id.slot;
         ks_pr.wpair[2]=(uint8_t)ks_parts_id.gen;ks_pr.wpair[3]=(uint8_t)(ks_parts_id.gen>>8);
         for(unsigned i=0;i<4;i++){ks_pr.wpair[4+i]=(uint8_t)(ks_parts_id.size>>(8*i));ks_pr.wpair[8+i]=(uint8_t)(ks_parts_id.crc>>(8*i));}
     }
@@ -603,7 +637,7 @@ static void bp_store_reply(const uint8_t *h,unsigned n){
 /* This gate can run at a realtime edge without advancing a write. */
 static int bp_store_clock_gate(void){
     if(lib_playing())bs_join_stop_pending();
-    if((prg_owner()==PRG_KNOBS || direct.job==DR_KNOB_LIST || (direct.job==DR_KNOB_READ && bp_ks.verify) ||
+    if((prg_owner()==PRG_KNOBS || direct.job==DR_KNOB_LIST || direct.job==DR_KNOB_NATIVE || (direct.job==DR_KNOB_READ && bp_ks.verify) ||
        (direct.job==DR_IDLE && bp_ks.retry && bp_ks.verify) ||
        (direct.job==DR_KNOB_WRITE && bp_ks.phase==KS_BEGIN)) && lib_playing()){
         ks_stop_save();return 1;
@@ -641,7 +675,7 @@ static void bp_store_poll(void){
         }
         if(direct.job!=DR_KNOB_LIST){bp_store_drop_snapshot();direct_status("Knob SAVE cancelled");return;}
     }
-    if(ks_snapshot_pages() && direct.job!=DR_KNOB_LIST && direct.job!=DR_KNOB_WRITE &&
+    if(ks_snapshot_pages() && direct.job!=DR_KNOB_LIST && direct.job!=DR_KNOB_WRITE && direct.job!=DR_KNOB_NATIVE &&
        !(bp_ks.verify && (direct.job==DR_KNOB_READ || (direct.job==DR_IDLE && bp_ks.retry)))){
         bp_store_drop_snapshot();bp_ks.verify=bp_ks.retry=0;
         direct_status("Knob SAVE cancelled");cb_dirty=1;

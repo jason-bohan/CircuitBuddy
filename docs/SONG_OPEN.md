@@ -119,13 +119,16 @@ Jason found this on the bench: he interrupted a SAVE after the new Parts file wa
   - **Song opened** when they match,
   - **Song opened - knobs from an earlier save** when the knob file names other Parts. This covers an interrupted SAVE, a newest knob file that no longer reads, and a Rhythm Save that wrote Parts alone after the knobs were saved. Open never silently drops the newest notes. **Open previous version** above loads the older Parts save when the knobs belong to it.
   - **Song opened - knobs not paired** for a version 1 knob file, saved before the record existed.
+  - **Song opened - Rhythm project changed since save** when Parts and Knobs match but the Rhythm project the guide read isn't the one the SAVE recorded: the pattern was edited and saved in the same slot afterwards (Pacdot's case on #1014). Jason chose (2026-12-26) to record the project's checksum rather than always warn.
+  - **Song opened - Rhythm project not verified** for a version 2 knob file, which records no project checksum.
   - **Song opened - knobs not verified** when the project's knob file didn't read, so default knobs are playing. A project with no knob file at all still opens plainly.
   - **Song opened - knobs not checked** when no Buddy Play track is chosen, so Open loaded no knobs, but the project has a knob file. Choose the Buddy Play track and open the song again to check it.
 - A retry after an interrupted SAVE keeps the last complete revision. When the knob file loaded (or just written) names the older of the two Parts saves, Parts SAVE overwrites the newer one, which no knob file names, instead of rotating over the older. Two interrupted SAVEs in a row still leave the last complete Parts and Knobs on the card (Pacdot's case on #1014).
+- Since version 3 (what the FM-1 writes now), the record is 16 bytes: the same 12, then the standard CRC-32 of the saved Rhythm project file, which the knob SAVE reads once just before it writes (flags bit 1). If that read fails the knob file isn't written, and a joined SAVE ends as **Parts saved; knobs unverified**.
 - A knob load outside Open (PRESETS) says **Knobs from an earlier save** in place of **Saved knobs loaded** when the record names other Parts.
 - Version 1 files still read everywhere. The Song Manager's offline evidence ([`song-file-evidence.js`](../web/song-file-evidence.js)) and the FM-1's Buddy copy accept both versions.
 
-[`test_song_open_pairing.py`](../tests/linked/test_song_open_pairing.py) opens project B through the guide on the Buddy Play rig. It checks that a matching pair opens plainly, that Jason's interrupted case and a newest knob file that fails its CRC are both flagged, that a version 1 knob file is not paired, and that a copy in other slots still pairs. [`test_hub_joined_save_preflight.py`](../tests/linked/test_hub_joined_save_preflight.py) checks that a joined SAVE's knob file names the Parts file just written.
+[`test_song_open_pairing.py`](../tests/linked/test_song_open_pairing.py) opens project B through the guide on the Buddy Play rig. It checks that a matching pair opens plainly, that Jason's interrupted case and a newest knob file that fails its CRC are both flagged, that a version 1 knob file is not paired, that a copy in other slots still pairs, that a Rhythm project edited after the SAVE is flagged, and that a version 2 file can't vouch for the Rhythm project. [`test_hub_joined_save_preflight.py`](../tests/linked/test_hub_joined_save_preflight.py) checks that a joined SAVE's knob file names the Parts file just written.
 
 ## Bench
 

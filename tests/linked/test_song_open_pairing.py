@@ -27,17 +27,26 @@ from rhythm_standin import RhythmStandin
 
 PARTS_1 = part_file(2, 1)       # project B's two Parts generations: different bytes
 PARTS_2 = part_file(2, 2)
+SONG = native_project("Song", [80]*8)   # both saved Rhythm projects (setUp)
+EDITED = SONG[:-1] + bytes([SONG[-1] ^ 1])  # the same project after a Rhythm edit + Save
 
 
-def pair(parts, slot, gen):
-    """The v2 record: paired, slot, generation, then whole-file size and CRC-32."""
-    return bytes([1, slot]) + struct.pack("<HII", gen, len(parts), zlib.crc32(parts))
+def pair(parts, slot, gen, native=SONG, version=3):
+    """The record: paired (bit 0), slot, generation, whole-file size and
+    CRC-32; v3 adds the saved Rhythm project's CRC-32 (flag bit 1)."""
+    record = struct.pack("<HII", gen, len(parts), zlib.crc32(parts))
+    if version == 2:
+        return bytes([1, slot]) + record
+    return bytes([3, slot]) + record + struct.pack("<I", zlib.crc32(native))
 
 
-def knobs(cutoff, gen, version=2, parts=None, slot=0, parts_gen=0):
+def knobs(cutoff, gen, version=3, parts=None, slot=0, parts_gen=0, native=SONG):
     row = DEFAULTS.copy()
     row[0] = cutoff
-    record = pair(parts, slot, parts_gen) if parts is not None else bytes(12)
+    if parts is not None:
+        record = pair(parts, slot, parts_gen, native, version)
+    else:
+        record = None
     return knob_file([("Blunt", session_row(row))], gen=gen, version=version, pair=record)
 
 
@@ -128,6 +137,21 @@ class SongOpenPairing(bp_open.BuddyPlaySongOpen):
         self.card((10, "10_CB Parts 07-0001.wav", PARTS_1))
         self.open_b()
         self.assertEqual(self.status(), text_hash("Song opened"))
+
+    def test_rhythm_project_changed_since_save_is_flagged(self):
+        """Pacdot, #1014 8079999533: Parts and Knobs still match, but the
+        Rhythm project in the same slot was edited and saved afterwards."""
+        self.c.card.projects[6] = ("Song B", EDITED)
+        self.card((11, "11_CB Parts 07-0001.wav", PARTS_1),
+                  (3, "03_CB Knobs 07-0001.wav", knobs(91, 1, parts=PARTS_1, slot=11, parts_gen=1)))
+        self.open_b()
+        self.assertEqual(self.status(), text_hash("Song opened - Rhythm project changed since save"))
+
+    def test_version_2_knob_file_cannot_vouch_for_the_rhythm_project(self):
+        self.card((11, "11_CB Parts 07-0001.wav", PARTS_1),
+                  (3, "03_CB Knobs 07-0001.wav", knobs(91, 1, version=2, parts=PARTS_1, slot=11, parts_gen=1)))
+        self.open_b()
+        self.assertEqual(self.status(), text_hash("Song opened - Rhythm project not verified"))
 
 
 class SongOpenPairingNoRoute(SongOpenPairing):

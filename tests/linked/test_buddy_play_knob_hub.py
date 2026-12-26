@@ -23,7 +23,7 @@ except ImportError:
 FILES = [0xF0, 0, 32, 41, 1, 99, 3]
 # The first row's Cutoff byte in a knob file the FM-1 writes: version 2
 # puts a 12-byte Parts pairing record before the rows (#1014).
-CUTOFF_AT = 44 + 8 + 12 + 2
+CUTOFF_AT = 44 + 8 + 16 + 2   # v3 (what the FM-1 writes): 16-byte record, then the row's hash
 
 
 @unittest.skipIf(unicorn is None, "unicorn is not installed")
@@ -620,10 +620,10 @@ class BuddyPlayKnobHub(unittest.TestCase):
         slot,_,verified=c.card.written[-1]
         self.assertTrue(verified)
         new=c.card.samples[slot][1]
-        # Rewritten as version 2: the same rows after a 12-byte pairing record.
-        self.assertEqual(new[48], 2)
+        # Rewritten as version 3: the same rows after a 16-byte record.
+        self.assertEqual(new[48], 3)
         self.assertEqual(new[50:52],b"\x02\x00")
-        self.assertEqual(new[64:64+len(payload)-8], payload[8:])
+        self.assertEqual(new[68:68+len(payload)-8], payload[8:])
         self.assertEqual(c.fm1_value("track_pages_used"),pages)
 
     def test_knob_snapshot_released_on_unplug_and_settings_timeout(self):
@@ -678,7 +678,9 @@ class BuddyPlayKnobHub(unittest.TestCase):
         c.fm1_turn("K1",-3);c.pump(100)
         c.fm1_tap("SAVE");c.pump(7000)
         self.assertTrue(switched)
-        self.assertEqual(len(c.card.reads),reads+1)
+        # The backup read, then the saved project's read for the v3 record;
+        # the fresh settings then see the other pack and nothing is written.
+        self.assertEqual(len(c.card.reads),reads+2)
         self.assertEqual(len(c.card.writes),writes)
         self.assertEqual(c.card.samples,before)
         self.assertFalse(c.card.session)
@@ -733,7 +735,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
             replies=answer(msg)
             if msg[:8]==FILES+[64]:
                 opened+=1
-                if opened==6:  # PCM, project list/read/relist, fresh PCM, write OPEN
+                if opened==7:  # PCM, project list/read/relist, fresh PCM, saved project (v3 CRC), write OPEN
                     held.extend(replies or [])
                     return []
             return replies
@@ -762,7 +764,7 @@ class BuddyPlayKnobHub(unittest.TestCase):
                                       (0xfa, False, True)))
 
     def test_short_rhythm_pulse_retires_unopened_write(self):
-        self.guard_preflight_open(6, ((0xfa, False, True),))
+        self.guard_preflight_open(7, ((0xfa, False, True),))   # the write OPEN, after the saved-project read
 
     def test_short_rhythm_pulse_preserves_already_started_write(self):
         c = self.rig()
