@@ -141,6 +141,13 @@ def t4hold_scenario():
             + [("cc 31=124 track 4", "midi", ["0bb31f7c"]), ("after", "tick", 100)] + note())
 
 
+def fullnotes_scenario():
+    """The onset-offset check: every track's Level to 127 (CC 29 on channels 1-8), then notes8. Run it with Master Volume
+    at full (--knob 1:3=4095) to see how much of the offset is the project's gain settings."""
+    levels = [("track %d level 127" % (t + 1), "midi", ["0b%02x1d7f" % (0xb0 + t)]) for t in range(8)]
+    return [("idle", "tick", 300)] + levels + [("after", "tick", 200)] + notes8_scenario()
+
+
 def notes_scenario():
     """A short note check for after a long boot (the sample upload): note 60 on tracks 1 to 4, then track 1 at notes 48 and
     72, each held 300 ms with 300 ms between."""
@@ -276,7 +283,7 @@ def adcsweep_scenario():
 
 
 SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
-             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario, "ccnotes": ccnotes_scenario, "ccbisect": ccbisect_scenario, "cc7bisect": cc7bisect_scenario, "cc7tracks": cc7tracks_scenario, "cc7t4": cc7t4_scenario, "t4hold": t4hold_scenario, "notes2to8": notes2to8_scenario,
+             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario, "ccnotes": ccnotes_scenario, "ccbisect": ccbisect_scenario, "cc7bisect": cc7bisect_scenario, "cc7tracks": cc7tracks_scenario, "cc7t4": cc7t4_scenario, "t4hold": t4hold_scenario, "fullnotes": fullnotes_scenario, "notes2to8": notes2to8_scenario,
              "adcsweep": adcsweep_scenario}
 PANEL_SCENARIOS = ("panelsweep", "adcsweep")
 
