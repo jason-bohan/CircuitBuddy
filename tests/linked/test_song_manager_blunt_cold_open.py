@@ -87,7 +87,7 @@ class WholeBlunt(bp_open.BuddyPlaySongOpen):
         c.card.samples[11] = ("11_CB Parts 07-0001.wav", self.parts)
         c.card.samples[12] = (
             "12_CB Knobs 07-0001.wav",
-            knobs(91, 1, parts=self.parts, slot=11, parts_gen=1),
+            knobs(91, 1, parts=self.parts, slot=11, parts_gen=1, native=self.native_b),   # v3: this song's saved project
         )
         c.card.samples[2] = ("02_CB Knobs 06-0001.wav", knobs(38, 1))
         c.rhythm.apply_project(5)
