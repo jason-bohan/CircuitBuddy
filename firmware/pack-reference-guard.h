@@ -41,6 +41,22 @@ static int prg_start(unsigned owner,unsigned pack){
     else direct_status("Checking pack sample references");
     return 1;
 }
+/* A joined SAVE's second writer: no payload rescan. Seed the refs and the
+   project directory the first writer sealed, and require a strict relist
+   of that directory to match before allocation (#1014). */
+static int prg_start_relist(unsigned owner,unsigned pack,const uint8_t *refs,
+                            const uint8_t *projects,const uint8_t *dir_crc,unsigned total){
+    if(prg() || (prg_page=hp_lease())==HP_NONE)return 0;
+    struct pack_ref_guard *g=prg();
+    memset(g,0,sizeof *g);g->scratch=HP_NONE;g->expected=255;
+    g->owner=(uint8_t)owner;g->pack=(uint8_t)pack;
+    memcpy(g->refs,refs,16);memcpy(g->projects,projects,8);memcpy(g->dir_crc,dir_crc,4);
+    memset(g->again_crc,255,4);
+    g->total=g->checked=(uint8_t)total;
+    prg_wait(g,PRG_RELIST);
+    direct_status("Checking saved project list");
+    return 1;
+}
 static int prg_has(const uint8_t *map,unsigned slot){return !!(map[slot/8]&(1u<<(slot%8)));}
 static void prg_next(struct pack_ref_guard *g){
     while(g->project<64 && !prg_has(g->projects,g->project))g->project++;

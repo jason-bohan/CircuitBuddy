@@ -14,7 +14,9 @@ Now:
 - If there are enough, Parts takes the first safe slot. The scan's result is kept only for this SAVE, tied to its pack and project.
 - Knobs then reads the applied settings again and lists the PCM folder again. It picks a slot that is neither listed nor referenced in that scan, so it skips a file that appeared after Parts was written. It does not scan the projects a second time.
 - The kept result is dropped as soon as the joined SAVE ends in any way (done, partial, failed, refused, stopped, exit). It is never reused by a later SAVE.
-- When only one writer needs a new slot, that writer runs the one scan as before.
+- Both writers' needs come from the Parts writer's own fresh listing, which counts the knob file's listed generations too, not an older knob listing. If Parts already has two generations and will overwrite its older one, but the knob file needs a new slot, the scan still runs before Parts writes anything. With no safe slot for Knobs, nothing is written: **No unreferenced slot for knobs: nothing saved**.
+- Before Knobs allocates, it relists the saved-project directory and requires the same project slots, names and directory CRC the scan sealed. It doesn't read the project files again. A new or renamed project stops the knob write.
+- When only Knobs needs a new slot, and Parts doesn't, Parts runs the one scan for both.
 
 ## What it doesn't do
 
@@ -32,6 +34,9 @@ Now:
 | Only the referenced slot free | Parts refuses (the #1162 guard); nothing written |
 | Two safe slots | Parts and Knobs land in them; each saved project read once; every leased page returned |
 | Second joined SAVE | Generation 2 of each goes into new safe slots; generation 1 of each kept; still one scan |
+| A new native project pointing at Knobs' slot appears after Parts | Directory relist differs; Knobs not written (Pacdot's case) |
+| Parts rotates, Knobs needs a slot, card full | Nothing written, **No unreferenced slot for knobs** (Pacdot's case) |
+| Parts rotates, one safe slot for Knobs | Parts rotates into its own older slot, Knobs takes the safe slot, one scan |
 | A file appears in the reserved slot after Parts | Knobs doesn't overwrite it; no "saved" line |
 | Project change after Parts | Knobs not written; **Parts saved; knobs …** |
 | Power lost during the knob stream | Parts committed; nothing half-written listed |

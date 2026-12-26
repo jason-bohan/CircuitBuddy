@@ -207,6 +207,56 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         self.assertEqual(sorted(self.project_reads(c, reads)), [(3, 7, 5), (3, 7, 9)],
                          "one complete scan for both new slots")
 
+    def test_new_native_project_before_knobs_refuses(self):
+        """Pacdot, #1014: a new native project that points at slot 101
+        appears after Parts. The project directory changed, so Knobs must
+        not take 101; Parts stays saved and nothing says both saved."""
+        c = self.joined_rig()
+        self.fill(c, (100, 101))
+        done = self.hold_after_parts(c, lambda: c.card.projects.__setitem__(
+            10, ("New native project", project("New native project", [101] * 8))))
+        log = self.save(c)
+        self.assertTrue(done)
+        self.assertEqual([s for s, _, _ in c.card.written], [100], log)
+        self.assertFalse(101 in c.card.samples, log)
+        self.assertNotIn("Buddy parts + knobs saved", log)
+        self.assertFalse(c.card.session)
+
+    def test_asymmetric_capacity_refuses_before_parts_rotation(self):
+        """Pacdot, #1014: Parts has two generations (it rotates, no new
+        slot) but Knobs has one and the card is full. Refuse before Parts
+        overwrites anything."""
+        c = self.joined_rig()
+        self.fill(c, (100, 101, 102, 103))
+        self.save(c)
+        self.reopen_detail(c)
+        self.save(c)
+        self.assertEqual([s for s, _, _ in c.card.written], [100, 101, 102, 103])
+        c.card.samples[103] = ("103_Other.wav", wav([0] * 32, 48000))
+        self.reopen_detail(c)
+        before, start = dict(c.card.samples), len(c.card.written)
+        log = self.save(c)
+        self.assertEqual(c.card.written[start:], [], log)
+        self.assertTrue(c.card.samples == before, log)
+        self.assertIn("No unreferenced slot for knobs: nothing saved", log)
+        self.assertFalse(c.card.session)
+
+    def test_parts_rotation_with_room_for_knobs_saves_both(self):
+        """Same as above with a safe slot left for Knobs: one scan, Parts
+        rotates into its older slot, Knobs takes the safe slot."""
+        c = self.joined_rig()
+        self.fill(c, (100, 101, 102, 103, 104))
+        self.save(c)
+        self.reopen_detail(c)
+        self.save(c)
+        c.card.samples[103] = ("103_Other.wav", wav([0] * 32, 48000))
+        self.reopen_detail(c)
+        start, reads = len(c.card.written), len(c.card.reads)
+        log = self.save(c)
+        self.assertEqual(log[-1], "Buddy parts + knobs saved", log)
+        self.assertEqual([s for s, _, _ in c.card.written[start:]], [100, 104], log)
+        self.assertEqual(sorted(self.project_reads(c, reads)), [(3, 7, 5), (3, 7, 9)], "one scan")
+
     # -- negatives between the writers -----------------------------------------
 
     def hold_after_parts(self, c, act):
