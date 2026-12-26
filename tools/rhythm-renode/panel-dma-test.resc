@@ -25,11 +25,14 @@ bus.WriteDoubleWord(dma0+0x18, 0x40012308)
 bus.WriteDoubleWord(dma0+0x1c, p0)
 bus.WriteDoubleWord(dma0+0x20, p1)
 bus.WriteDoubleWord(dma0+0x10, 0x42c11)
+# ADC1 rank 0 samples VREFINT; ADC3 ranks 0-3 are the velocity pads, at rest 0. Pad 24 (rank 0) held reads only in
+# its own scan (the first of the eight-scan block), so the second scan reads pad 25 at rest.
+adc.SetPad(24, 4095)
 adc.OnGPIO(0,False)
 assert int(adc.Scans) == 0
 for i, address in enumerate((p0, p1)):
     adc.OnGPIO(0,True)
-    assert [bus.ReadWord(address+2*j) for j in range(-1,4)] == [0xabcd,2048,512,128,0xabcd]
+    assert [bus.ReadWord(address+2*j) for j in range(-1,4)] == [0xabcd,1502,512,255 if i == 0 else 0,0xabcd]
     assert int(dma.Blocks) == i+1 and int(adc.Scans) == i+1
     assert bool(bus.ReadDoubleWord(dma0+0x10) & (1<<19)) == (i == 0)
     assert bus.ReadDoubleWord(dma0+0x14) == 3
@@ -44,6 +47,6 @@ observer = self.Machine["sysbus.spi2.spi2Idle"]
 replies = [observer.Transmit(byte) for byte in (0x80,0x80,0x2b,0x40,0,1,0x80,0x80,0x2b,0x40,0,0)]
 assert replies == [0,0,0,0,0,0,0,0,0,0,0,1]
 assert int(observer.BytesTransferred) == 12 and int(observer.StatusQueryMatches) == 1
-print("PASS: triple ADC samples, gated edges, two DMA banks, guards and IRQ flags")
+print("PASS: triple ADC samples, a pad in its own scan, gated edges, two DMA banks, guards and IRQ flags")
 """
 quit

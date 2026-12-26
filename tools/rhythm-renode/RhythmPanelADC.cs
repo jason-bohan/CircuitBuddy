@@ -80,7 +80,19 @@ namespace Antmicro.Renode.Peripherals.Analog
                     // level); pack to the guest's resolution and alignment.
                     int bits = 12 - 2 * (int)((registers[baseIndex + 1] >> 24) & 3);
                     int key = unit * 16 + rank;
-                    uint result = levels[key] >= 0 ? (uint)levels[key] >> (12 - bits) : 1u << (bits - 1);
+                    int inputLevel = levels[key];
+                    // The 32 velocity pads: ADC3 (unit 2) ranks 0-3, eight pads each, one per scan of the eight-scan
+                    // DMA block (the pad scanner reads pad 8g+k from scan k, rank 3-g, of that block); a held pad
+                    // reads its level only in its own scan.
+                    if(unit == 2 && rank < 4)
+                    {
+                        int pad = (3 - rank) * 8 + (int)((Scans + (ulong)PadScanOffset) % 8);
+                        if(padLevels[pad] >= 0)
+                        {
+                            inputLevel = padLevels[pad];
+                        }
+                    }
+                    uint result = inputLevel >= 0 ? (uint)inputLevel >> (12 - bits) : 1u << (bits - 1);
                     if((registers[baseIndex + 2] & (1u << 11)) != 0) result <<= 16 - bits;
                     registers[baseIndex + 0x4c / 4] = result;
                     registers[baseIndex] |= 2;
@@ -103,7 +115,20 @@ namespace Antmicro.Renode.Peripherals.Analog
             levels[unit * 16 + rank] = level;
         }
 
-        // Back to the power-on panel: every input at midscale, except ADC1's four ranks, which sample VREFINT (the
+        // Hold one velocity pad (0-31) at a 12-bit level in its own scan; -1 releases it.
+        public void SetPad(int pad, int level)
+        {
+            if(pad < 0 || pad > 31 || level < -1 || level > 4095)
+            {
+                throw new ArgumentException("Expected pad 0-31 and a level of -1 or 0-4095.");
+            }
+            padLevels[pad] = level;
+        }
+
+        // Which scan of the eight-scan block the first scan after reset is (if the guest's DMA block starts elsewhere).
+        public int PadScanOffset { get; set; }
+
+        // Back to the power-on panel: every input at midscale, except the pads (ADC3 ranks 0-3) at 0, ADC1's four ranks, which sample VREFINT (the
         // firmware divides each knob reading by them, 0x0802BEF4), and Master Volume (ADC2 rank 3) at about 192/255.
         public void ClearLevels()
         {
@@ -116,6 +141,14 @@ namespace Antmicro.Renode.Peripherals.Analog
                 levels[rank] = RhythmFactoryCal.VrefintCal;
             }
             levels[16 + MasterVolumeRank] = DefaultMasterVolume;
+            for(int rank = 0; rank < 4; rank++)
+            {
+                levels[32 + rank] = 0;   // the velocity pads at rest (ADC3 ranks 0-3); at midscale they read as held
+            }
+            for(int i = 0; i < padLevels.Length; i++)
+            {
+                padLevels[i] = -1;
+            }
         }
 
         public const int MasterVolumeRank = 3;
@@ -135,6 +168,7 @@ namespace Antmicro.Renode.Peripherals.Analog
         }
         private readonly uint[] registers = new uint[0x400 / 4];
         private readonly int[] levels = new int[48];
+        private readonly int[] padLevels = new int[32];
     }
 }
 

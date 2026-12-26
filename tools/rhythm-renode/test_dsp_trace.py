@@ -261,7 +261,7 @@ class SessionTest(unittest.TestCase):
         for name, make in s.SCENARIOS.items():
             steps = make()
             self.assertTrue(steps, name)
-            kinds = ("tick", "midi", "panel", "adc", "pad") if name in s.PANEL_SCENARIOS else ("tick", "midi", "pad")
+            kinds = ("tick", "midi", "panel", "adc", "pad", "padadc") if name in s.PANEL_SCENARIOS else ("tick", "midi", "pad", "padadc")
             self.assertTrue(all(kind in kinds for _, kind, _ in steps), name)
         import dsp_trace as t
         self.assertEqual(set(t.PANEL_SCENARIOS), set(s.PANEL_SCENARIOS))
