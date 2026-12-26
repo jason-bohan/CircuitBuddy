@@ -2609,6 +2609,11 @@ class BridgeSongSearchTest(unittest.TestCase):
             out.push(chunk.reduce((m,b,j)=>m|((b>>7)<<j),0),...chunk.map(b=>b&127));}return out;};
           const native=new Uint8Array(169092),nv=new DataView(native.buffer);
           native.set(name("RUSE"));nv.setUint32(4,native.length,true);nv.setUint32(8,1,true);
+          // Shared base PCM 0, a stale rest, and two active Sample Flips in the last pattern.
+          native[0x2e4+5]=33;
+          const last=0x2e4+7*0x5140+7*0xa28+31*8;
+          native[last+2]=1;native[last+5]=127;
+          native[last-8+2]=2;native[last-8+5]=6;
           const title=new Uint8Array(4932),tv=new DataView(title.buffer),label=name("Midnight");
           title.set(name("RIFF"));tv.setUint32(4,title.length-8,true);title.set(name("WAVEfmt "),8);
           tv.setUint32(16,16,true);title.set([1,0,1,0,128,187,0,0,0,119,1,0,2,0,16,0],20);
@@ -2616,7 +2621,10 @@ class BridgeSongSearchTest(unittest.TestCase):
           title.set([1,3,0,label.length],48);tv.setUint32(52,crc32(native),true);title.set(label,56);
           tv.setUint32(120,crc32(title.subarray(44,120)),true);
           title.set(name("data"),124);tv.setUint32(128,4800,true);
-          const fixture=window.songRig={wire:[],emit,hold:false,release:null,
+          const wav=new Uint8Array(46);
+          wav.set(title.subarray(0,36));wav[4]=38;wav[5]=0;
+          wav.set(name("data"),36);wav[40]=2;
+          const fixture=window.songRig={wire:[],emit,hold:false,release:null,native,
             connect(ready){ro.state=ready?"connected":"disconnected";access.dispatchEvent(new Event("statechange"));}};
           fo.send=()=>{};
           ro.send=data=>{
@@ -2629,13 +2637,19 @@ class BridgeSongSearchTest(unittest.TestCase):
                 if(data[8]===2){reply(11,2,2);reply(12,2,3,...name("Rings"));reply(12,2,7,...name("Tape"));}
                 else if(data[8]===3){const p=data[9];reply(11,3,p,1,0);
                   reply(12,3,p,p===3?0:63,...name("Same title"));}
-                else{const p=data[9];reply(11,5,p,p===3?1:0,0);
-                  if(p===3)reply(12,5,p,8,...name("08_CB Title 01-0001.wav"));}
+                else{const p=data[9];reply(11,5,p,p===3?(fixture.fixed?4:3):0,0);
+                  if(p===3){
+                    reply(12,5,p,8,...name("08_CB Title 01-0001.wav"));
+                    reply(12,5,p,0,...name("00_Kick.wav"));
+                    reply(12,5,p,6,...name("06_Hat.wav"));
+                    if(fixture.fixed)reply(12,5,p,127,...name("127_Clap.wav"));
+                  }}
               };
               if(data[8]===3&&fixture.hold){fixture.hold=false;fixture.release=send;}else send();
             }
             if(data[7]===1){
-              const f=data.slice(16,19),bytes=f[0]===5?title:native;
+              const f=data.slice(16,19);
+              const bytes=f[0]===3?native:f[2]===8||(f[2]===6&&!fixture.fixed)?title:wav;
               reply(1,...nib(0),...f,1,...nib(bytes.length));
               let count=1;
               for(let i=0;i<bytes.length;i+=7168)reply(2,...nib(count++),...f,...pack7(bytes.subarray(i,i+7168)));
@@ -2719,6 +2733,37 @@ class BridgeSongSearchTest(unittest.TestCase):
                     rows.first.click()
                     expect(page.locator("#bridgeSongGuide")).to_contain_text("Buddy title matched")
                     expect(page.locator("#bridgeSongGuide")).to_contain_text("not verified or loaded")
+                    check = page.get_by_role("button", name="Check samples")
+                    samples = page.locator("#bridgeSongSamples")
+                    page.evaluate("songRig.wire.length=0")
+                    check.click()
+                    expect(samples).to_contain_text("PCM 6 invalid audio · PCM 127 missing")
+                    expect(samples).to_contain_text("restore the pack from backup")
+                    self.assertEqual(
+                        page.evaluate("songRig.wire.filter(d=>d[6]===3&&d[7]===1).map(d=>d.slice(16,19))"),
+                        [[3,3,0], [5,3,8], [5,3,0], [5,3,6], [3,3,0]],
+                    )
+                    page.evaluate("songRig.fixed=true")
+                    check.click()
+                    expect(samples).to_contain_text("Checked 3 distinct sample slots")
+                    # Replace the project behind an unchanged directory name and title.
+                    page.evaluate("songRig.native[100]^=1")
+                    check.click()
+                    expect(status).to_contain_text("Song or directory changed")
+                    expect(samples).to_be_empty()
+                    expect(rows).to_have_count(0)
+                    page.evaluate("songRig.native[100]^=1")
+                    scan.click()
+                    expect(rows).to_have_count(2)
+                    rows.first.click()
+                    page.evaluate("songRig.hold=true")
+                    check.click()
+                    page.wait_for_function("Boolean(songRig.release)")
+                    page.evaluate("songRig.emit(207,6); songRig.release(); songRig.release=null")
+                    expect(rows).to_have_count(0)
+                    expect(check).to_be_hidden()
+                    expect(samples).to_be_empty()
+                    expect(status).to_contain_text("project changed")
                     self.assertTrue(page.evaluate("songRig.wire.filter(d=>d[6]===3).every(d=>[1,11,64,65].includes(d[7]))"))
                     page.evaluate("songRig.connect(false)")
                     expect(page.locator("#bridgeSongPanel")).to_be_hidden()

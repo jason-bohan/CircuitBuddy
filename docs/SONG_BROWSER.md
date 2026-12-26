@@ -25,6 +25,25 @@ The 240×240 Songs screen should display the exact row labels and revision warni
 
 The tests build actual SM2 validated synthetic file records for two same-name songs on hub/bridge routes, verify location labels, Unicode filter, partial/legacy/ambiguous rows, older version warning and file details, detached data, stale scan/row/attempt IDs and refresh. They exercise the actual SM6 one-shot manual handoff A → B → A and refuse queued/running/wrong-card/unsaved-edit contexts. No actual card access or native load is exercised.
 
+## Check a song’s samples on the laptop bridge
+
+Connect the USB Bridge, press **Stop** on the Rhythm and open **Find native
+Rhythm project names**. Optionally enable **Include verified Buddy titles**
+before **Scan saved titles**. Pick the matching pack and project, then use
+**Check samples** before manually selecting that project on the Rhythm.
+
+The bridge reads the saved project and checks each distinct base sample
+and active Sample Flip across all stored patterns. It lists missing or
+invalid PCM slots by their raw zero-based IDs. Check those assignments or
+restore the pack from backup and scan again. **Cancel scan** stops the
+check. A project change, playback or disconnect discards the result.
+
+A pass confirms readable audio WAVs with successful transfer checksums.
+The bridge rechecks the saved project and directories and validates a
+selected Buddy title against the project. It cannot detect every same-name
+sample substitution or establish which audio belonged to a previous save.
+It leaves the card untouched and does not load the project or Buddy files.
+
 ## Standalone native project discovery (legacy, read-only)
 
 With Circuit Rhythm connected to the FM-1 in USB Host mode, send/observe
