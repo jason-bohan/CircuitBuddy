@@ -191,6 +191,17 @@ def pads_scenario():
     return steps
 
 
+def padlive_scenario():
+    """A struck pad against the same track's MIDI note: pad 16 at velocity 255, then track 1 note 60 at MIDI velocity
+    127, then pad 16 at 128 and the note at 64 (the pad's MIDI velocity is half its own), each held 300 ms."""
+    steps = [("idle", "tick", 300)]
+    for value in (255, 128):
+        steps += [("pad 16=%d" % value, "pad", ([[16, value]], 300)), ("after", "tick", 900),
+                  ("note on track 1 note 60 vel %d" % (value // 2), "midi", ["09903c%02x" % (value // 2)]), ("hold", "tick", 300),
+                  ("note off track 1", "midi", ["08803c00"]), ("after", "tick", 900)]
+    return steps
+
+
 def padviews_scenario():
     """Which view plays the pads: each view button found by panelsweep pressed, then pads 0, 16 and 24 at full velocity."""
     steps = [("idle", "tick", 300)]
@@ -336,7 +347,7 @@ def adcsweep_scenario():
 
 
 SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
-             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario, "ccnotes": ccnotes_scenario, "ccbisect": ccbisect_scenario, "cc7bisect": cc7bisect_scenario, "cc7tracks": cc7tracks_scenario, "cc7t4": cc7t4_scenario, "t4hold": t4hold_scenario, "lvl7": lvl7_scenario, "pitch2": pitch2_scenario, "pads": pads_scenario, "padviews": padviews_scenario, "pan7": pan7_scenario, "fullnotes": fullnotes_scenario, "notes2to8": notes2to8_scenario,
+             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario, "ccnotes": ccnotes_scenario, "ccbisect": ccbisect_scenario, "cc7bisect": cc7bisect_scenario, "cc7tracks": cc7tracks_scenario, "cc7t4": cc7t4_scenario, "t4hold": t4hold_scenario, "lvl7": lvl7_scenario, "pitch2": pitch2_scenario, "pads": pads_scenario, "padlive": padlive_scenario, "padviews": padviews_scenario, "pan7": pan7_scenario, "fullnotes": fullnotes_scenario, "notes2to8": notes2to8_scenario,
              "adcsweep": adcsweep_scenario}
 PANEL_SCENARIOS = ("panelsweep", "adcsweep", "padviews")
 
