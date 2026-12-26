@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The suites take about 70 runner-minutes in all, so they run as twelve parts side by side:
+  # Each of twelve jobs runs two isolated workers, K and K+12 of 24.
   # tools/check_all.py --shard K/12 splits them by measured time (tools/check_times.json; refresh
   # it with tools/update_check_times.py RUN_ID when parts drift apart), and splits a suite longer
   # than 150 s into pieces. tests/store/test_check_all_shards.py checks every test runs once.
@@ -45,7 +45,7 @@ jobs:
       - name: Python packages
         run: python -m pip install --upgrade pip Pillow unicorn
       - name: All suites (this part)
-        run: python tools/check_all.py --shard ${{ matrix.part }}/12
+        run: python tools/check_all.py --shard ${{ matrix.part }}/12 --pair
 
   # Three parts side by side: the simulator pages, then the Rhythm audio tests in two halves
   # (alternate files of tests/browser/test_rhythm_*_audio.py), about 3-4 minutes each.

@@ -3,18 +3,21 @@
 import json
 import sys
 import unittest
+import tempfile
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import check_all  # noqa: E402
+import update_check_times  # noqa: E402
 
 
 class Shards(unittest.TestCase):
     def test_parts_cover_every_suite_once(self):
         every = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").rglob("test_*.py"))
         self.assertIsNone(check_all.shard_tests(1, 1))
-        for shards in (2, 5, 12):
+        for shards in (2, 5, 12, 24):
             parts = [check_all.shard_tests(k, shards) for k in range(1, shards + 1)]
             items = sorted(t for part in parts for t in part)
             self.assertEqual(len(items), len(set(items)), shards)
@@ -49,6 +52,30 @@ class Shards(unittest.TestCase):
         for name, seconds in table.items():
             self.assertRegex(name, r"^tests/.+/test_[^/]+\.py$")
             self.assertGreater(seconds, 0, name)
+
+    def test_paired_workers_are_isolated_and_both_failures_propagate(self):
+        for failed in ("", "2/24", "14/24"):
+            with tempfile.TemporaryDirectory() as tmp, patch.object(check_all, "ROOT", Path(tmp)):
+                script = Path(tmp) / "tools/check_all.py"
+                script.parent.mkdir()
+                script.write_text(f"""import sys
+from pathlib import Path
+part = sys.argv[-1]
+assert part in ("2/24", "14/24")
+with open("built", "x") as out:
+    out.write(part)
+sys.exit(int(part == {failed!r}))
+""")
+                self.assertEqual(check_all.run_pair(2, 12), int(bool(failed)))
+                self.assertEqual((Path(tmp) / "built").read_text(), "2/24")
+
+    def test_interleaved_and_legacy_timings(self):
+        log = """2026-01-01T01:00:00.000Z [1/24] === tests/a.py::1/2
+2026-01-01T01:00:02.000Z [13/24] === tests/a.py::2/2
+2026-01-01T01:00:05.000Z [1/24] === summary
+2026-01-01T01:00:10.000Z [13/24] === summary"""
+        self.assertEqual(update_check_times.suite_times(log), {"tests/a.py": 13})
+        self.assertEqual(update_check_times.suite_times(log.replace("[1/24] ", "")), {"tests/a.py": 13})
 
     def test_ci_runs_every_part(self):
         # The workflow's matrix must list parts 1..N for the N it passes to --shard.

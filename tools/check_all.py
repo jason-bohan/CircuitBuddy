@@ -3,6 +3,7 @@
     python tools/check_all.py            # everything
     python tools/check_all.py --quick    # skip the native simulator build and its suites
     python tools/check_all.py --shard 2/4   # one of 4 parts, as CI runs them side by side
+    python tools/check_all.py --shard 2/12 --pair   # run parts 2 and 14 of 24 concurrently
 
 On Linux (or inside WSL) it runs everything locally. On Windows the Node suites run
 locally, and the C and Python suites, which need a C compiler and the Linux host
@@ -123,6 +124,28 @@ def shard_tests(shard=None, shards=None):
     return sorted(parts[shard - 1])
 
 
+def run_pair(shard, shards):
+    """Two virtual shards per runner. Isolate host builds and suite scratch files."""
+    from concurrent.futures import ThreadPoolExecutor
+    from tempfile import TemporaryDirectory
+
+    def worker(root, part):
+        label = f"{part}/{2 * shards}"
+        cmd = [sys.executable, "-u", "tools/check_all.py", "--shard", label]
+        with subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors="replace") as proc:
+            for line in proc.stdout:
+                print(f"[{label}] {line}", end="", flush=True)
+        return proc.returncode
+
+    with TemporaryDirectory() as folder:
+        copy = shutil.copytree(ROOT, Path(folder) / "repo", symlinks=True,
+                               ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv"))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(worker, (ROOT, copy), (shard, shard + shards)))
+        return int(any(results))
+
+
 def piece_ids(path, k, m):
     """The test ids of piece k of m of the suite at `path` (every m-th id, sorted)."""
     import unittest
@@ -187,6 +210,10 @@ def docs_links():
 
 
 if __name__ == "__main__":
+    if "--pair" in sys.argv:
+        if "--shard" not in sys.argv or QUICK or "--piece" in sys.argv:
+            sys.exit("--pair requires a full --shard K/N run")
+        sys.exit(run_pair(SHARD, SHARDS))
     if "--piece" in sys.argv:
         at = sys.argv.index("--piece")
         sys.exit(run_piece(sys.argv[at + 1], sys.argv[at + 2]))
