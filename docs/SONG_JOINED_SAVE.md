@@ -18,6 +18,26 @@ Now:
 - Before Knobs allocates, it relists the saved-project directory and requires the same project slots, names and directory CRC the scan sealed. It doesn't read the project files again. A new or renamed project stops the knob write.
 - When only Knobs needs a new slot, and Parts doesn't, Parts runs the one scan for both.
 
+## Keeping a joined revision during a standalone Parts SAVE
+
+Suppose a joined SAVE finished revision A, then stopped after writing
+Parts B. A cold start can load the newer notes from B without ever opening
+Buddy Play. Saving those edits from a track or roll must preserve the
+Parts A file that still belongs to Knobs A.
+
+When both Parts slots are occupied, standalone SAVE checks this project's
+Knobs files directly on the card. It looks at the newest one first and
+checks the other if the newest has no pairing record. The slot in a
+pairing record is a hint. A copy can move, so SAVE verifies the paired
+Parts file against its recorded size and CRC-32 before writing the other
+slot. If the Knobs check fails or the paired Parts can't be verified,
+SAVE leaves both slots alone and keeps the current edits in RAM.
+With no pairing record, SAVE keeps the newest readable Parts as before.
+
+[Cold retry tests](../tests/linked/test_song_parts_retention.py) cover
+interrupted SAVE, copied files, unpaired and legacy Knobs, corrupt reads,
+duplicate preset hashes and missing matching Parts on a synthetic card.
+
 ## What it doesn't do
 
 - It proves only the references seen during the scan. If the Rhythm rewrites a native project in place between the scan and the knob write without changing the project list, slot inventory, applied project or clock, the FM-1 can't see it. Every change it *can* observe (project, pack, Start/Stop, a new file in the slot, unplug) still stops the knob write, leaving **Parts saved; knobs not saved** with the previous generations in place.
