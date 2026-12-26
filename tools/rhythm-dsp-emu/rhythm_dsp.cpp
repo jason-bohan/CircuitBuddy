@@ -440,6 +440,7 @@ int main(int argc, char** argv)
 	std::string snapOutPath; double snapMs = 5, snapFromUs = 0, snapToUs = 1e18;
 	long c1AtPc = -1;               // --c1-at PC: from --watch-from-us on, log core 1's r0 and the words around it each time it reaches PC
 	std::string disasmCore1Path;     // --disasm-core1 FILE: core 1's internal P memory at the end of the run, disassembled (keep local)
+	std::string disasmEndPath;       // --disasm-end FILE: core 0's internal P memory at the end of the run, disassembled (keep local)
 	std::string disasmPath;          // --disasm FILE: P memory as loaded, disassembled, then exit (Novation's program: keep the file local)
 	std::string readyMode = "pc9";    // --serve: the ready pin the main chip waits on before a transfer: pc9 (port C pin 9, which
 	                                 // core 0 raises on a mode word and drops once it has switched the SHI) or mode (the older guess)
@@ -493,6 +494,7 @@ int main(int argc, char** argv)
 		else if(a == "--dump") dumpSpecs.push_back(next());
 		else if(a == "--disasm") disasmPath = next();
 		else if(a == "--disasm-core1") disasmCore1Path = next();
+		else if(a == "--disasm-end") disasmEndPath = next();
 		else if(a == "--snap") snapSpecs.push_back(next());
 		else if(a == "--snap-out") snapOutPath = next();
 		else if(a == "--snap-ms") snapMs = std::stod(next());
@@ -2243,6 +2245,19 @@ int main(int argc, char** argv)
 					d << hex6(pc) << " " << text << "\n";
 					pc += len ? len : 1;
 				}
+			}
+		}
+		if(!disasmEndPath.empty())
+		{
+			std::ofstream d(disasmEndPath);
+			Opcodes opcodes;
+			Disassembler disasm(opcodes);
+			for(TWord pc = 0; pc < 0x8000; )
+			{
+				std::string text;
+				const auto len = disasm.disassemble(text, memory.get(MemArea_P, pc), memory.get(MemArea_P, pc + 1), 0, 0, pc);
+				d << hex6(pc) << " " << text << "\n";
+				pc += len ? len : 1;
 			}
 		}
 		o << "RUN instructions " << dsp.getInstructionCounter() << " steps " << steps << (useJit ? " jit" : " interpreter") << " pc " << hex6(dsp.getPC().toWord()) << " shi_enabled " << shi.isEnabled()
