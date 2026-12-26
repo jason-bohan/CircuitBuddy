@@ -182,6 +182,25 @@ def pitch2_scenario():
             + note(2) + pitch(2, 64) + note(2) + pitch(2, 124))
 
 
+def pads_scenario():
+    """The velocity pads, pressed through the pad pressure event: pads 0, 8, 16 and 24 at full pressure, then pad 0 at
+    pressure 64, each held 300 ms."""
+    steps = [("idle", "tick", 300)]
+    for pad, value in ((0, 255), (8, 255), (16, 255), (24, 255), (0, 64)):
+        steps += [("pad %d=%d" % (pad, value), "pad", ([[pad, value]], 300)), ("after", "tick", 400)]
+    return steps
+
+
+def padviews_scenario():
+    """Which view plays the pads: each view button found by panelsweep pressed, then pads 0, 16 and 24 at full pressure."""
+    steps = [("idle", "tick", 300)]
+    for position, bit in ((0, 0), (0, 2), (0, 3), (0, 4), (7, 2), (7, 3), (7, 4), (14, 4)):
+        steps += [("panel %d:%d" % (position, bit), "panel", ([[position, bit]], 150)), ("after", "tick", 250)]
+        for pad in (0, 16, 24):
+            steps += [("pad %d=255" % pad, "pad", ([[pad, 255]], 200)), ("after", "tick", 200)]
+    return steps
+
+
 def notes_scenario():
     """A short note check for after a long boot (the sample upload): note 60 on tracks 1 to 4, then track 1 at notes 48 and
     72, each held 300 ms with 300 ms between."""
@@ -317,16 +336,32 @@ def adcsweep_scenario():
 
 
 SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
-             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario, "ccnotes": ccnotes_scenario, "ccbisect": ccbisect_scenario, "cc7bisect": cc7bisect_scenario, "cc7tracks": cc7tracks_scenario, "cc7t4": cc7t4_scenario, "t4hold": t4hold_scenario, "lvl7": lvl7_scenario, "pitch2": pitch2_scenario, "pan7": pan7_scenario, "fullnotes": fullnotes_scenario, "notes2to8": notes2to8_scenario,
+             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario, "ccnotes": ccnotes_scenario, "ccbisect": ccbisect_scenario, "cc7bisect": cc7bisect_scenario, "cc7tracks": cc7tracks_scenario, "cc7t4": cc7t4_scenario, "t4hold": t4hold_scenario, "lvl7": lvl7_scenario, "pitch2": pitch2_scenario, "pads": pads_scenario, "padviews": padviews_scenario, "pan7": pan7_scenario, "fullnotes": fullnotes_scenario, "notes2to8": notes2to8_scenario,
              "adcsweep": adcsweep_scenario}
-PANEL_SCENARIOS = ("panelsweep", "adcsweep")
+PANEL_SCENARIOS = ("panelsweep", "adcsweep", "padviews")
 
 
 POT_THUNK = 0x080295DD    # stock 7474: the pot entry of the panel event thunks (button +0, pot +12, pressure +24, encoder +36)
 POT_CTX = 0x2004EA40      # the context the panel events pass (seen at the pressure thunk)
 
 
-def inject_pot(machine, server, which, value, budget_ms=200):
+# The 32 velocity pads. On the panel they are sensed on ADC unit 2, rank 4 (held high there, every pad reports full
+# pressure), through a selector that is not modelled yet, so a pad is pressed one layer up: the firmware's panel event
+# thunk for pad pressure (the button, pot, pressure and encoder thunks are 12 bytes apart from 0x080295D0) is called
+# with the pad (0-31), the pressure (1-255, 0 releases) and the panel context, as the pad scanner (0x0802B872) does.
+# In the views tried so far (`padviews`) this reaches the event layer but plays no note, and neither does the ADC
+# path: what turns a pad into a note is not found yet.
+PAD_THUNK = 0x080295E9
+
+
+def inject_pad(machine, server, pad, value, budget_ms=200):
+    if not 0 <= int(pad) <= 31 or not 0 <= int(value) <= 255:
+        raise ValueError("pad 0-31 and pressure 0-255 expected")
+    r = _inject_panel_event(machine, server, PAD_THUNK, int(pad), int(value), budget_ms)
+    return {"pad": int(pad), "value": int(value), "returned_ms": r["returned_ms"]}
+
+
+def _inject_panel_event(machine, server, thunk, which, value, budget_ms=200):
     from Antmicro.Renode.Peripherals.CPU import RegisterValue
     rv = lambda v: RegisterValue.Create(v & 0xFFFFFFFF, 32)
     cpu = machine["sysbus.cpu"]
@@ -344,13 +379,17 @@ def inject_pot(machine, server, which, value, budget_ms=200):
     cpu.SetRegisterUnsafe(1, rv(value))
     cpu.SetRegisterUnsafe(2, rv(POT_CTX))
     cpu.SetRegisterUnsafe(14, rv(back | 1))
-    cpu.PC = rv(POT_THUNK & ~1)
+    cpu.PC = rv(thunk & ~1)
     for _ in range(budget_ms // 5):
         server.tick(5)
         if done:
             break
     cpu.RemoveHooksAt(back)
     return {"which": which, "value": value, "from_pc": "%08x" % back, "returned_ms": done[0] if done else None}
+
+
+def inject_pot(machine, server, which, value, budget_ms=200):
+    return _inject_panel_event(machine, server, POT_THUNK, which, value, budget_ms)
 
 
 def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=None, raw_path=None):
@@ -475,6 +514,17 @@ def run_dsp_capture(machine, trace_path, summary_path, boot_ms=6000, scenario=No
                 finally:
                     for position, bit in switches:
                         keys.Release(position, bit)
+                packets.extend(server.pump(50, 5))
+            elif kind == "pad":
+                # arg = (pads, hold_ms): [[pad 0-31, pressure 1-255], ...] pressed, held for hold_ms, then released.
+                pads, hold_ms = arg
+                for pad, value in pads:
+                    summary.setdefault("pads", []).append(inject_pad(machine, server, pad, value))
+                try:
+                    packets = server.pump(int(hold_ms), 5)
+                finally:
+                    for pad, _ in pads:
+                        summary.setdefault("pads", []).append(inject_pad(machine, server, pad, 0))
                 packets.extend(server.pump(50, 5))
             elif kind == "adc":
                 # arg = (inputs, hold_ms): [[unit, rank, 12-bit level], ...] held for hold_ms, then midscale again.

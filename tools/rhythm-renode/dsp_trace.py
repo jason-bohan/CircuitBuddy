@@ -35,7 +35,7 @@ LINK_SPI2 = "spi2Idle: SPI.RhythmDspLink @ spi2"
 LINK_WIRING = "\ngpioPortD:\n    0 -> spi2Idle@0\n    9 -> spi2Idle@1\n    8 -> spi2Idle@2\n    6 -> spi2Idle@3\n"
 STOCK_SPI4 = "spi4Idle: Mocks.DummySPISlave @ spi4"
 PANEL_SPI4 = "panelKeys: SPI.RhythmPanelKeys @ spi4"
-PANEL_SCENARIOS = ("panelsweep", "adcsweep")
+PANEL_SCENARIOS = ("panelsweep", "adcsweep", "padviews")
 FACTORY_CAL = "factoryCal: Analog.RhythmFactoryCal @ sysbus <0x1FF0F440, +0x10>"
 STAGE_FILES = ("panel-board.repl", "flash-board.repl", "rhythm-usb.repl", "rhythm-panel.repl",
                "RhythmPanelADC.cs", "RhythmNor.cs", "STM32F7_QuadSPI.cs", "nor.bin", "rhythm.bin")
@@ -665,7 +665,7 @@ def main(argv=None) -> int:
     r.add_argument("--boot-ms", type=int, default=6000)
     r.add_argument("--no-gpio", action="store_true", help="skip the GPIO write hooks (faster)")
     r.add_argument("--timeout", type=float, default=3600)
-    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files", "projects", "panelsweep", "adcsweep", "fileprobe", "notes", "notes8", "projnotes8", "ccnotes", "ccbisect", "cc7bisect", "cc7tracks", "cc7t4", "t4hold", "lvl7", "pitch2", "pan7", "fullnotes", "notes2to8"), default="default",
+    r.add_argument("--scenario", choices=("default", "catalogue", "tracks", "files", "projects", "panelsweep", "adcsweep", "fileprobe", "notes", "notes8", "projnotes8", "ccnotes", "ccbisect", "cc7bisect", "cc7tracks", "cc7t4", "t4hold", "lvl7", "pitch2", "pads", "padviews", "pan7", "fullnotes", "notes2to8"), default="default",
                    help="catalogue: every CC on track 1, a level on every track, note numbers, program change; "
                         "tracks: level, pitch and filter on each track; files: version query and the stock file session; "
                         "projects: project loads by Program Change on channel 16, a note after each; "
