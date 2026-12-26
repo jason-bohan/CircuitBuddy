@@ -57,23 +57,11 @@ static uint32_t ks_le32(const uint8_t *b){return b[0]|(uint32_t)b[1]<<8|(uint32_
 /* The Parts generation the last complete revision's knob file names: from
    the knob file loaded for this project, or the one this FM-1 just wrote
    and read back. Parts rotation keeps it (#1014, Pacdot 8079686209). */
-/* known: set from a knob file this FM-1 read or wrote (kgen is that knob
-   file's generation, 0 for confirmed none). Parts SAVE trusts it only while
-   kgen is still the newest knob file listed; otherwise it reads the record
-   from the card first (Pacdot, #1014 8080574071). */
-static struct { uint8_t known,valid,pack,project,slot; uint16_t gen,kgen; } ks_commit;
-static void ks_commit_set(unsigned pack,unsigned project,unsigned kgen,const uint8_t *rec,unsigned version){
-    ks_commit.known=1;ks_commit.kgen=(uint16_t)kgen;
-    ks_commit.valid=rec && version==2 && (rec[0]&1u);
-    ks_commit.pack=(uint8_t)pack;ks_commit.project=(uint8_t)project;
-    ks_commit.slot=rec?rec[1]:0;ks_commit.gen=rec?(uint16_t)(rec[2]|rec[3]<<8):0;
-}
-static void ks_commit_from(const uint8_t *rec,unsigned version,unsigned kgen){
-    ks_commit_set(bp_ks.pack,bp_ks.project,kgen,rec,version);
-}
-/* 1 if the pin is this FM-1's own fresh observation of knob generation kgen. */
-static int ks_commit_fresh(unsigned pack,unsigned project,unsigned kgen){
-    return ks_commit.known && ks_commit.pack==pack && ks_commit.project==project && ks_commit.kgen==kgen;
+static struct { uint8_t valid,pack,project,slot; uint16_t gen; } ks_commit;
+static void ks_commit_from(const uint8_t *rec,unsigned version){
+    ks_commit.valid=version==2 && (rec[0]&1u);
+    ks_commit.pack=bp_ks.pack;ks_commit.project=bp_ks.project;
+    ks_commit.slot=rec[1];ks_commit.gen=(uint16_t)(rec[2]|rec[3]<<8);
 }
 /* 1 if Parts generation `gen` in `slot` is the pinned commit for this project. */
 static int ks_commit_pins(unsigned pack,unsigned project,unsigned slot,unsigned gen){
@@ -323,7 +311,7 @@ static int bp_store_names_done(void){
     bp_ks.pack=direct.pack;bp_ks.project=direct.project;bp_ks.loaded=1;bp_ks.verify=bp_ks.retry=0;ks_rows_observed=0;
     if(bp_ks.slot[0]==KS_NONE){
         memset(bp_session_knobs,0,sizeof bp_session_knobs);ks_rows_observed=1;ks_pr.version=0;ks_pr.state=1;   /* confirmed absent */
-        ks_commit_set(bp_ks.pack,bp_ks.project,0,0,0);
+        ks_commit.valid=0;
         return 0;
     }
     bp_ks.retry=1;bp_ks.tried=0;   /* started from bp_store_poll, once the link is quiet */
@@ -381,7 +369,7 @@ static int bp_store_read_done(void){
            resets directory candidates. The final query is not a new list:
            retain the verified generation and its backup for the next SAVE. */
         ks_pr.version=2;memcpy(ks_pr.rpair,ks_pr.wpair,KS_PAIR);ks_pr.state=2;
-        ks_commit_from(ks_pr.wpair,2,bp_ks.newgen);   /* this revision is now complete */
+        ks_commit_from(ks_pr.wpair,2);   /* this revision is now complete */
         uint8_t slot0=bp_ks.slot[0],slot1=bp_ks.slot[1];
         uint16_t gen0=bp_ks.gen[0],gen1=bp_ks.gen[1];
         bp_ks.phase=KS_FINAL_SETTINGS;
@@ -404,7 +392,7 @@ static int bp_store_read_done(void){
     direct_end();
     direct.bp_ready=1;ks_rows_observed=1;
     ks_pr.version=ks_pr.pver;memcpy(ks_pr.rpair,ks_pr.prec,KS_PAIR);ks_pr.state=2;
-    ks_commit_from(ks_pr.rpair,ks_pr.version,bp_ks.readgen);
+    ks_commit_from(ks_pr.rpair,ks_pr.version);
     /* A record naming other Parts than the ones loaded: say so (#1014). */
     direct_status(ks_pair_state(bp_ks.pack,bp_ks.project)==1?"Knobs from an earlier save":"Saved knobs loaded");
     return 1;

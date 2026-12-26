@@ -69,13 +69,10 @@
 #define HPF_REFS (6u*TAKE_REF_BYTES)
 #define HPF_FLAGS 0x3fu          /* bit 0 Fill, bit 1 kit layout, bit 2 Scan, bit 3 rack, bit 4 Bass, bit 5 takes */
 enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTINGS, HPF_SAVE_LIST,
-       HPF_PIN_READ, HPF_VERIFY, HPF_REF_SCAN, HPF_TAKE_CHECK, HPF_WRITE_SETTINGS, HPF_ALLOC_LIST, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME,
+       HPF_VERIFY, HPF_REF_SCAN, HPF_TAKE_CHECK, HPF_WRITE_SETTINGS, HPF_ALLOC_LIST, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME,
        HPF_CONFIRM_SETTINGS, HPF_CONFIRM_LIST, HPF_CONFIRM_READ, HPF_FINAL_SETTINGS };
 struct hpf_state {
     uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7], keep;
-    uint8_t kslot, kp_bad, kp_ver, kp_rec[4];   /* newest knob file listed by SAVE, and its record read back */
-    uint16_t kgen, kp_gen;
-    uint32_t kp_size;
     uint8_t load_pending, flags, pack, project, defer_notice, take_check;
     uint8_t listed;      /* this project's parts files in the last listing, all of them (slot[] keeps two) */
     uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[5], rd_flags, rd_parts, rd_bars, rd_layout[9], rd_rk, rd_rack[HPF_RACK], rd_ref_n, rd_refs[HPF_REFS]; /* rd_parts: records per section */
@@ -286,10 +283,6 @@ static void hpf_name(unsigned id,const uint8_t *s,unsigned len){
     /* A load notes whether this project has a knob file, so Open can say
        the knobs went unchecked when no Buddy Play route loaded them. */
     if(f->phase==HPF_LOAD_LIST && ks_name_gen(s,len,f->project+1u))hpf_knobs_listed=1;
-    if(f->phase==HPF_SAVE_LIST){
-        unsigned kg=ks_name_gen(s,len,f->project+1u);
-        if(kg && (f->kslot==HPF_NONE || hpf_newer(kg,f->kgen))){f->kslot=(uint8_t)id;f->kgen=(uint16_t)kg;}
-    }
     unsigned i=0;
     while(i<len && s[i]>='0' && s[i]<='9')i++;
     if(i && i<len && s[i]=='_'){
@@ -331,7 +324,7 @@ static void hpf_list_reset(void){
     struct hpf_state *f=hpf(0);
     if(f){
         if(f->phase==HPF_CONFIRM_LIST)f->tried=0;
-        else{f->slot[0]=f->slot[1]=HPF_NONE;f->gen[0]=f->gen[1]=0;f->listed=0;bs_knob_files=0;hpf_knobs_listed=0;f->kslot=HPF_NONE;f->kgen=0;}
+        else{f->slot[0]=f->slot[1]=HPF_NONE;f->gen[0]=f->gen[1]=0;f->listed=0;bs_knob_files=0;hpf_knobs_listed=0;}
     }
 }
 static const uint8_t *hpf_check_ref(struct hpf_state *f){
@@ -343,7 +336,7 @@ static unsigned hpf_read_slot(void){
     if(sc_active())return sc_read_slot();
     struct hpf_state *f=hpf(0);
     const uint8_t *r=hpf_check_ref(f);
-    return r?r[0]-1u:f?(f->phase==HPF_CONFIRM_READ?f->target:f->phase==HPF_PIN_READ?f->kslot:f->slot[f->tried]):0;
+    return r?r[0]-1u:f?(f->phase==HPF_CONFIRM_READ?f->target:f->slot[f->tried]):0;
 }
 static int hpf_read_size_valid(uint32_t size){
     if(sc_active())return sc_read_size_valid(size);
@@ -423,21 +416,7 @@ static void hpf_start_read(struct hpf_state *f,unsigned which){
 }
 /* HPF_VERIFY parses the same records without touching live notes or rack.
  * Song inspection may supply its own zeroed, leased verification state. */
-/* HPF_PIN_READ: only the newest knob file's chunk header and pairing record. */
-static void hpf_pin_byte(struct hpf_state *f,unsigned pos,uint8_t b){
-    if(f->kp_bad)return;
-    if(pos>=36 && pos<40){if(b!=(uint8_t)"cbks"[pos-36])f->kp_bad=1;return;}
-    if(pos>=40 && pos<44){if(pos==40)f->kp_size=0;f->kp_size|=(uint32_t)b<<(8*(pos-40));return;}
-    if(pos<44)return;
-    unsigned p=pos-44;
-    if(p<4){if(b!=(uint8_t)"CBK1"[p])f->kp_bad=1;return;}
-    if(p==4){if(b!=1 && b!=2)f->kp_bad=1;f->kp_ver=b;return;}
-    if(p==6){f->kp_gen=b;return;}
-    if(p==7){f->kp_gen|=(uint16_t)b<<8;return;}
-    if(p>=8 && p<12 && f->kp_ver==2)f->kp_rec[p-8]=b;
-}
 static void hpf_parse_byte(struct hpf_state *f,unsigned pos,uint8_t b){
-    if(f && f->phase==HPF_PIN_READ){hpf_pin_byte(f,pos,b);return;}
     if(!f || f->rd_bad || f->phase==HPF_CONFIRM_READ || f->phase==HPF_TAKE_CHECK)return;
     if(pos>=36 && pos<40){if(b!=(uint8_t)"cbpt"[pos-36])f->rd_bad=1;return;}
     if(pos>=40 && pos<44){
@@ -527,12 +506,6 @@ static int hpf_confirm_valid(struct hpf_state *f){
     return hpf_same_project(f) && !direct.parts_parked && !lib_playing();
 }
 static void hpf_take_next(struct hpf_state *f);
-static void hpf_save_listed(struct hpf_state *f);
-static void hpf_pin_failed(struct hpf_state *f){
-    f->load_pending=0;f->phase=HPF_IDLE;hpf_release();direct_end();direct.quiet=plat_ms()+250;
-    if(bs_join_state==BS_PARTS)bs_join_status(BS_FAILED,"Knob file unreadable: parts not saved");
-    else direct_status("Knob file unreadable: parts not saved");
-}
 static int hpf_read_done(void){
     if(sc_active())return sc_read_done();
     struct hpf_state *f=hpf(0);
@@ -544,14 +517,6 @@ static int hpf_read_done(void){
         }
         f->take_check++;
         hpf_take_next(f);return 1;
-    }
-    if(f && f->phase==HPF_PIN_READ){
-        /* The direct reader checked the footer CRC. */
-        if(!hpf_same_project(f) || f->kp_bad || f->kp_gen!=f->kgen || f->kp_size<8u+(f->kp_ver==2?KS_PAIR:0u) ||
-           44u+f->kp_size>direct.declared){hpf_pin_failed(f);return 1;}
-        ks_commit_set(f->pack,f->project,f->kgen,f->kp_rec,f->kp_ver);
-        direct_end();
-        hpf_save_listed(f);return 1;
     }
     if(f && f->phase==HPF_CONFIRM_READ){
         if(!hpf_confirm_valid(f) || direct.declared!=f->size ||
@@ -852,17 +817,6 @@ static void hpf_list_done(void){
         direct_status("Project changed - parts not saved");return;
     }
     bs_parts_rotates=f->slot[1]!=HPF_NONE;
-    /* A rotation must not overwrite the Parts the last complete knob file
-       names. Unless this FM-1 itself read or wrote the newest knob file
-       listed, read its record from the card first (#1014). */
-    if(bs_parts_rotates && f->kslot!=HPF_NONE && !ks_commit_fresh(f->pack,f->project,f->kgen)){
-        f->phase=HPF_PIN_READ;f->kp_bad=0;f->kp_ver=0;f->kp_gen=0;f->kp_size=0;memset(f->kp_rec,0,sizeof f->kp_rec);
-        direct.quiet=plat_ms()+250;f->load_pending=4;return;
-    }
-    hpf_save_listed(f);
-}
-/* SAVE's listing is done and any knob pin is fresh: rotate or allocate. */
-static void hpf_save_listed(struct hpf_state *f){
     if(bs_parts_rotates && !(bs_join_state==BS_PARTS && bs_knobs_need_slot())){
         hpf_verify_start(f);return;
     }
@@ -1027,15 +981,6 @@ static void hpf_poll(void){
         }
         direct_begin(DR_PART_SETTINGS);return;
     }
-    if(f->phase==HPF_PIN_READ && f->load_pending==4 && direct.job==DR_IDLE && !direct.quiet){
-        f->load_pending=0;
-        if(!hpf_same_project(f)){
-            f->phase=HPF_IDLE;hpf_release();direct_status("Project changed - parts not saved");return;
-        }
-        if(lib_playing()){hpf_stop_save();return;}
-        direct_status("Checking knob file");
-        direct_begin(DR_PART_READ);return;
-    }
     if(f->phase==HPF_VERIFY && f->load_pending==2 && direct.job==DR_IDLE && !direct.quiet){
         f->load_pending=0;
         if(!hpf_same_project(f)){
@@ -1081,7 +1026,6 @@ static void hpf_failed(void){
     if(sc_active()){sc_fail();return;}
     struct hpf_state *f=hpf(0);
     if(!f)return;
-    if(f->phase==HPF_PIN_READ){hpf_pin_failed(f);return;}
     if(f->phase==HPF_VERIFY){
         if(hpf_same_project(f) && f->tried==f->keep && f->slot[1]!=HPF_NONE){f->tried=1u-f->keep;f->load_pending=2;return;}
         direct_status(hpf_same_project(f)?"No readable backup: parts not saved":"Project changed - parts not saved");

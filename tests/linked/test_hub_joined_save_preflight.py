@@ -249,11 +249,8 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         self.assertFalse(c.card.session)
 
     def test_parts_rotation_with_room_for_knobs_saves_both(self):
-        """Same as above with a safe slot left for Knobs: one scan, and
-        Knobs takes the safe slot. Another file replaced Knobs 2 (103), so
-        the only knob file left names Parts 1 (100): Parts keeps that last
-        complete pair and overwrites Parts 2 (102), after reading the knob
-        record from the card (#1014)."""
+        """Same as above with a safe slot left for Knobs: one scan, Parts
+        rotates into its older slot, Knobs takes the safe slot."""
         c = self.joined_rig()
         self.fill(c, (100, 101, 102, 103, 104))
         self.save(c)
@@ -264,8 +261,7 @@ class JoinedSavePreflight(knobs.BuddyPlayKnobHub):
         start, reads = len(c.card.written), len(c.card.reads)
         log = self.save(c)
         self.assertEqual(log[-1], "Buddy parts + knobs saved", log)
-        self.assertEqual([s for s, _, _ in c.card.written[start:]], [102, 104], log)
-        self.assertIn("Checking knob file", log)
+        self.assertEqual([s for s, _, _ in c.card.written[start:]], [100, 104], log)
         self.assertEqual(sorted(self.project_reads(c, reads)), [(3, 7, 5), (3, 7, 9)], "one scan")
 
     # -- negatives between the writers -----------------------------------------
