@@ -40,7 +40,12 @@
    knob writer's pairing record names it and as Open compares it. */
 /* CBK1 v2 Parts pairing record: the one read, and the one frozen for a
    write. Plain RAM, not PLAT_POOL with bp_ks, to keep the pool reserve. */
-static struct { uint8_t version,rpair[KS_PAIR],wpair[KS_PAIR]; } ks_pr;
+static struct { uint8_t version,state,pver,rpair[KS_PAIR],prec[KS_PAIR],wpair[KS_PAIR]; } ks_pr;
+/* ks_pr.state: what the last knob recall for bp_ks.pack/project found.
+   0 = not read or unreadable (defaults in use), 1 = confirmed no knob file,
+   2 = a knob file loaded. Only 1 counts as nothing to pair. version and
+   rpair are the loaded (or just written) file's; pver/prec are parse scratch,
+   so SAVE's backup reads never change what Open compares. */
 static struct { uint8_t valid,pack,project,slot; uint16_t gen; uint32_t size,crc; } ks_parts_id;
 static void ks_parts_seen(unsigned pack,unsigned project,unsigned slot,unsigned gen,uint32_t size,uint32_t crc){
     ks_parts_id.valid=1;ks_parts_id.pack=(uint8_t)pack;ks_parts_id.project=(uint8_t)project;
@@ -63,8 +68,11 @@ static int ks_commit_pins(unsigned pack,unsigned project,unsigned slot,unsigned 
     return ks_commit.valid && ks_commit.pack==pack && ks_commit.project==project &&
            ks_commit.slot==slot && ks_commit.gen==gen;
 }
+/* 0 paired or no knob file, 1 names other Parts, 2 not paired (v1),
+   3 knob file not read or unreadable (Pacdot, PR 1209). */
 static unsigned ks_pair_state(unsigned pack,unsigned project){
-    if(!ks_pr.version)return 0;                  /* no knob file: defaults, nothing to pair */
+    if(bp_ks.pack!=pack || bp_ks.project!=project || !ks_pr.state)return 3;
+    if(ks_pr.state==1)return 0;                  /* confirmed no knob file: nothing to pair */
     if(ks_pr.version!=2 || !(ks_pr.rpair[0]&1u))return 2;
     if(!ks_parts_id.valid || ks_parts_id.pack!=pack || ks_parts_id.project!=project)return 1;
     return ks_le32(ks_pr.rpair+4)==ks_parts_id.size && ks_le32(ks_pr.rpair+8)==ks_parts_id.crc?0:1;
@@ -277,11 +285,12 @@ static void bp_store_defer_read(void){
 static void bp_store_cancel_recall(void){
     if(bp_ks.verify || (direct.job!=DR_KNOB_READ && !bp_ks.retry))return;
     if(direct.job==DR_KNOB_READ){direct_end();direct.quiet=plat_ms()+250;}
-    bp_ks.retry=0;bp_ks.loaded=2;
+    bp_ks.retry=0;bp_ks.loaded=2;ks_pr.state=0;
     memset(bp_session_knobs,0,sizeof bp_session_knobs);
 }
 static void ks_start_read(unsigned which){
-    bp_ks.tried=(uint8_t)which;bp_ks.bad=0;if(!ks_snapshot_pages())bp_ks.rowpos=0;bp_ks.rows=0;bp_ks.size=0;bp_ks.readgen=0;ks_pr.version=0;
+    bp_ks.tried=(uint8_t)which;bp_ks.bad=0;if(!ks_snapshot_pages())bp_ks.rowpos=0;bp_ks.rows=0;bp_ks.size=0;bp_ks.readgen=0;ks_pr.pver=0;
+    if(!bp_ks.verify)ks_pr.state=0;
     if(!bp_ks.verify)memset(bp_session_knobs,0,sizeof bp_session_knobs);
     direct_begin(DR_KNOB_READ);
 }
@@ -301,7 +310,7 @@ static int bp_store_names_done(void){
     if(bp_ks.loaded==1 && bp_ks.pack==direct.pack && bp_ks.project==direct.project)return 0;
     bp_ks.pack=direct.pack;bp_ks.project=direct.project;bp_ks.loaded=1;bp_ks.verify=bp_ks.retry=0;ks_rows_observed=0;
     if(bp_ks.slot[0]==KS_NONE){
-        memset(bp_session_knobs,0,sizeof bp_session_knobs);ks_rows_observed=1;ks_pr.version=0;   /* confirmed absent */
+        memset(bp_session_knobs,0,sizeof bp_session_knobs);ks_rows_observed=1;ks_pr.version=0;ks_pr.state=1;   /* confirmed absent */
         ks_commit.valid=0;
         return 0;
     }
@@ -323,12 +332,12 @@ static void bp_store_read_byte(unsigned pos,uint8_t b){
     if(pos<44 || pos>=44+bp_ks.size)return;
     unsigned p=pos-44;
     if(p<4){if(b!=(uint8_t)"CBK1"[p])bp_ks.bad=1;return;}
-    if(p==4){if(b!=1 && b!=2)bp_ks.bad=1;ks_pr.version=b;memset(ks_pr.rpair,0,KS_PAIR);return;}
-    if(p==5){bp_ks.rows=b;if(b>BP_NAMES || ks_head(ks_pr.version)+KS_ROW*b>bp_ks.size)bp_ks.bad=1;return;}
+    if(p==4){if(b!=1 && b!=2)bp_ks.bad=1;ks_pr.pver=b;memset(ks_pr.prec,0,KS_PAIR);return;}
+    if(p==5){bp_ks.rows=b;if(b>BP_NAMES || ks_head(ks_pr.pver)+KS_ROW*b>bp_ks.size)bp_ks.bad=1;return;}
     if(p==6){bp_ks.readgen=b;return;}
     if(p==7){bp_ks.readgen|=(uint16_t)b<<8;return;}
-    unsigned hd=ks_head(ks_pr.version);
-    if(p<hd){ks_pr.rpair[p-8]=b;return;}
+    unsigned hd=ks_head(ks_pr.pver);
+    if(p<hd){ks_pr.prec[p-8]=b;return;}
     if(p>=hd+KS_ROW*bp_ks.rows)return;
     unsigned i=(p-hd)/KS_ROW, at=(p-hd)%KS_ROW;
     if(!at)ks_read_hashes[i]=b;
@@ -355,10 +364,11 @@ static int bp_store_read_done(void){
     if(bp_ks.verify==KS_CONFIRM){
         if(!ks_same_project() || lib_playing() || bp_ks.bad || bp_ks.readgen!=bp_ks.newgen ||
            bp_ks.out_len!=direct.declared || bp_ks.crc!=direct.crc ||
-           bp_ks.size!=ks_head(ks_pr.version)+KS_ROW*bp_ks.rows){ks_unverified();return 1;}
+           bp_ks.size!=ks_head(ks_pr.pver)+KS_ROW*bp_ks.rows){ks_unverified();return 1;}
         /* DR_KNOB_LIST also serves settings-only queries, but its opener
            resets directory candidates. The final query is not a new list:
            retain the verified generation and its backup for the next SAVE. */
+        ks_pr.version=2;memcpy(ks_pr.rpair,ks_pr.wpair,KS_PAIR);ks_pr.state=2;
         ks_commit_from(ks_pr.wpair,2);   /* this revision is now complete */
         uint8_t slot0=bp_ks.slot[0],slot1=bp_ks.slot[1];
         uint16_t gen0=bp_ks.gen[0],gen1=bp_ks.gen[1];
@@ -370,7 +380,7 @@ static int bp_store_read_done(void){
         }
         return 1;
     }
-    if(bp_ks.bad || bp_ks.size!=ks_head(ks_pr.version)+KS_ROW*bp_ks.rows || 44u+bp_ks.size>direct.declared ||
+    if(bp_ks.bad || bp_ks.size!=ks_head(ks_pr.pver)+KS_ROW*bp_ks.rows || 44u+bp_ks.size>direct.declared ||
        bp_ks.readgen!=bp_ks.gen[bp_ks.tried])return 0;
     if(bp_ks.verify){
         /* The footer was checked by direct-rhythm: preserve this copy, write the other. */
@@ -381,6 +391,7 @@ static int bp_store_read_done(void){
     }
     direct_end();
     direct.bp_ready=1;ks_rows_observed=1;
+    ks_pr.version=ks_pr.pver;memcpy(ks_pr.rpair,ks_pr.prec,KS_PAIR);ks_pr.state=2;
     ks_commit_from(ks_pr.rpair,ks_pr.version);
     /* A record naming other Parts than the ones loaded: say so (#1014). */
     direct_status(ks_pair_state(bp_ks.pack,bp_ks.project)==1?"Knobs from an earlier save":"Saved knobs loaded");

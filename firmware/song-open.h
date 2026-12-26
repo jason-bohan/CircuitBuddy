@@ -181,8 +181,11 @@ static void so_open_finish(void){
     }
     /* Knobs and parts are one revision only when the knob file's v2
        record names the parts file just opened (#1014, Jason's choice). */
-    const unsigned pair=so_open.parts==1 && bp_live() && direct.bp_ready==2?ks_pair_state(so_open.pack,so_open.project):0;
+    const unsigned knobs_in=bp_live() && direct.bp_ready==2;
+    const unsigned pair=so_open.parts==1 && knobs_in?ks_pair_state(so_open.pack,so_open.project):0;
     if(so_open.knobs && direct.bp_ready!=2)direct_status("Song opened - knobs not loaded");
+    else if(pair==3)direct_status("Song opened - knobs not verified");
+    else if(so_open.parts==1 && !knobs_in && hpf_knobs_listed)direct_status("Song opened - knobs not checked");
     else if(pair==1)direct_status("Song opened - knobs from an earlier save");
     else if(pair==2)direct_status("Song opened - knobs not paired");
     else if(missing){panel_value(line,"Song opened - ",missing,missing==1?" take needs WAV":" takes need WAV");direct_status(line);}

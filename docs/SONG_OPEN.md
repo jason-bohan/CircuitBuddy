@@ -119,6 +119,8 @@ Jason found this on the bench: he interrupted a SAVE after the new Parts file wa
   - **Song opened** when they match,
   - **Song opened - knobs from an earlier save** when the knob file names other Parts. This covers an interrupted SAVE, a newest knob file that no longer reads, and a Rhythm Save that wrote Parts alone after the knobs were saved. Open never silently drops the newest notes. **Open previous version** above loads the older Parts save when the knobs belong to it.
   - **Song opened - knobs not paired** for a version 1 knob file, saved before the record existed.
+  - **Song opened - knobs not verified** when the project's knob file didn't read, so default knobs are playing. A project with no knob file at all still opens plainly.
+  - **Song opened - knobs not checked** when no Buddy Play track is chosen, so Open loaded no knobs, but the project has a knob file. Choose the Buddy Play track and open the song again to check it.
 - A retry after an interrupted SAVE keeps the last complete revision. When the knob file loaded (or just written) names the older of the two Parts saves, Parts SAVE overwrites the newer one, which no knob file names, instead of rotating over the older. Two interrupted SAVEs in a row still leave the last complete Parts and Knobs on the card (Pacdot's case on #1014).
 - A knob load outside Open (PRESETS) says **Knobs from an earlier save** in place of **Saved knobs loaded** when the record names other Parts.
 - Version 1 files still read everywhere. The Song Manager's offline evidence ([`song-file-evidence.js`](../web/song-file-evidence.js)) and the FM-1's Buddy copy accept both versions.

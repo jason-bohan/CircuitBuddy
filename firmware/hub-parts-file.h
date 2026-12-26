@@ -281,6 +281,7 @@ static struct hp_part *hpf_part(struct hp_dir *d,unsigned r){
     return d->other_page==HP_NONE?0:(struct hp_part *)track_pcm[d->other_page]+i;
 }
 
+static uint8_t hpf_knobs_listed;   /* the last Parts load listing showed a knob file */
 /* ---- listing: "NN_CB Parts PP-GGGG.wav" for the loaded project ---- */
 static void hpf_name(unsigned id,const uint8_t *s,unsigned len){
     if(sc_active()){sc_name(id,s,len);return;}
@@ -307,6 +308,9 @@ static void hpf_name(unsigned id,const uint8_t *s,unsigned len){
     /* A joined SAVE counts the knob file's listed generations from this
        same fresh listing, to size its slot preflight (#1014). */
     if(!confirming && bs_join_state==BS_PARTS && bs_knob_files<2 && ks_name_gen(s,len,f->project+1u))bs_knob_files++;
+    /* A load notes whether this project has a knob file, so Open can say
+       the knobs went unchecked when no Buddy Play route loaded them. */
+    if(f->phase==HPF_LOAD_LIST && ks_name_gen(s,len,f->project+1u))hpf_knobs_listed=1;
     unsigned i=0;
     while(i<len && s[i]>='0' && s[i]<='9')i++;
     if(i && i<len && s[i]=='_'){
@@ -348,7 +352,7 @@ static void hpf_list_reset(void){
     struct hpf_state *f=hpf(0);
     if(f){
         if(f->phase==HPF_CONFIRM_LIST)f->tried=0;
-        else{f->slot[0]=f->slot[1]=HPF_NONE;f->gen[0]=f->gen[1]=0;f->listed=0;bs_knob_files=0;}
+        else{f->slot[0]=f->slot[1]=HPF_NONE;f->gen[0]=f->gen[1]=0;f->listed=0;bs_knob_files=0;hpf_knobs_listed=0;}
     }
 }
 static const uint8_t *hpf_check_ref(struct hpf_state *f){
