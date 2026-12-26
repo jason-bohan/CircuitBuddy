@@ -17,7 +17,7 @@ class Shards(unittest.TestCase):
     def test_parts_cover_every_suite_once(self):
         every = sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "tests").rglob("test_*.py"))
         self.assertIsNone(check_all.shard_tests(1, 1))
-        for shards in (2, 5, 12, 24):
+        for shards in (2, 5, 12, 36):
             parts = [check_all.shard_tests(k, shards) for k in range(1, shards + 1)]
             items = sorted(t for part in parts for t in part)
             self.assertEqual(len(items), len(set(items)), shards)
@@ -53,21 +53,21 @@ class Shards(unittest.TestCase):
             self.assertRegex(name, r"^tests/.+/test_[^/]+\.py$")
             self.assertGreater(seconds, 0, name)
 
-    def test_paired_workers_are_isolated_and_both_failures_propagate(self):
-        for failed in ("", "2/24", "14/24"):
+    def test_workers_are_isolated_and_any_failure_propagates(self):
+        for failed in ("", "2/36", "14/36", "26/36"):
             with tempfile.TemporaryDirectory() as tmp, patch.object(check_all, "ROOT", Path(tmp)):
                 script = Path(tmp) / "tools/check_all.py"
                 script.parent.mkdir()
                 script.write_text(f"""import sys
 from pathlib import Path
 part = sys.argv[-1]
-assert part in ("2/24", "14/24")
+assert part in ("2/36", "14/36", "26/36")
 with open("built", "x") as out:
     out.write(part)
 sys.exit(int(part == {failed!r}))
 """)
-                self.assertEqual(check_all.run_pair(2, 12), int(bool(failed)))
-                self.assertEqual((Path(tmp) / "built").read_text(), "2/24")
+                self.assertEqual(check_all.run_workers(2, 12, 3), int(bool(failed)))
+                self.assertEqual((Path(tmp) / "built").read_text(), "2/36")
 
     def test_interleaved_and_legacy_timings(self):
         log = """2026-01-01T01:00:00.000Z [1/24] === tests/a.py::1/2

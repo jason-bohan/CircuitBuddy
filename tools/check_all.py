@@ -3,7 +3,7 @@
     python tools/check_all.py            # everything
     python tools/check_all.py --quick    # skip the native simulator build and its suites
     python tools/check_all.py --shard 2/4   # one of 4 parts, as CI runs them side by side
-    python tools/check_all.py --shard 2/12 --pair   # run parts 2 and 14 of 24 concurrently
+    python tools/check_all.py --shard 2/12 --workers 3   # parts 2, 14 and 26 of 36
 
 On Linux (or inside WSL) it runs everything locally. On Windows the Node suites run
 locally, and the C and Python suites, which need a C compiler and the Linux host
@@ -124,13 +124,13 @@ def shard_tests(shard=None, shards=None):
     return sorted(parts[shard - 1])
 
 
-def run_pair(shard, shards):
-    """Two virtual shards per runner. Isolate host builds and suite scratch files."""
+def run_workers(shard, shards, count):
+    """Run disjoint shards concurrently, each with its own build and scratch files."""
     from concurrent.futures import ThreadPoolExecutor
     from tempfile import TemporaryDirectory
 
     def worker(root, part):
-        label = f"{part}/{2 * shards}"
+        label = f"{part}/{count * shards}"
         cmd = [sys.executable, "-u", "tools/check_all.py", "--shard", label]
         with subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, errors="replace") as proc:
@@ -139,10 +139,13 @@ def run_pair(shard, shards):
         return proc.returncode
 
     with TemporaryDirectory() as folder:
-        copy = shutil.copytree(ROOT, Path(folder) / "repo", symlinks=True,
-                               ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv"))
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(worker, (ROOT, copy), (shard, shard + shards)))
+        roots = [ROOT]
+        for i in range(1, count):
+            roots.append(shutil.copytree(ROOT, Path(folder) / str(i), symlinks=True,
+                                         ignore=shutil.ignore_patterns(".git", "__pycache__", ".venv")))
+        parts = [shard + i * shards for i in range(count)]
+        with ThreadPoolExecutor(max_workers=count) as pool:
+            results = list(pool.map(worker, roots, parts))
         return int(any(results))
 
 
@@ -210,10 +213,11 @@ def docs_links():
 
 
 if __name__ == "__main__":
-    if "--pair" in sys.argv:
-        if "--shard" not in sys.argv or QUICK or "--piece" in sys.argv:
-            sys.exit("--pair requires a full --shard K/N run")
-        sys.exit(run_pair(SHARD, SHARDS))
+    if "--workers" in sys.argv:
+        count = int(sys.argv[sys.argv.index("--workers") + 1])
+        if count < 1 or "--shard" not in sys.argv or QUICK or "--piece" in sys.argv:
+            sys.exit("--workers needs a positive count and a full --shard K/N run")
+        sys.exit(run_workers(SHARD, SHARDS, count))
     if "--piece" in sys.argv:
         at = sys.argv.index("--piece")
         sys.exit(run_piece(sys.argv[at + 1], sys.argv[at + 2]))
