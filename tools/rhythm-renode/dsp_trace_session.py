@@ -131,6 +131,16 @@ def cc7t4_scenario():
     return steps
 
 
+def t4hold_scenario():
+    """Is Track 4's flat hold its reverb return? Note 60 on track 4 as in notes8, then CC 31 = 0 (reverb send off) on
+    track 4 and the note again, then CC 31 = 124 (the project's send) and the note once more."""
+    def note():
+        return [("note on track 4 note 60 vel 100", "midi", ["09933c64"]), ("hold", "tick", 300),
+                ("note off track 4", "midi", ["08833c00"]), ("gap", "tick", 700)]
+    return ([("idle", "tick", 300)] + note() + [("cc 31=0 track 4", "midi", ["0bb31f00"]), ("after", "tick", 100)] + note()
+            + [("cc 31=124 track 4", "midi", ["0bb31f7c"]), ("after", "tick", 100)] + note())
+
+
 def notes_scenario():
     """A short note check for after a long boot (the sample upload): note 60 on tracks 1 to 4, then track 1 at notes 48 and
     72, each held 300 ms with 300 ms between."""
@@ -266,7 +276,7 @@ def adcsweep_scenario():
 
 
 SCENARIOS = {"default": default_scenario, "catalogue": catalogue_scenario, "tracks": tracks_scenario,
-             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario, "ccnotes": ccnotes_scenario, "ccbisect": ccbisect_scenario, "cc7bisect": cc7bisect_scenario, "cc7tracks": cc7tracks_scenario, "cc7t4": cc7t4_scenario, "notes2to8": notes2to8_scenario,
+             "files": files_scenario, "projects": projects_scenario, "panelsweep": panelsweep_scenario, "fileprobe": fileprobe_scenario, "notes": notes_scenario, "notes8": notes8_scenario, "projnotes8": projnotes8_scenario, "ccnotes": ccnotes_scenario, "ccbisect": ccbisect_scenario, "cc7bisect": cc7bisect_scenario, "cc7tracks": cc7tracks_scenario, "cc7t4": cc7t4_scenario, "t4hold": t4hold_scenario, "notes2to8": notes2to8_scenario,
              "adcsweep": adcsweep_scenario}
 PANEL_SCENARIOS = ("panelsweep", "adcsweep")
 
