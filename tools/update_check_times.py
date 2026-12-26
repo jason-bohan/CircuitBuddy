@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "jason-bohan/CircuitBuddy"
-MARK = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)Z === (.*)$")
+MARK = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+)Z (?:\[(\d+/\d+)\] )?=== (.*)$")
 
 
 def gh(path):
@@ -25,21 +25,24 @@ def gh(path):
 
 
 def stamp(text):
-    return datetime.datetime.fromisoformat(text[:26])
+    return datetime.datetime.fromisoformat(text.split("Z", 1)[0][:26])
 
 
 def suite_times(log):
     """{suite path: seconds} from one check_all log; pieces of a suite are added together."""
     lines = log.splitlines()
-    marks = [(stamp(m[1]), m[2]) for m in map(MARK.match, lines) if m]
+    marks = defaultdict(list)
+    for m in filter(None, map(MARK.match, lines)):
+        marks[m[2]].append((stamp(m[1]), m[3]))
     if not marks:
         return {}
     end = next(stamp(line) for line in reversed(lines) if line[:4].isdigit())
     times = defaultdict(float)
-    for (start, name), (stop, _) in zip(marks, marks[1:] + [(end, "")]):
-        suite = name.split("::")[0]
-        if suite.startswith("tests/") and suite.endswith(".py"):
-            times[suite] += (stop - start).total_seconds()
+    for worker in marks.values():
+        for (start, name), (stop, _) in zip(worker, worker[1:] + [(end, "")]):
+            suite = name.split("::")[0]
+            if suite.startswith("tests/") and suite.endswith(".py"):
+                times[suite] += (stop - start).total_seconds()
     return times
 
 
