@@ -72,7 +72,7 @@ enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTING
        HPF_VERIFY, HPF_REF_SCAN, HPF_TAKE_CHECK, HPF_WRITE_SETTINGS, HPF_ALLOC_LIST, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME,
        HPF_CONFIRM_SETTINGS, HPF_CONFIRM_LIST, HPF_CONFIRM_READ, HPF_FINAL_SETTINGS };
 struct hpf_state {
-    uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7];
+    uint8_t phase, slot[2], tried, target, block, glen, gi, grp[7], keep;
     uint8_t load_pending, flags, pack, project, defer_notice, take_check;
     uint8_t listed;      /* this project's parts files in the last listing, all of them (slot[] keeps two) */
     uint8_t rd_rec, rd_hdr, rd_bad, rd_nb, rd_note[5], rd_flags, rd_parts, rd_bars, rd_layout[9], rd_rk, rd_rack[HPF_RACK], rd_ref_n, rd_refs[HPF_REFS]; /* rd_parts: records per section */
@@ -730,6 +730,15 @@ static void hpf_start_write(struct hpf_state *f,unsigned target){
     f->take_check=0;
     hpf_take_next(f);
 }
+/* Rotation verifies one readable generation and writes over the other.
+   Normally it keeps the newest; when the last complete knob file names the
+   older one (a SAVE interrupted before its knobs), keep that one and write
+   over the newer, uncommitted Parts instead (#1014). */
+static void hpf_verify_start(struct hpf_state *f){
+    f->keep=(uint8_t)(f->slot[1]!=HPF_NONE && ks_commit_pins(f->pack,f->project,f->slot[1],f->gen[1]));
+    f->phase=HPF_VERIFY;f->tried=f->keep;f->load_pending=2;
+    direct.quiet=plat_ms()+250;
+}
 /* The listing is complete: read the newest (load), or write over the older (save). */
 static void hpf_list_done(void){
     if(sc_active()){sc_list_done();return;}
@@ -785,8 +794,7 @@ static void hpf_list_done(void){
         if(rotate){
             /* Parts overwrites its own older generation: verify it as usual. */
             prg_release(PRG_PARTS);
-            f->phase=HPF_VERIFY;f->tried=0;f->load_pending=2;
-            direct.quiet=plat_ms()+250;return;
+            hpf_verify_start(f);return;
         }
         for(unsigned id=0;id<128;id++){
             if((direct.seen[id/8]|g->refs[id/8])&(1u<<(id%8)))continue;
@@ -806,8 +814,7 @@ static void hpf_list_done(void){
     }
     bs_parts_rotates=f->slot[1]!=HPF_NONE;
     if(bs_parts_rotates && !(bs_join_state==BS_PARTS && bs_knobs_need_slot())){
-        f->phase=HPF_VERIFY;f->tried=0;f->load_pending=2;
-        direct.quiet=plat_ms()+250;return;
+        hpf_verify_start(f);return;
     }
     if(bs_parts_rotates){
         /* Joined SAVE: Parts rotates, but the knob file needs a new slot.
@@ -1016,7 +1023,7 @@ static void hpf_failed(void){
     struct hpf_state *f=hpf(0);
     if(!f)return;
     if(f->phase==HPF_VERIFY){
-        if(hpf_same_project(f) && !f->tried && f->slot[1]!=HPF_NONE){f->tried=1;f->load_pending=2;return;}
+        if(hpf_same_project(f) && f->tried==f->keep && f->slot[1]!=HPF_NONE){f->tried=1u-f->keep;f->load_pending=2;return;}
         direct_status(hpf_same_project(f)?"No readable backup: parts not saved":"Project changed - parts not saved");
         f->load_pending=0;
     }

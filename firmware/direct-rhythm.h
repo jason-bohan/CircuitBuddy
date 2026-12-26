@@ -61,7 +61,6 @@ static void direct_wave_incomplete(void){
    loads it again. */
 static struct {
     uint8_t loaded,pack,project,slot[2],tried,retry,verify,phase,target,bad,row[19],rowpos,rows;
-    uint8_t version,rpair[12],wpair[12];   /* CBK1 v2 Parts pairing record: read, and frozen for a write */
     uint16_t gen[2],newgen,readgen,cache_r,cache_k;
     uint32_t out,out_len,crc,size;
 } bp_ks PLAT_POOL;
