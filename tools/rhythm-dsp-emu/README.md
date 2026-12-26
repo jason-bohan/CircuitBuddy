@@ -147,6 +147,9 @@ the X and Y words at r0-2 to r0+2 (`C1AT us voice V r0 R x-2 .. y2 ..`, up to 8,
 `--snap-ms` (default 5) of trace time, between `--snap-from-us` and `--snap-to-us` (`SNAP us c1x:000044 w ...`; DSP
 state, keep local).
 
+`--disasm-end FILE` writes core 0's internal P memory (0x0000–0x7FFF) at the end of the run, disassembled: the
+program as it runs after the live downloads (Novation's program, keep the file local).
+
 `--disasm-core1 FILE` writes core 1's internal P memory (0x0000–0x1FFF) at the end of the run, disassembled: Novation's
 program, so keep the file local.
 
