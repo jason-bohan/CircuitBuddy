@@ -16,7 +16,7 @@ struct picker {
     uint8_t used, known, op, seq, bank, wait;   /* tracks with notes, tracks read, the read in flight */
     uint8_t running;                            /* the transport runs (clock START/PULSE until STOP) */
     uint8_t auto_pick;                          /* 1: fresh scan requested; 2: drain pre-Note read first */
-    uint32_t held;
+    uint32_t held, release_pending;  /* accepted note still sounding after a refused off */
 };
 #define PICK ((struct picker *)MC_RAM)
 
@@ -42,9 +42,15 @@ static int piano_key(unsigned p) {
 static void piano(unsigned pad, unsigned vel) {
     int k = piano_key(pad);
     unsigned bit = 1u << pad, twin = pad == 8 ? 31 : pad == 31 ? 8 : 32;
-    if (k < 0 || !!(PICK->held & bit) == !!vel) return;
-    if ((twin < 32 && (PICK->held >> twin & 1)) || midi(0xa5u | ((24u + (unsigned)k) << 8) | (vel << 16)))
+    if (k < 0) return;
+    /* A re-press before the off could be sent continues the sounding note.
+     * Never deliver that obsolete off underneath a fresh physical hold. */
+    if (vel) PICK->release_pending &= ~bit;
+    if (!!(PICK->held & bit) == !!vel) return;
+    if ((twin < 32 && (PICK->held >> twin & 1)) || midi(0xa5u | ((24u + (unsigned)k) << 8) | (vel << 16))) {
         PICK->held = vel ? PICK->held | bit : PICK->held & ~bit;
+        PICK->release_pending &= ~bit;
+    } else if (!vel) PICK->release_pending |= bit;
 }
 static void release_keys(void) {
     for (unsigned p = 0; p < 32; ++p) if (PICK->held >> p & 1) piano(p, 0);
@@ -118,7 +124,7 @@ void init(uint8_t *leds) {
     mc_clear(leds);
     mc_led_table(PICK->leds);
     PICK->mask = PICK->shift = PICK->closing = PICK->send = PICK->keyboard = PICK->bend = PICK->mixer = 0;
-    PICK->held = 0;
+    PICK->held = PICK->release_pending = 0;
     PICK->used = PICK->known = PICK->op = PICK->seq = PICK->bank = PICK->wait = 0;
     PICK->running = PICK->auto_pick = 0;
 }
@@ -204,6 +210,9 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         else { read_patterns(); if (PICK->op) return 1; }
     } else if (!PICK->closing) read_patterns();
     if (!PICK->closing && PICK->auto_pick == 1 && PICK->known == 0xffu) choose_free();
+    /* Retry only refused note-offs, even after returning to the track picker.
+     * Projects still exits with its zero-mask/lease safety net. */
+    for (unsigned p = 0; p < 32; ++p) if (PICK->release_pending >> p & 1) piano(p, 0);
     if (PICK->send || (PICK->mask && !(frame_no % 8))) PICK->send = !announce();
     leds[179] = PICK->running ? 185 : 16;   /* Play's green: bright while the beat runs */
     if (PICK->keyboard) {
@@ -211,7 +220,7 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
         for (unsigned p = 0; p < 32; ++p) {
             int k = piano_key(p);
             unsigned shift = k < 0 ? 8 : k % 12 == 0 ? 0 : p / 8 & 1 ? 2 : 3;
-            if (PICK->held >> p & 1) mc_rgb(PICK->leds, leds, p, 220, 225, 235);
+            if ((PICK->held & ~PICK->release_pending) >> p & 1) mc_rgb(PICK->leds, leds, p, 220, 225, 235);
             else mc_rgb(PICK->leds, leds, p, 190u >> shift, 140u >> shift, 250u >> shift);
         }
         return !PICK->closing;
