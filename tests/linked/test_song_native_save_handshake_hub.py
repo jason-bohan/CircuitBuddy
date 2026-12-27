@@ -3,12 +3,11 @@
 The peer here is a deterministic test double for the proposed extension.
 The real 7474 guest has a separate peer and a native SAVE trace.
 """
-from pathlib import Path
 import shutil
 import sys
-import unittest
-from unittest.mock import patch
 import zlib
+from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_buddy_play_knob_hub as knobs
@@ -18,7 +17,7 @@ FIRMWARE = Path(__file__).resolve().parents[2] / "firmware"
 PREFIX = [240, 0, 32, 41, 0, 96, 19, 1]
 
 
-def instrument(folder):
+def instrument(folder, preflight=False):
     def replace(name, old, new):
         path = folder / name
         text = path.read_text()
@@ -32,12 +31,14 @@ static struct sns_gate ns_test_gate;
 static void ns_test_frame(unsigned n);
 static void ns_test_confirm(void);
 static int ns_test_take_title(void);
-static void ns_test_poll(void);
+static int ns_test_poll(void);
+static int ns_pf_list_done(void);
+static void ns_pf_row(unsigned id,const uint8_t *name,unsigned len);
 static int ns_test_read_done(void);
 #include "direct-rhythm.h"''')
     header = Path(__file__).with_name("native_save_handshake_hub.h")
     replace("app.c", '#include "hub-song-browser.h"',
-            '#include "hub-song-browser.h"\n' + header.read_text())
+            '#include "hub-song-browser.h"\n' + f"#define NS_TEST_PREFLIGHT {int(preflight)}\n" + header.read_text())
     probe = 'else if(!strcmp(what,"direct_job"))*got=direct.job;'
     replace("app.c", probe, probe + '''
     else if(!strcmp(what,"ns_result"))*got=sc.title && sc.stage==SC_DONE;
@@ -45,11 +46,17 @@ static int ns_test_read_done(void);
     else if(!strcmp(what,"ns_probe"))*got=ns_test_probe();
     else if(!strcmp(what,"ns_lease"))*got=(int)ns_test_lease();
     else if(!strcmp(what,"ns_edit"))*got=bp_adjust_knob(direct.bp_choice,0,-8);
-    else if(!strcmp(what,"ns_held"))*got=hpf_busy() || ks_snapshot_pages();''')
+    else if(!strcmp(what,"ns_held"))*got=hpf_busy() || ks_snapshot_pages();
+    else if(!strcmp(what,"ns_preflight"))*got=ns_pf_phase;
+    else if(!strcmp(what,"ns_refused"))*got=ns_pf_refused;''')
     frame = "static void direct_finish_frame(unsigned n){"
     replace("direct-rhythm.h", frame, frame + "\n    ns_test_frame(n);")
     poll = "static void hpf_poll(void){"
-    replace("hub-parts-file.h", poll, poll + "\n    ns_test_poll();")
+    replace("hub-parts-file.h", poll, poll + "\n    if(ns_test_poll())return;")
+    listed = "static void hpf_list_done(void){"
+    replace("hub-parts-file.h", listed, listed + "\n    if(ns_pf_list_done())return;")
+    row = "static void hpf_name(unsigned id,const uint8_t *s,unsigned len){"
+    replace("hub-parts-file.h", row, row + "\n    ns_pf_row(id,s,len);")
     freeze = 'bs_join_status(BS_PARTS,"Saving frozen Buddy parts");'
     replace("hub-parts-file.h", freeze + "\n    if(direct.quiet)f->load_pending=3;else direct_begin(DR_PART_SETTINGS);",
             freeze + "\n    ns_test_confirm();")
@@ -66,6 +73,8 @@ static int ns_test_read_done(void);
 
 
 class NativeSaveHub(knobs.BuddyPlayKnobHub):
+    preflight = False
+
     @classmethod
     def setUpClass(cls):
         copytree = shutil.copytree
@@ -73,7 +82,7 @@ class NativeSaveHub(knobs.BuddyPlayKnobHub):
         def with_gate(src, dst, *args, **kwargs):
             result = copytree(src, dst, *args, **kwargs)
             if Path(src).resolve() == FIRMWARE:
-                instrument(Path(dst))
+                instrument(Path(dst), cls.preflight)
             return result
 
         with patch("shutil.copytree", side_effect=with_gate):
@@ -257,3 +266,180 @@ class NativeSaveHub(knobs.BuddyPlayKnobHub):
 for _name in dir(knobs.BuddyPlayKnobHub):
     if _name.startswith("test_") and _name not in NativeSaveHub.__dict__:
         setattr(NativeSaveHub, _name, None)
+
+
+class PreflightNativeSaveHub(NativeSaveHub):
+    """Successor test-only route; the real guest's earlier proof is unchanged."""
+    preflight = True
+
+    def attempt(self, free, post_ref=False, prior=False, corrupt=False,
+                pre_ref=False, late_row=False, stale_ready=False, silence=False, start=False):
+        c = self.joined_rig()
+        c.card.projects[0] = ("Control", project("Probe", slots=(4 if pre_ref else 0,)))
+        for slot in range(128):
+            if slot not in free:
+                c.card.samples.setdefault(slot, (f"{slot:02}_Occupied.wav", b"retain"))
+        self.assertEqual(set(range(128)) - set(c.card.samples), set(free))
+        if prior:
+            c.card.samples[10] = (prior, b"retain even if unreadable")
+        before_samples, before_projects = dict(c.card.samples), dict(c.card.projects)
+        c.fm1_turn("K4", -1)
+        c.pump(100)
+        c.fm1_tap("SEL")
+        c.fm1_tap("SEL")
+        requests, events = [], []
+        answer = c.card.answer
+
+        def peer(msg):
+            if msg[:8] == PREFIX:
+                requests.append(msg)
+                events.append(("op", msg[8]))
+                if msg[8] == 0:
+                    ready = requests[0] if stale_ready and len(requests) == 2 else msg
+                    return [PREFIX + [1] + ready[9:]]
+                return []
+            if msg == knobs.FILES + [11, 5, 7, 2, 247]:
+                events.append(("pcm", len(requests)))
+                if late_row and events.count(("pcm", 3)) == 3 and len(requests) == 3:
+                    c.card.samples[4] = ("04_New.wav", b"preserve")
+                replies = answer(msg)
+                if corrupt:
+                    rows = [row for row in replies if row[7] == 12]
+                    return [replies[0], rows[0], rows[0], *rows[1:]]
+                return replies
+            return answer(msg)
+
+        c.card.answer = peer
+        self.assertEqual(c.fm1_value("ns_probe"), 1)
+        c.pump(100)
+        c.fm1_tap("SAVE")
+        c.pump(100)
+        self.assertGreater(c.fm1_value("ns_preflight"), 0)
+        self.assertGreater(c.fm1_value("ns_lease"), 0)
+        self.assertEqual(c.fm1_value("ns_edit"), 1)
+        self.assertEqual(c.fm1_value("bp_focus_value"), c.join_cutoff - 8)
+        if start:
+            c._hub_in([0xfa])
+        fresh_ready = False
+        for _ in range(150):
+            c.pump(100)
+            if stale_ready and len(requests) == 2 and not fresh_ready:
+                c.pump(100)
+                self.assertEqual([m[8] for m in requests], [0, 0])
+                self.assertFalse(c.card.writes)
+                c._hub_in(PREFIX + [1] + requests[1][9:])
+                fresh_ready = True
+            if c.fm1_value("ns_refused") or any(m[8] == 2 for m in requests):
+                break
+        dispatch = [m for m in requests if m[8] == 2]
+        if dispatch:
+            self.assertEqual([m[8] for m in requests], [0, 0, 2])
+            self.assertNotEqual(requests[0][9:14], requests[1][9:14])
+            self.assertEqual(requests[1][9:], requests[2][9:])
+            self.assertIn(("pcm", 1), events)
+            self.assertLess(events.index(("pcm", 1)), events.index(("op", 2)))
+            self.assertFalse(c.card.writes)
+            name, raw = c.card.projects[5]
+            raw = bytearray(raw)
+            raw[0x28D30] = 83
+            if post_ref:
+                raw[0x28CEC] = 4
+            c.card.projects[5] = (name, bytes(raw))
+            crc = zlib.crc32(raw)
+            result = PREFIX + [3] + dispatch[0][9:16] + [0] + [
+                (crc >> i) & 127 for i in (28, 21, 14, 7, 0)] + [247]
+            if silence:
+                c.pump(6500)
+                self.assertEqual(c.fm1_value("ns_held"), 0)
+                c._hub_in(result)  # even a matching late success cannot restart
+                c.pump(1000)
+                self.assertEqual(len(requests), 3)
+            else:
+                c._hub_in(result)
+                c.pump(30000)
+        else:
+            self.assertEqual(c.card.projects, before_projects)
+        self.assertTrue(all(c.card.samples.get(k) == v for k, v in before_samples.items()))
+        self.assertEqual(c.card.projects[0], before_projects[0])
+        self.assertEqual(c.fm1_value("ns_held"), 0, c.hub_log_text(20))
+        return c, dispatch, events
+
+    def test_two_slots_must_refuse_before_native_dispatch(self):
+        c, dispatch, _ = self.attempt({2, 3})
+        self.assertFalse(dispatch, "native save dispatched without room for title")
+        self.assertFalse(c.card.writes)
+        self.assertEqual(c.fm1_value("ns_refused"), 1)
+
+    def test_three_slots_publish_frozen_revision(self):
+        c, dispatch, events = self.attempt({2, 3, 4})
+        self.assertEqual(len(dispatch), 1)
+        self.assertIn(("pcm", 3), events)
+        self.assertEqual(len(c.card.written), 3, c.hub_log_text(25))
+        self.assertEqual(c.fm1_value("ns_result"), 1)
+        slot = c.card.written[1][0]
+        self.assertEqual(c.card.samples[slot][1][knobs.CUTOFF_AT] & 127, c.join_cutoff)
+        crc = zlib.crc32(c.card.projects[5][1])
+        self.assertEqual(int.from_bytes(c.card.samples[slot][1][64:68], "little"), crc)
+        raw = c.card.samples[c.card.written[-1][0]][1]
+        self.assertEqual(raw[44:58], b"CBN1" + bytes([1, 7, 5, 2]) + crc.to_bytes(4, "little") + b"AA")
+        self.assertEqual(int.from_bytes(raw[120:124], "little"), zlib.crc32(raw[44:120]))
+        self.assertEqual(c.fm1_value("bp_focus_value"), c.join_cutoff - 8)
+
+    def test_preflight_requires_fresh_ready_after_old_lease(self):
+        c, dispatch, _ = self.attempt({2, 3, 4}, stale_ready=True)
+        self.assertEqual(len(dispatch), 1)
+        self.assertEqual(c.fm1_value("ns_result"), 1)
+
+    def test_silent_native_result_cannot_restart_after_preflight(self):
+        c, dispatch, _ = self.attempt({2, 3, 4}, silence=True)
+        self.assertEqual(len(dispatch), 1)
+        self.assertFalse(c.card.writes)
+        self.assertEqual(c.fm1_value("ns_result"), 0)
+
+    def test_post_save_reference_blocks_buddy_writes(self):
+        c, dispatch, _ = self.attempt({2, 3, 4}, post_ref=True)
+        self.assertEqual(len(dispatch), 1)
+        self.assertEqual(c.card.projects[5][1][0x28CEC], 4)
+        self.assertFalse(c.card.writes)
+        self.assertEqual(c.fm1_value("ns_result"), 0)
+        self.assertEqual(c.fm1_value("ns_refused"), 1)
+
+    def test_transport_start_during_preflight_prevents_dispatch(self):
+        c, dispatch, _ = self.attempt({2, 3, 4}, start=True)
+        self.assertFalse(dispatch)
+        self.assertFalse(c.card.writes)
+        self.assertEqual(c.fm1_value("ns_refused"), 1)
+
+    def test_missing_but_referenced_slot_is_not_free(self):
+        c, dispatch, _ = self.attempt({2, 3, 4}, pre_ref=True)
+        self.assertFalse(dispatch)
+        self.assertFalse(c.card.writes)
+        self.assertEqual(c.fm1_value("ns_refused"), 1)
+
+    def test_late_pcm_row_blocks_first_buddy_write(self):
+        c, dispatch, _ = self.attempt({2, 3, 4}, late_row=True)
+        self.assertEqual(len(dispatch), 1)
+        self.assertEqual(c.card.samples[4], ("04_New.wav", b"preserve"))
+        self.assertFalse(c.card.writes)
+        self.assertEqual(c.fm1_value("ns_refused"), 1)
+
+    def test_prior_or_malformed_archive_is_not_overwritten(self):
+        for name in ("10_CB Title 06-0001.wav", "10_CB Parts 06-BAD.wav", "10_CB Knobs 06-0001.wav"):
+            with self.subTest(name=name):
+                c, dispatch, _ = self.attempt({2, 3, 4}, prior=name)
+                self.assertFalse(dispatch)
+                self.assertFalse(c.card.writes)
+                self.assertEqual(c.fm1_value("ns_refused"), 1)
+
+    def test_duplicate_pcm_row_refuses_before_native_dispatch(self):
+        c, dispatch, _ = self.attempt({2, 3, 4}, corrupt=True)
+        self.assertFalse(dispatch)
+        self.assertFalse(c.card.writes)
+        self.assertEqual(c.fm1_value("ns_refused"), 1)
+
+
+# The successor's first-revision cases are separate from the historical
+# linked handshake cases (which intentionally reproduce #1237 unchanged).
+for _name in dir(NativeSaveHub):
+    if _name.startswith("test_") and _name not in PreflightNativeSaveHub.__dict__:
+        setattr(PreflightNativeSaveHub, _name, None)

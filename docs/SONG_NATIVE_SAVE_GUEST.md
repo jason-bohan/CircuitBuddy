@@ -130,3 +130,43 @@ knob edit, wrong CRC, failed Knobs readback, project change and late result.
   capacity for all three Buddy files, and resolve the live-store change
   across file sessions. Test interruption, reconnect, a second editor and
   the actual USB dock. Leave #1231 open until those cases are addressed.
+
+## Separate compiled-host capacity experiment
+
+`PreflightNativeSaveHub` uses the same temporary-host writer and a deterministic
+native peer, not the Renode guest. It enables the experimental first-revision
+preflight only in that host. The historical guest route above is intentionally
+unchanged because its live-store disturbance has not been resolved.
+
+At the explicit name SAVE, the host freezes the Buddy Parts, Knobs and title.
+It uses the actual strict PCM directory and complete, sealed saved-project
+reference scan to require three empty, unreferenced slots. Prior same-project
+Parts, Knobs, title or legacy archive-family rows refuse this first-revision experiment rather than
+rotate or recover an older revision. No native SAVE is issued on a short card.
+The earlier READY only established provisional capability: the read-only scan
+closes before a new transaction probes for the two-second READY lease. A stale
+READY cannot confirm the new request. After independent native readback, the
+host scans the actual saved references and fresh PCM directory again. It also
+requires three slots at the existing Parts writer's final allocation, so a
+newly occupied or referenced slot cannot consume the title's space before
+Parts is written. A failed check after native commit explicitly reports that
+native SAVE happened but Buddy preflight refused; it is not a rollback.
+
+```sh
+PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store:tests/linked \
+  python3 -m unittest test_song_native_save_handshake_hub.PreflightNativeSaveHub
+```
+
+The fail-first fixture had two empty slots: the earlier experiment sent op 2,
+changed the synthetic native project, wrote Parts and Knobs, and had no title.
+The new route refuses before op 2, while exactly three safe slots allows all
+three verified writes and the frozen cutoff (a subsequent edit stays live).
+Tests also cover a missing but referenced slot, malformed duplicate PCM rows,
+prior or malformed archive rows, transport start during preflight, a new native reference after SAVE, a late occupied row before
+Parts allocation, stale readiness, and silence after dispatch with a late result.
+
+This proves the ordering and capacity guard against synthetic file-service
+responses only. It does not reserve physical space against a concurrent editor,
+restore previous native bytes, bind a renamed title to the whole revision, or
+prove that the additional file sessions preserve live edits in the guest.
+Do not enable production routing or treat these results as a hardware pass.

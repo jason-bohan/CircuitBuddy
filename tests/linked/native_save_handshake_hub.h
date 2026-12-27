@@ -12,17 +12,112 @@ static uint32_t ns_test_lease(void){
         1u+f->save_page:0;
 }
 
+/* Opt-in successor experiment. Keep the historical real-guest proof's
+   wiring unchanged: its known live-store disturbance is still unresolved.
+   These extra read-only sessions run only in a deterministic test host. */
+enum { NSP_IDLE, NSP_PRE_SCAN, NSP_PRE_LIST, NSP_PRE_DRAIN, NSP_READY,
+       NSP_POST_SCAN, NSP_POST_LIST, NSP_POST_DRAIN };
+static uint8_t ns_pf_phase,ns_pf_prior,ns_pf_refused,ns_pf_final;
+static struct sns_context ns_pf_target;
+static uint32_t ns_pf_lease;
+static int ns_pf_match(void){
+    struct sns_context live=ns_test_live();struct sb_state *s=sb();
+    return s && s->joined && s->detail && live.stopped && live.epoch==ns_pf_target.epoch &&
+        live.pack==ns_pf_target.pack && live.slot==ns_pf_target.slot &&
+        ns_test_lease()==ns_pf_lease && ns_pf_lease;
+}
 static void ns_test_drop(void){
+    unsigned pf=ns_pf_phase;
+    if(pf && (prg_owner()==PRG_PARTS || direct.job==DR_PART_LIST))direct_end();
+    ns_pf_phase=NSP_IDLE;ns_pf_final=0;
+    if(pf)prg_release(PRG_PARTS);
     sns_cancel(&ns_test_gate);
     struct hpf_state *f=hpf(0);
     if(f && f->phase==HPF_SAVE_SETTINGS){
         f->phase=HPF_IDLE;f->load_pending=0;hpf_release();
         bp_store_drop_snapshot();bs_join_status(BS_REFUSED,"Native SAVE unverified");
-    }
+    }else if(pf){bp_store_drop_snapshot();bs_join_status(BS_REFUSED,"Native SAVE unverified");}
 }
 /* The name comes from the real editor. Keep a private copy across both
    verified writes, then use the guarded title writer exactly once. */
 static struct song_name_editor ns_name;
+static void ns_pf_fail(const char *why){
+    unsigned post=ns_test_gate.phase==SNS_VERIFIED;
+    ns_pf_refused=1;ns_name.length=0;ns_test_drop();
+    bs_join_status(BS_REFUSED,post?"Native saved; Buddy preflight refused":why);
+}
+static int ns_pf_start(unsigned post){
+    ns_pf_phase=post?NSP_POST_SCAN:NSP_PRE_SCAN;ns_pf_prior=0;
+    if(!ns_pf_match() || direct.job!=DR_IDLE || direct.close_pending ||
+       !prg_start(PRG_PARTS,ns_pf_target.pack)){
+        ns_pf_fail(post?"Native saved; Buddy preflight refused":"SAVE preflight refused");return 0;
+    }
+    return 1;
+}
+static void ns_pf_row(unsigned id,const uint8_t *name,unsigned len){
+    if((ns_pf_phase==NSP_PRE_LIST || ns_pf_phase==NSP_POST_LIST || ns_pf_final) &&
+       (st_locator(id,name,len,ns_pf_target.slot) ||
+        sc_archive_project(name,len,1)==ns_pf_target.slot+1u))ns_pf_prior=1;
+}
+/* Use the actual strict PCM listing and sealed pack-reference scan. No
+   speculative reuse or deletion of previous archives in this first-revision
+   experiment. A referenced but absent sample is NOT a new free slot. */
+static int ns_pf_list_done(void){
+    unsigned phase=ns_pf_phase;struct hpf_state *f=hpf(0);
+    const unsigned final=ns_pf_final && f && f->phase==HPF_ALLOC_LIST;
+    if(phase!=NSP_PRE_LIST && phase!=NSP_POST_LIST && !final)return 0;
+    struct pack_ref_guard *g=prg();
+    unsigned safe=0;
+    if(g && g->stage==PRG_SEALED && g->owner==PRG_PARTS && ns_pf_match())
+        for(unsigned i=0;i<128;i++)safe+=!((direct.seen[i/8]|g->refs[i/8])&(1u<<(i%8)));
+    if(safe<3 || !f || f->listed || bs_knob_files || ns_pf_prior){
+        /* A third row can disappear after post-SAVE preflight. Refuse at
+           the existing writer's final allocation too, before its first write. */
+        if(final){direct_end();f->phase=HPF_IDLE;f->load_pending=0;hpf_release();bp_store_drop_snapshot();}
+        ns_pf_fail(phase==NSP_POST_LIST?"Native saved; Buddy preflight refused":"Need 3 safe slots; nothing saved");return 1;
+    }
+    if(final){ns_pf_final=0;return 0;}   /* ordinary writer now owns the lease */
+    direct_end();prg_release(PRG_PARTS);direct.quiet=plat_ms()+250;
+    ns_pf_phase=phase==NSP_PRE_LIST?NSP_PRE_DRAIN:NSP_POST_DRAIN;return 1;
+}
+static int ns_test_fresh_probe(void){
+    struct sns_context live=ns_test_live();uint8_t msg[SNS_SHORT];
+    unsigned n=sns_probe(&ns_test_gate,&live,ns_test_gate.tx+1u,plat_ms(),6000,msg);
+    return n && cb_usb_midi_send_sysex(TO_USB,msg,n);
+}
+static int ns_test_send_confirm(void){
+    struct sns_context live=ns_test_live();uint8_t msg[SNS_SHORT];
+    unsigned n=sns_confirm(&ns_test_gate,&live,plat_ms(),ns_test_lease(),msg);
+    return n && cb_usb_midi_send_sysex(TO_USB,msg,n);
+}
+static int ns_pf_poll(void){
+    if(!ns_pf_phase)return 0;
+    if(!ns_pf_match()){ns_pf_fail("SAVE identity or snapshot changed");return 1;}
+    if(ns_pf_phase==NSP_PRE_SCAN || ns_pf_phase==NSP_POST_SCAN){
+        int state=prg_owner()==PRG_PARTS?prg_tick():-1;
+        if(state<0){ns_pf_fail("SAVE references unverified");return 1;}
+        if(!state && direct.job==DR_IDLE && !direct.quiet && !direct.close_pending){
+            ns_pf_phase=ns_pf_phase==NSP_PRE_SCAN?NSP_PRE_LIST:NSP_POST_LIST;
+            direct_begin(DR_PART_LIST);
+        }
+    }else if((ns_pf_phase==NSP_PRE_LIST || ns_pf_phase==NSP_POST_LIST) &&
+             (direct.job!=DR_PART_LIST || prg_owner()!=PRG_PARTS)){
+        ns_pf_fail("SAVE directory unverified");
+    }else if(ns_pf_phase==NSP_PRE_DRAIN && direct.job==DR_IDLE && !direct.quiet && !direct.close_pending){
+        ns_pf_phase=NSP_READY;
+        if(!ns_test_fresh_probe())ns_pf_fail("SAVE probe refused");
+    }else if(ns_pf_phase==NSP_READY){
+        struct sns_context live=ns_test_live();
+        if(!sns_poll(&ns_test_gate,&live,plat_ms()))ns_pf_fail("SAVE readiness unverified");
+        else if(ns_test_gate.phase==SNS_READY){
+            if(!ns_test_send_confirm())ns_pf_fail("SAVE request refused");
+            else ns_pf_phase=NSP_IDLE;
+        }
+    }else if(ns_pf_phase==NSP_POST_DRAIN && direct.job==DR_IDLE && !direct.quiet && !direct.close_pending){
+        ns_pf_phase=NSP_IDLE;ns_pf_final=1;direct_begin(DR_PART_SETTINGS);
+    }
+    return 1;
+}
 static void ns_test_publish(void){
     struct sb_state *s=sb();
     if(!s || !s->joined || ns_test_gate.phase!=SNS_VERIFIED || !ns_name.length ||
@@ -39,15 +134,17 @@ static void ns_test_publish(void){
     ns_name.length=0;
     sb_title_input(s,1u<<B_SAVE,0,0,0);
 }
-static void ns_test_poll(void){
+static int ns_test_poll(void){
+    if(ns_pf_poll())return 1;
     ns_test_publish();
-    if(!sns_pending(&ns_test_gate))return;
+    if(!sns_pending(&ns_test_gate))return 0;
     struct sns_context live=ns_test_live();
     if(!sns_poll(&ns_test_gate,&live,plat_ms()) ||
        (ns_test_gate.phase==SNS_READBACK && direct.job!=DR_SONG_PROJECT)){
         if(direct.job==DR_SONG_PROJECT)direct_end();
         ns_test_drop();
     }
+    return 0;
 }
 /* A probe is read-only. Keep the live editor until SAVE so a timeout
    cannot discard a draft and the snapshot includes edits after READY. */
@@ -78,10 +175,14 @@ static int ns_test_take_title(void){
     ns_name=e;sb_filter_release(s);return 1;
 }
 static void ns_test_confirm(void){
-    uint8_t msg[SNS_SHORT];
-    struct sns_context live=ns_test_live();
-    unsigned n=sns_confirm(&ns_test_gate,&live,plat_ms(),ns_test_lease(),msg);
-    if(!n || !cb_usb_midi_send_sysex(TO_USB,msg,n))ns_test_drop();
+    if(NS_TEST_PREFLIGHT && ns_name.length){
+        ns_pf_target=ns_test_live();ns_pf_lease=ns_test_lease();ns_pf_refused=0;
+        /* The editor's earlier READY is only capability evidence. The long
+           read-only scan cannot spend that lease. Freeze, then negotiate a
+           new transaction after all preflight reads have closed. */
+        sns_cancel(&ns_test_gate);ns_pf_start(0);return;
+    }
+    if(!ns_test_send_confirm())ns_test_drop();
 }
 
 static void ns_test_frame(unsigned n){
@@ -90,7 +191,9 @@ static void ns_test_frame(unsigned n){
     struct sns_context live=ns_test_live();
     unsigned before=ns_test_gate.phase;
     sns_receive(&ns_test_gate,&live,plat_ms(),msg,n+1);
-    if(!sns_pending(&ns_test_gate)){ns_test_drop();return;}
+    if(!sns_pending(&ns_test_gate)){
+        if(ns_pf_phase)ns_pf_fail("SAVE readiness unverified");else ns_test_drop();return;
+    }
     if(before!=SNS_SENT || ns_test_gate.phase!=SNS_READBACK)return;
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
     if(!s || !s->joined || !d || !ns_test_lease() || direct.job!=DR_IDLE ||
@@ -110,6 +213,7 @@ static int ns_test_read_done(void){
     direct_end();s->phase=SB_READY;
     if(!sns_finish(&ns_test_gate,&live,plat_ms(),ns_test_lease(),&r)){ns_test_drop();return 1;}
     bs_native.crc=r.crc;bs_native.valid=1;
+    if(NS_TEST_PREFLIGHT && ns_name.length){ns_pf_start(1);return 1;}
     direct_begin(DR_PART_SETTINGS);
     return 1;
 }
