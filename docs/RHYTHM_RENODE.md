@@ -77,3 +77,102 @@ The remaining dependency is an independently verified DSP-side implementation of
 Since then a one-word stand-in on SPI2 answers this status query, so the boot continues to USB; see [How the Rhythm's main chip talks to its sound chip](RHYTHM_DSP_LINK.md) for the link and the roadmap to real DSP sound. When the live bridge attaches a card it swaps in the memory-backed stand-in (`RhythmDspStandIn.cs`), because with the one-word stand-in the firmware keeps resetting the sound chip and refuses file sessions.
 
 The raw trace paths above are local to the test checkout. The repository keeps the model, test commands and findings. Once the endpoint produces a genuine 7474 reply, the paired runner can open Packs on the FM-1 and trace displayed names back to the Rhythm.
+
+## Native SAVE investigation (#1231)
+
+These probes run in Renode only. Keep the stage, images and traces local.
+A file read can include the whole saved project. Use a **synthetic SD pack**
+with a known project, distinct control slot and backed-up seed. An empty
+Modules card cannot test a song. Do not point these commands at a drive.
+
+### Storage control without Rhythm firmware
+
+```sh
+model=tools/rhythm-renode
+renode=/path/to/renode
+python3 "$model/sd_persistence_probe.py" --renode "$renode"
+```
+
+On Renode 1.17.1 this passed with three separate processes. The default
+nonpersistent card accepted a 512-byte change at byte 4096 without changing
+the 8 MiB seed. Opt-in persistence changed exactly that sector on a fresh
+copy. The third process read the same sector from the copy. The probe calls
+the SD model directly. It exercises neither the guest CPU nor FAT, DMA or
+the stock SAVE command. The DSP and live bridge defaults remain nonpersistent.
+
+### Find the guest switch
+
+Use the prepared 7474 stage from the flash check above, including the
+panel and USB board files, rhythm.bin and synthetic nor.bin. On the Windows
+bench the stage was reported under
+`C:\repos\cb-modules-offline\build\rhythm-renode\midi-verified-4`.
+Run from Linux or a working WSL session with dosfstools and mtools.
+
+```sh
+stage=/path/to/midi-verified-4
+python3 "$model/save_key_probe.py" --stage "$stage" --renode "$renode" --scan
+```
+
+This separate guest presses panel switches on an ephemeral synthetic card.
+It checks the known Play switch and looks for one switch producing logical
+button 25 down and up in coherent [devkit 09 input log pages](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/tools/inputlog.py).
+If the build lacks the log or the control fails, stop. Do not substitute
+25 as a scan position. The log precedes input routing. A match alone cannot
+tell whether stock firmware handled SAVE.
+
+### Collect control traces
+
+```sh
+seed=/path/to/disposable-synthetic.img
+run=$(mktemp -d)
+trace() {
+    python3 "$model/native_save_trace.py" --stage "$stage" --renode "$renode" \
+        --observe-ms 5000 "$@"
+}
+trace --sd-image "$seed" --out "$run/baseline.json"
+```
+
+The default trace sends no panel actions. For an independently mapped
+switch, set `position` and `bit` from the mapping and set `pack` and `slot`
+to the **zero-based protocol IDs** of the synthetic project. These separate
+launches test traffic and saved-file visibility. They do not select the
+project or manufacture a live edit.
+
+```sh
+trace --sd-image "$seed" --out "$run/arm.json" --verified-save-key "$position" "$bit"
+trace --sd-image "$seed" --out "$run/confirm.json" --verified-save-key "$position" "$bit" \
+    --confirm --sd-output "$run/after.img" --read-project "$pack" "$slot"
+trace --sd-image "$run/after.img" --out "$run/cold.json" --read-project "$pack" "$slot"
+```
+
+Only a new file can receive persistent SD changes. Discard incomplete runs.
+The output image must hash to the next run's seed hash. Each fresh guest
+reloads seed NOR, so internal-pack persistence remains untested.
+The trace separates queued input, baseline, press and release, a bounded
+post window and optional file-service readback. Time is guest poll time.
+Two events in one poll have unresolved completion order. Keep raw transfers
+including channel MIDI. The file-service ACK belongs to the readback.
+
+### What counts as native proof
+
+1. In a prepared, stopped guest verify the active SD pack and slot and
+   record the old file. Make a distinctive unsaved edit in native RAM.
+   Use `native_save_trace.capture(guest, verified_save_key=(position, bit),
+   confirm=True, observe_ms=5000, read_project=(pack, slot))` on that **same**
+   guest. Never retry a silent confirmation automatically.
+2. Compare the exact edited field and saved bytes at the target, unchanged
+   control slot, and a fresh process booted only from the exported storage.
+   Load the control first, then the target. Verify the edit is actually
+   applied. A matching file hash alone proves no live reload.
+3. Compare arm-only, cancel, Save Lock, rejected or wrong destination, and
+   unchanged native data with edited Buddy data. A candidate completion
+   signal must distinguish these outcomes. Neither Grid's `AF 4B 01`,
+   a project-selection beacon, an SD command nor elapsed time qualifies.
+4. Freeze Buddy state at confirmation. Delay the native response and make
+   a later edit. Verify the saved revision still matches confirmation.
+   Only after native proof should the FM-1 commit Parts, Knobs and title,
+   then check cold search by name. Preserve a recoverable prior native
+   revision before promising recovery across same-slot interruption.
+
+All reports leave native SAVE unverified. No physical or FM-1 remote SAVE
+capability follows from a guest button injection.

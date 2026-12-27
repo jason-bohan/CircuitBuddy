@@ -77,6 +77,21 @@ class LiveRhythmUsbServer(RhythmUsbProbe):
             self.out(self.writer, self.out_ep, raw)
         return self.pump(tick_ms, step_ms)
 
+    def usb_trace(self, since=None):
+        """Read raw transfers since a previous cursor, draining IN without ticking.
+
+        No cursor starts a new observation at the current position. Keep
+        already queued events in this initial drain, before any panel action.
+        """
+        rows = self.capture["usb"]
+        start = len(rows) if since is None else int(since)
+        if not 0 <= start <= len(rows):
+            raise ValueError("invalid USB trace cursor")
+        for _ in range(256):
+            if self.packet(self.reader, self.in_ep) is None:
+                return {"ok": True, "ms": self.ms, "cursor": len(rows), "usb": rows[start:]}
+        raise ValueError("USB trace drain saturated; phase boundary uncertain")
+
     def pump(self, total_ms=20, step_ms=5):
         packets = self.drain_in()
         elapsed = 0
@@ -134,6 +149,8 @@ def serve_usb_bridge(machine, host="127.0.0.1", port=0, port_file=None, boot_ms=
                         try:
                             if cmd == "ping":
                                 resp = {"ok": True, "ms": server.ms, "enum": enum_info}
+                            elif cmd == "usb_trace":
+                                resp = server.usb_trace(req.get("since"))
                             elif cmd == "tick":
                                 ms = int(req.get("ms", 20))
                                 step_ms = int(req.get("step_ms", 5))
