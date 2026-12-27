@@ -416,3 +416,58 @@ and cold Open, explicit refusal and truncated Parts header, older
 compiled reader/browser decoder rejection, and actual legacy v2
 Parts-only automatic recall. The completed marked song restored the
 same two notes and frozen Cutoff; all recall paths were read-only.
+
+## Append a second managed revision experiment (unchanged native)
+
+The first-revision route intentionally refused existing archive history.
+The fail-first case now uses actual marked managed writer output A (title
+AA), plus a distinct live B draft and explicit AAA rename in a separate
+temporary host on the **same saved native file**. The first-only probe
+returned false rather than save B. This experiment is limited to exactly
+one existing complete generation of each archive family; it is not
+permission to rotate, overwrite or reclaim a prior copy.
+
+At B confirmation the isolated successor freezes the new performance
+and editor name, the previously inspected title record and native CRC.
+The existing sealed pack reference scan and strict directory must find
+three new safe PCM IDs and exactly the prior Parts, Knobs and title
+locators, generation 1. The actual file service independently reads
+each old archive before native dispatch: marked Parts with the
+non-applying real Parts parser, verified v4 Knobs framing, unique rows and
+pairing, and the title with its exact record and embedded/core CRC.
+The candidate binding must validate the same native, Parts and title;
+the inspected native file is read again before requesting fresh READY.
+The verified native completion must have the same CRC as A. If it
+changes, native history is not retained by this experiment and the Buddy
+writes are refused. The prior three files are reread after completion
+and compared byte-for-byte with those earlier observations, and the final
+ordinary allocation must still find the exact old locators and three
+fresh addresses. Prior bytes are not written or rotated. The actual
+generation-2 Parts/Knobs/title writers persist the new performance and
+rename. The v4 pairing records the actual new marked Parts and new title
+core, and title readback remains its commit point.
+
+The fixture captures the actual media at the B Parts/Knobs and
+Knobs/title boundaries. An independent candidate verifier can distinguish
+the old complete A, incomplete B and completed new cohort from those
+real writer bytes. The old A bytes can still be reopened when its cohort
+is isolated. This does **not** implement actual multi-revision Previous
+selection on the full pack; that is a separate reader integration step.
+A changed saved native file requires retained historical native bytes,
+not a guessed rollback. This dedicated experiment deliberately refuses
+assigned takes, multiple prior generations, malformed/changed old
+cohorts or insufficient fresh space. A real concurrent-editor lease,
+physical capacity, prior live-RAM preservation, production format
+migration, native guest continuity and dock acceptance remain open.
+The temporary host buffers are not a production memory-budget design.
+
+The focused cases passed: the complete B writes only slots 5/6/7
+(generation 2, AAA) with different Parts payload and frozen Cutoff;
+all A files in slots 2/3/4 remain unchanged. The actual cut snapshots
+show the candidate binding rejecting incomplete B and offering the
+verified A, while uncut B verifies. The isolated old A cohort still
+reopens with its actual notes and Cutoff. Corrupt prior Knobs, a valid
+different prior title with the same whole-file CRC, two free slots, and
+native change before dispatch refuse without a native request. Native
+change or prior archive mutation after dispatch refuse new Buddy writes.
+A late third-slot loss at final allocation refuses without rotation.
