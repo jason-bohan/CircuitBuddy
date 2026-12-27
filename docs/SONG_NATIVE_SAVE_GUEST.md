@@ -364,3 +364,55 @@ Open, and the real legacy v3 writer control retained two notes and its
 saved Cutoff without using Songs. Start and native project change during
 the probe did not apply Parts; both required a fresh classification.
 No test wrote media on recall.
+
+## Parts intent marker experiment (before the Knobs write)
+
+The preceding version probe cannot classify an interruption **after Parts
+but before Knobs** when the actual Parts WAV is still a legacy v2 file.
+The fail-first fixture captures the actual synthetic card at the first
+Knobs upload header, after Parts naming, readback and final settings
+verification. No Knobs or title file exists at that instant. With the
+original candidate writer and the #1242 auto-recall host, normal native
+Project selection then applied two Buddy notes: the cut looked like a
+legitimate old Parts-only save.
+
+The next opt-in writer emits an **unassigned CBP1 Parts version 3** marker
+in that same actual WAV, only for the verified-native managed first
+revision. The writer latches the header version at Parts write preparation;
+its payload layout stays the same as version 2. The existing
+actual Parts writer checks the whole marked file, and the candidate v4
+Knobs pairs with its exact size and CRC. No extra PCM address is needed.
+The dedicated successor auto-recall host probes all listed Parts versions
+before the existing Knobs probes and parks a marked file even when no
+Knobs or title exists. An incomplete/unreadable recognition probe cannot
+establish ordinary legacy media. An actual v2 Parts-only legacy save can
+still recall automatically. This is a conservative full-file probe in
+the synthetic host, not a claim about hardware read speed.
+
+The dedicated explicit Open accepts the marked layout only through the
+existing non-applying Parts verifier and exact managed v4 pairing/title
+gate; only a verified reread is replayed into the real Parts parser.
+The old, uninstrumented compiled FM-1 parser and the existing browser
+standalone Parts decoder reject the unsupported marker for a single
+first-generation file. Their behaviour with an unrelated older fallback
+or arbitrary malformed/renamed files is **not** a general compatibility
+or migration contract. Neither candidate format is assigned in released
+firmware, and old builds must not receive candidate media.
+
+The marker addresses the actual cut at the Parts/Knobs boundary. It is
+not a durable record **before** native dispatch and cannot roll back
+native bytes already committed. A first revision with no Parts at all
+has no new Buddy data to apply; existing revisions need their own retained
+native bytes and recovery contract. A corrupted version byte that happens
+to describe otherwise valid legacy bytes cannot be distinguished without
+a separately trusted intent/identity record. Prior live-RAM preservation,
+assigned takes, historical native PCM, concurrent-editor leases, actual
+storage capacity, the real guest's live state continuity, and physical
+verification remain open.
+
+Seven focused cases passed using the latched writer: actual snapshots
+before Parts and immediately before Knobs, valid complete marked save
+and cold Open, explicit refusal and truncated Parts header, older
+compiled reader/browser decoder rejection, and actual legacy v2
+Parts-only automatic recall. The completed marked song restored the
+same two notes and frozen Cutoff; all recall paths were read-only.
