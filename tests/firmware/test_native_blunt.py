@@ -33,10 +33,18 @@ def blunt_module(abi=3, patterns=None):
     cpu.mem_write(0x0806a570, struct.pack("<8I", 0x31485243, abi, 0, 0, 0, 0, 0, address+1))
     cpu.mem_write(address, bytes.fromhex("7047"))
     messages = []
+    refused = []
+    attempts = []
 
     def send(c, *args):
-        messages.append(c.reg_read(UC_ARM_REG_R0))
-        c.reg_write(UC_ARM_REG_R0, 1)
+        word = c.reg_read(UC_ARM_REG_R0)
+        attempts.append(word)
+        if refused and word == refused[0]:
+            refused.pop(0)
+            c.reg_write(UC_ARM_REG_R0, 0)
+        else:
+            messages.append(word)
+            c.reg_write(UC_ARM_REG_R0, 1)
 
     cpu.hook_add(UC_HOOK_CODE, send, begin=address, end=address)
     def call(entry, *args):
@@ -67,6 +75,8 @@ def blunt_module(abi=3, patterns=None):
         cpu.mem_write(0x3f4, struct.pack("<I", 0x44000000 | seq << 16 | (1 if ok else 2)))
         return tracks
 
+    call.refused = refused
+    call.attempts = attempts
     call.service = service
     call.mailbox = lambda: struct.unpack("<I", cpu.mem_read(0x3f4, 4))[0]
     call.clock = clock
@@ -616,6 +626,135 @@ class SplitKeyboard(unittest.TestCase):
         call(event, 1, 0, 256|100)    # the top row picks tracks again: track 1 joins 4-6
         call(tick, 1)
         self.assertEqual(messages, [0xab | 124 << 8 | 0x39 << 16])
+
+    def release_rig(self):
+        call, (init, tick, event), messages = blunt_module(4, [[False]*32 for _ in range(8)])
+        call(init)
+        for lane in (3, 4, 5):
+            call(event, 1, lane, 256|100)
+            call(event, 1, lane, 0)
+        call(tick, 1)
+        call.service()
+        beacon = messages.pop()
+        call(event, 2, 9, 1)
+        call(event, 2, 9, 0)
+        return call, tick, event, messages, beacon
+
+    def test_refused_release_retries_on_pad_up_or_note_exit_and_keeps_fm1_voice(self):
+        target = 0xa5 | 24 << 8
+        for action in ("pad-up", "Note exit"):
+            for refuse in (False, True):
+                with self.subTest(action=action, refuse=refuse):
+                    call, tick, event, messages, beacon = self.release_rig()
+                    call(event, 1, 24, 256|200)
+                    attack = messages.pop()
+                    if refuse:
+                        call.refused.append(target)
+                    if action == "pad-up":
+                        call(event, 1, 24, 0)
+                    else:
+                        call(event, 2, 9, 1)
+                    for n in range(2, 33):
+                        call.service()
+                        self.assertEqual(call(tick, n), 1)
+                    self.assertFalse(call.refused)
+                    self.assertTrue(all(w in (target, beacon) for w in messages))
+                    self.assertEqual(messages.count(target), 1)
+                    self.assertEqual(call.attempts.count(target), 2 if refuse else 1)
+                    self.assertIn(beacon, messages)
+
+                    # Only words accepted by the actual module's sink reach the compiled FM-1.
+                    def packet(word):
+                        return "usbh pkt " + (word*256 + 10).to_bytes(4, "little").hex()
+
+                    script = open_blunt(packet(beacon), "80_Blunt.wav") + [
+                        "wait 60", packet(beacon), packet(attack), "wait 50", "key 7 down", "wait 50"
+                    ]
+                    for word in messages:
+                        script += [packet(word), "wait 50"]
+                    out, _, midi = run(script + ["wait 500", packet(beacon)])
+                    self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                    events = note_events(midi)
+                    self.assertEqual([(s,k) for _,s,k in events if s >> 4 == 9],
+                                     [(0x93,29),(0x94,60)])
+                    self.assertEqual([(s,k) for _,s,k in events if s >> 4 == 8], [(0x83,29)])
+
+    def test_refused_release_of_shared_pitch_leaves_independent_fm1_key_held(self):
+        call, tick, event, messages, beacon = self.release_rig()
+        call(event, 1, 15, 256|200)  # Rhythm upper C is the FM-1's lowest key, pitch 53.
+        attack = messages.pop()
+        release = attack & 0xffff
+        call.refused.append(release)
+        call(event, 1, 15, 0)
+        for n in range(2, 18):
+            call.service()
+            call(tick, n)
+        self.assertEqual(messages.count(release), 1)
+
+        def packet(word):
+            return "usbh pkt " + (word*256 + 10).to_bytes(4, "little").hex()
+
+        script = open_blunt(packet(beacon), "80_Blunt.wav") + [
+            "wait 60", packet(beacon), "key 0 down", "wait 50", packet(attack), "wait 50"
+        ]
+        for word in messages:
+            script += [packet(word), "wait 100"]
+        script += ["wait 400", packet(beacon)]
+        out, _, midi = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual([(s,k) for _,s,k in note_events(midi)], [(0x93,53)])
+        out, _, midi = run(script + ["key 0 up", "wait 500", packet(beacon)])
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual([(s,k) for _,s,k in note_events(midi)], [(0x93,53),(0x83,53)])
+
+    def test_refused_release_repress_and_shared_c_do_not_send_a_stale_off(self):
+        for first, second in ((24, 24), (8, 31), (31, 8)):
+            with self.subTest(first=first, second=second):
+                call, tick, event, messages, beacon = self.release_rig()
+                attack = 0xa5 | (24 if first == 24 else 36) << 8 | 100 << 16
+                release = attack & 0xffff
+                call(event, 1, first, 256|200)
+                call.refused.append(release)
+                call(event, 1, first, 0)
+                call(event, 1, second, 256|200)
+                for n in range(2, 10):
+                    call.service()
+                    call(tick, n)
+                self.assertEqual([w for w in messages if w != beacon], [attack])
+                call(event, 1, second, 0)
+                for n in range(10, 20):
+                    call.service()
+                    call(tick, n)
+                self.assertEqual([w for w in messages if w != beacon], [attack, release])
+
+    def test_persistent_release_refusal_retries_without_stalling_picker_or_projects_exit(self):
+        call, tick, event, messages, beacon = self.release_rig()
+        call(event, 1, 24, 256|200)
+        target = 0xa5 | 24 << 8
+        call.refused.extend([target]*100)
+        call(event, 2, 9, 1)
+        for n in range(2, 20):
+            call.service()
+            self.assertEqual(call(tick, n), 1)
+        self.assertGreater(call.attempts.count(target), 1)
+        self.assertNotIn(target, messages)
+        self.assertIn(beacon, messages)
+        call.refused.clear()
+        call.service()
+        call(tick, 20)
+        self.assertEqual(messages.count(target), 1)
+        # A rejected release during Projects exit must not strand the Rhythm in the module.
+        call(event, 2, 9, 1)
+        call(event, 1, 24, 256|200)
+        call.refused.extend([target]*100)
+        call(event, 2, 26, 1)
+        for n in range(21, 25):
+            call.service()
+            if not call(tick, n):
+                break
+        else:
+            self.fail("Projects exit hung while release was refused")
+        self.assertEqual(messages[-1], 0x507eab)
 
     def test_note_chooses_tracks_three_to_eight_in_one_tap(self):
         call, (init, tick, event), messages = blunt_module()
