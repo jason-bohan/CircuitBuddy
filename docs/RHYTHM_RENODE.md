@@ -251,3 +251,5 @@ transaction ID and a result after the write finishes, including failure
 and cancellation. A saved revision identifier or checksum would let the
 FM-1 compare exact readback to the confirmed edit even when the previous
 file had the same name. A timer or a second button edge cannot do that.
+
+See the [native SAVE guest experiment](SONG_NATIVE_SAVE_GUEST.md) for the separate source build and FM-1 host checks.

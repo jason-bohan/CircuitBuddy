@@ -1,0 +1,132 @@
+# One-gesture SAVE experiment (#1231)
+
+This is a Renode experiment. The stock 5706 application runs with a private
+source build of Arrhythmia's `devkit-abi3`. It has neither the release 7474
+feature set nor its memory layout. The guest image must stay in Renode.
+Nothing here changes the shipped FM-1, Grid, the upstream release or a real
+card. See the [unmodified 7474 panel trace](RHYTHM_RENODE.md#observed-native-panel-save-on-7474-1231).
+
+## What the confirmation means
+
+The FM-1 host probes the stopped project before confirmation. One SAVE tap
+freezes the Buddy snapshots and sends exactly one in-place request. The
+extension runs the stock UI action on Main, checks that the first event
+armed SAVE and rechecks the destination before confirming. A pre-armed
+panel, Shift, a running transport, another active page or module, non-SD
+backing and wrong identity fail admission. There is no Save As request.
+
+An earlier F_CLOSE occurs **before** opening the destination. A subsequent
+save can reuse that open file. The guest instead observes the project's
+F_WRITE call at 0x0802E036 and the F_SYNC call at 0x0802E0A4. It checks the
+live store, exact pack directory and project prefix, offset zero, the full
+169092-byte write and a successful sync on the same file. It returns
+CRC-32 of the bytes offered to the write. The FM-1 must separately read
+the complete file, verify transfer CRC, RUSE, target and the frozen lease,
+then compare that CRC before handing off to the Parts and Knobs writers.
+An unchanged project can legitimately return the same CRC again.
+
+### Private guest protocol
+
+```text
+F0 00 20 29 00 60 13 01 op tx[5] pack slot [status crc[5]] F7
+```
+
+The bracketed suffix appears only in a terminal result. Integers use
+five 7-bit groups, most significant first. The top group is at most 15.
+Pack is the settings protocol ID 1–31, slot is 0–63. Command 13 is
+experimental within this local devkit build. It has no upstream assignment.
+
+| op | Direction | Meaning |
+| --- | --- | --- |
+| 0 | host to guest | Probe a destination with a fresh increasing nonzero ID |
+| 1 | guest to host | Ready for one matching confirmation within two seconds |
+| 2 | host to guest | Confirm the same ID, pack and slot once |
+| 3 | guest to host | Terminal status and CRC, echoing that request |
+
+Status 0 means full write and sync. Errors carry zero CRC. Codes are
+1 rejected, 2 reserved for confirmed Save Lock, 3 busy, 4 canceled,
+5 I/O or timeout and 6 identity changed. A timeout after dispatch or
+identity change can leave the project changed. Never retry automatically.
+The extension quarantines a timed-out job until reboot. The host test
+uses one transaction per boot. There is no cross-boot replay guarantee.
+
+## Reproduce on a disposable guest
+
+Use the private [Renode stage](RHYTHM_RENODE.md#find-the-guest-switch),
+the [pinned Arrhythmia source](https://github.com/llcoolkm/arrhythmia/tree/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30)
+and the original unpacked 5706 application. The builder checks input hashes
+and runs upstream's source builder on a temporary copy. It produces only a
+raw guest image. Use Linux, Renode 1.17.1, dosfstools, mtools, Python,
+a C compiler and the linked test dependencies including Unicorn.
+Upstream expects clang, llvm-readelf-21 and llvm-objcopy-21. This run used
+Clang and LLVM 19.1.7 with local tool-name aliases for those two utilities.
+
+```sh
+model=tools/rhythm-renode/native-save
+work=$(mktemp -d)
+python3 -I "$sdk/tools/syx.py" unpack "$stock_syx" "$work/5706.bin"
+python3 "$model/build_guest.py" "$sdk" "$work/5706.bin" "$work/guest.bin"
+python3 "$model/exercise.py" "$stage" "$work/guest.bin" "$renode"
+python3 "$model/joined_guest.py" "$stage" "$work/guest.bin" "$renode"
+python3 -B -m unittest discover -s tests/firmware -p test_song_native_save_handshake.py
+python3 -B -m unittest discover -s tests/linked -p test_song_native_save_handshake_hub.py
+```
+
+The peer run in pack 2 slot 0 returned CRC `92B17A12` and the project
+[hash from the panel run](rhythm-save-7474.json). The fresh process
+loaded step 6 on and level 83, then a deliberate unsaved toggle and
+same-slot reload restored the step. A file-service session left step 6
+off in the live store even though the saved bytes were correct. The peer
+test explicitly reloads on its disposable card. **Do not copy that reload
+into a live instrument** where it could discard later edits.
+
+A separate fault run changed the guest SD model's response for the directory
+CMD24 at byte 0x100E00 after 9000 ms from command complete to command timeout.
+The project bytes were intact in the control, but F_SYNC returned 1. The
+extension sent status 5 and CRC zero. The compiled peer reported UNKNOWN
+without handing off. The sector is specific to the one-project FAT fixture.
+
+## Linked host result
+
+The linked run used the existing Songs detail rig with Grid and Blunt in
+the performance stand-in. The temporary host copy loads
+`tests/linked/native_save_handshake_hub.h` and the test driver probes
+automatically before the simulated button tap. The guest handles the SAVE
+transaction and **all file-service messages during the save**. Settings
+and performance traffic outside these messages still use the stand-in.
+The adapter drives the two clocks separately, so the observed times are
+neither dock latency nor production timeout settings.
+
+The fixture starts with an existing project at pack 7 slot 5, a control
+at slot 0 and no saved title. The editor enters `AA`. One FM-1 SAVE tap
+commits the native project, then the frozen Parts and Knobs, then the
+title via the existing guarded writer. The terminal message received was
+`f0 00 20 29 00 60 13 01 03 00 00 00 00 01 07 05 00 08 48 4a 47 11 f7`.
+After closing the guest, the exported card contained these files.
+
+| File | Bytes | Observed CRC-32 |
+| --- | ---: | --- |
+| 05_Walk Kit.ncs | 169092 | 8912A391 |
+| 02_CB Parts 06-0001.wav | 4998 | D9079526 |
+| 03_CB Knobs 06-0001.wav | 4896 | D7E17195 |
+| 04_CB Title 06-0001.wav | 4932 | 623DBF06 |
+
+Both Knobs and Title carried native CRC 8912A391. The seed and control
+project stayed unchanged. A fresh compiled host found AA at slot 5 from
+the extracted files without writing. This is a cold title lookup, separate
+from the native cold-boot test. The linked controls also inject a later
+knob edit, wrong CRC, failed Knobs readback, project change and late result.
+
+## Release blockers
+
+* The public [source build constraints](ARRHYTHMIA_OWN_BUILD.md) still
+  apply. The source extension uses the stock 5706 UI and specific call
+  sites. It cannot be applied to a released 7474 image as a module.
+* Scope is an isolated, stopped, single-editor first save. There is no
+  production handshake, persistent transaction allocator, hardware Save
+  Lock proof, Grid-initiated route, title replacement or same-slot rollback.
+  A file mismatch after dispatch can already mean a changed native project.
+* Before enabling a live gesture, protect the previous revision, preflight
+  capacity for all three Buddy files, and resolve the live-store change
+  across file sessions. Test interruption, reconnect, a second editor and
+  the actual USB dock. Leave #1231 open until those cases are addressed.

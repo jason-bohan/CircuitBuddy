@@ -181,6 +181,18 @@ def serve_usb_bridge(machine, host="127.0.0.1", port=0, port_file=None, boot_ms=
                                 step_ms = int(req.get("step_ms", 5))
                                 in_pkts = server.send_midi_packets(pkts_hex, tick_ms, step_ms)
                                 resp = {"ok": True, "ms": server.ms, "in_packets": in_pkts}
+                            elif cmd == "save_fixture_state":
+                                from native_save_fixture import project_state
+                                resp = project_state(machine)
+                            elif cmd == "save_fixture_step6":
+                                adc = machine["sysbus.panelAdc"]
+                                adc.SetPad(5, 4095)
+                                try:
+                                    server.pump(240, 10)
+                                finally:
+                                    adc.SetPad(5, -1)
+                                server.pump(240, 10)
+                                resp = {"ok": True, "ms": server.ms}
                             elif cmd == "panel_play":
                                 # The panel-enabled stage supplies this switch at SPI4.
                                 keys = machine["sysbus.spi4.panelKeys"]
