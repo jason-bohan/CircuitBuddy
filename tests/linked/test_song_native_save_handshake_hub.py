@@ -31,6 +31,7 @@ def instrument(folder):
 static struct sns_gate ns_test_gate;
 static void ns_test_frame(unsigned n);
 static void ns_test_confirm(void);
+static int ns_test_take_title(void);
 static void ns_test_poll(void);
 static int ns_test_read_done(void);
 #include "direct-rhythm.h"''')
@@ -40,6 +41,7 @@ static int ns_test_read_done(void);
     probe = 'else if(!strcmp(what,"direct_job"))*got=direct.job;'
     replace("app.c", probe, probe + '''
     else if(!strcmp(what,"ns_result"))*got=sc.title && sc.stage==SC_DONE;
+    else if(!strcmp(what,"ns_editor"))*got=sb() && sb()->title_edit;
     else if(!strcmp(what,"ns_probe"))*got=ns_test_probe();
     else if(!strcmp(what,"ns_lease"))*got=(int)ns_test_lease();
     else if(!strcmp(what,"ns_edit"))*got=bp_adjust_knob(direct.bp_choice,0,-8);
@@ -51,6 +53,14 @@ static int ns_test_read_done(void);
     freeze = 'bs_join_status(BS_PARTS,"Saving frozen Buddy parts");'
     replace("hub-parts-file.h", freeze + "\n    if(direct.quiet)f->load_pending=3;else direct_begin(DR_PART_SETTINGS);",
             freeze + "\n    ns_test_confirm();")
+    editor = "    if(s->filter_page!=HP_NONE){if(s->title_edit)sb_title_input"
+    replace("hub-song-browser.h", editor, '''    if(s->title_edit && ns_test_gate.tx){
+        if(push&(1u<<B_HOME))sns_cancel(&ns_test_gate);
+        else if(push&(1u<<B_SAVE)){
+            if(push!=(1u<<B_SAVE) || !ns_test_take_title())return 1;
+        }
+    }
+''' + editor)
     done = 'static int sb_native_done(void){'
     replace("hub-song-browser.h", done, done + '\n    if(ns_test_gate.phase==SNS_READBACK)return ns_test_read_done();')
 
@@ -75,7 +85,6 @@ class NativeSaveHub(knobs.BuddyPlayKnobHub):
             c.fm1_turn("K4", -1)
             c.pump(100)
             c.fm1_tap("SEL")
-            c.fm1_tap("SEL")
         requests = []
         answer = c.card.answer
 
@@ -90,6 +99,9 @@ class NativeSaveHub(knobs.BuddyPlayKnobHub):
         c.card.answer = peer
         self.assertEqual(c.fm1_value("ns_probe"), 1)
         c.pump(100)
+        if title:
+            self.assertEqual(c.fm1_value("ns_editor"), 1)
+            c.fm1_tap("SEL")
         c.fm1_tap("SAVE")
         c.pump(300)
         address = [0, 0, 0, 0, 1, 7, 5]
@@ -105,6 +117,45 @@ class NativeSaveHub(knobs.BuddyPlayKnobHub):
         crc = zlib.crc32(raw)
         result = PREFIX + [3] + address + [0] + [(crc >> i) & 127 for i in (28, 21, 14, 7, 0)] + [247]
         return c, requests, result, crc
+
+    def test_probe_timeout_keeps_editor_and_stale_ready_cannot_authorize_retry(self):
+        c = self.joined_rig()
+        c.fm1_turn("K4", -1)
+        c.pump(100)
+        c.fm1_tap("SEL")
+        c.fm1_tap("SEL")
+        requests = []
+        answer = c.card.answer
+
+        def silent(msg):
+            if msg[:8] != PREFIX:
+                return answer(msg)
+            requests.append(msg)
+            return []
+
+        c.card.answer = silent
+        self.assertEqual(c.fm1_value("ns_probe"), 1)
+        c.pump(2200)
+        c.fm1_tap("SAVE")
+        self.assertEqual(c.fm1_value("ns_editor"), 1)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(c.fm1_value("ns_probe"), 1)
+        c.pump(100)
+        self.assertEqual(len(requests), 2)
+        self.assertNotEqual(requests[0][9:14], requests[1][9:14])
+        c._hub_in(PREFIX + [1] + requests[0][9:])
+        c.pump(100)
+        c.fm1_tap("SAVE")
+        self.assertEqual(c.fm1_value("ns_editor"), 1)
+        self.assertEqual(len(requests), 2)
+        self.assertFalse(c.card.writes)
+        c._hub_in(PREFIX + [1] + requests[1][9:])
+        c.pump(100)
+        c.fm1_tap("SAVE")
+        c.pump(300)
+        self.assertEqual(requests[2:], [PREFIX + [2] + requests[1][9:]])
+        self.assertGreater(c.fm1_value("ns_lease"), 0)
+        self.assertFalse(c.card.writes)
 
     def test_delay_retains_frozen_cutoff_and_binds_verified_native_bytes(self):
         c, requests, result, crc = self.delayed()

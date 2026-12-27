@@ -1,6 +1,6 @@
 /* Test-only wiring for one in-place SAVE in an isolated linked host.
  * Exercise the existing Songs writer unchanged after post-SAVE readback.
- * Only a first title explicitly entered before the probe can be published.
+ * Only a first title explicitly confirmed at SAVE can be published.
  * No replay, full-song success or production routing. */
 static struct sns_context ns_test_live(void){
     return (struct sns_context){1,direct.pack,direct.project,
@@ -49,19 +49,33 @@ static void ns_test_poll(void){
         ns_test_drop();
     }
 }
+/* A probe is read-only. Keep the live editor until SAVE so a timeout
+   cannot discard a draft and the snapshot includes edits after READY. */
 static int ns_test_probe(void){
     struct sb_state *s=sb();
-    if(!s || ns_test_gate.tx)return 0;
-    if(s->title_edit){
-        if(s->filter_page==HP_NONE || sb_title_ctx.history.count || sb_title_ctx.history.bad)return 0;
-        memcpy(&ns_name,track_pcm[s->filter_page],sizeof ns_name);
-        if(ns_name.intent!=SONG_NAME_SAVE || !song_name_valid(ns_name.text,ns_name.length,1))return 0;
-        sb_filter_release(s);
-    }
+    if(!s || (ns_test_gate.tx && (ns_test_gate.phase!=SNS_REFUSED || ns_test_gate.snapshot)))return 0;
+    if(s->title_edit && (s->filter_page==HP_NONE || sb_title_ctx.history.count || sb_title_ctx.history.bad))return 0;
     uint8_t msg[SNS_SHORT];
     struct sns_context live=ns_test_live();
-    unsigned n=sns_probe(&ns_test_gate,&live,1,plat_ms(),6000,msg);
-    return n && cb_usb_midi_send_sysex(TO_USB,msg,n);
+    unsigned n=sns_probe(&ns_test_gate,&live,ns_test_gate.tx+1u,plat_ms(),6000,msg);
+    if(!n)return 0;
+    if(cb_usb_midi_send_sysex(TO_USB,msg,n))return 1;
+    sns_cancel(&ns_test_gate);return 0;
+}
+static int ns_test_take_title(void){
+    struct sb_state *s=sb();
+    if(!s || !s->title_edit || s->filter_page==HP_NONE || s->phase!=SB_READY ||
+       !s->detail || s->joined || s->copy || cb_song_recording_busy())return 0;
+    struct song_native_deps *d=sb_deps(s);
+    struct sns_context live=ns_test_live();
+    if(!d || !d->ready || d->scan_mode || !sb_save_binding(d,sb_guard_current(s,d)) ||
+       d->pack!=live.pack || d->project!=live.slot || sb_title_ctx.history.count ||
+       sb_title_ctx.history.bad || ns_test_gate.phase!=SNS_READY ||
+       !sns_poll(&ns_test_gate,&live,plat_ms()))return 0;
+    struct song_name_editor e;
+    memcpy(&e,track_pcm[s->filter_page],sizeof e);
+    if(e.intent!=SONG_NAME_SAVE || !song_name_valid(e.text,e.length,1))return 0;
+    ns_name=e;sb_filter_release(s);return 1;
 }
 static void ns_test_confirm(void){
     uint8_t msg[SNS_SHORT];
