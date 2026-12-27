@@ -17,7 +17,7 @@ FIRMWARE = Path(__file__).resolve().parents[2] / "firmware"
 PREFIX = [240, 0, 32, 41, 0, 96, 19, 1]
 
 
-def instrument(folder, preflight=False):
+def instrument(folder, preflight=False, managed=False):
     def replace(name, old, new):
         path = folder / name
         text = path.read_text()
@@ -25,7 +25,8 @@ def instrument(folder, preflight=False):
         path.write_text(text.replace(old, new))
 
     # Tie the test-only callbacks to the firmware copy made by build_serve_host.
-    replace("app.c", '#include "direct-rhythm.h"', '''
+    replace("app.c", '#include "direct-rhythm.h"',
+            f"#define NS_TEST_MANAGED {int(managed)}\n" + '''
 #include "song-native-save-handshake.h"
 static struct sns_gate ns_test_gate;
 static void ns_test_frame(unsigned n);
@@ -35,6 +36,13 @@ static int ns_test_poll(void);
 static int ns_pf_list_done(void);
 static void ns_pf_row(unsigned id,const uint8_t *name,unsigned len);
 static int ns_test_read_done(void);
+#if NS_TEST_MANAGED
+static unsigned ns_m_version=3;
+static int ns_m_prepare(void);
+static int ns_m_confirm(void);
+static void ns_m_title_done(unsigned *stage,const char **msg);
+static void ns_m_fail(void);
+#endif
 #include "direct-rhythm.h"''')
     header = Path(__file__).with_name("native_save_handshake_hub.h")
     replace("app.c", '#include "hub-song-browser.h"',
@@ -48,7 +56,43 @@ static int ns_test_read_done(void);
     else if(!strcmp(what,"ns_edit"))*got=bp_adjust_knob(direct.bp_choice,0,-8);
     else if(!strcmp(what,"ns_held"))*got=hpf_busy() || ks_snapshot_pages();
     else if(!strcmp(what,"ns_preflight"))*got=ns_pf_phase;
-    else if(!strcmp(what,"ns_refused"))*got=ns_pf_refused;''')
+    else if(!strcmp(what,"ns_refused"))*got=ns_pf_refused;
+    else if(!strcmp(what,"ns_managed"))*got=ns_m_state;
+    else if(!strcmp(what,"ns_committed"))*got=ks_commit.valid;''')
+    # Only the opt-in temporary firmware copy supports the candidate format.
+    # Keep normal recall v1-3 only: a separate managed Open gate is required
+    # before a v4 row may become playable.
+    if managed:
+        f = "buddy-play-knob-file.h"
+        replace(f, "rpair[KS_PAIR3],prec[KS_PAIR3],wpair[KS_PAIR3]",
+                "rpair[24],prec[24],wpair[24]")
+        replace(f, "return version==3?8u+KS_PAIR3:", "return version==4?32u:version==3?8u+KS_PAIR3:")
+        replace(f, "if(b<1 || b>3)bp_ks.bad=1;ks_pr.pver=b;memset(ks_pr.prec,0,KS_PAIR3);",
+                "if(b<1 || b>4 || (b==4 && bp_ks.verify!=KS_CONFIRM))bp_ks.bad=1;"
+                "ks_pr.pver=b;memset(ks_pr.prec,0,sizeof ks_pr.prec);")
+        replace(f, "ks_pr.version=3;memcpy(ks_pr.rpair,ks_pr.wpair,KS_PAIR3);ks_pr.state=2;\n"
+                   "        ks_commit_from(ks_pr.wpair,3);   /* this revision is now complete */",
+                "if(!ns_m_confirm()){ks_unverified();return 1;}\n"
+                "        ks_pr.version=ns_m_version;memcpy(ks_pr.rpair,ks_pr.wpair,sizeof ks_pr.wpair);"
+                "ks_pr.state=ns_m_version==4?0:2;\n"
+                "        if(ns_m_version==3)ks_commit_from(ks_pr.wpair,3);")
+        replace(f, "return 8u+KS_PAIR3+KS_ROW*bp_ks.rows;", "return ks_head(ns_m_version)+KS_ROW*bp_ks.rows;")
+        replace(f, "if(q==4)return 3;", "if(q==4)return ns_m_version;")
+        replace(f, "if(q<8u+KS_PAIR3)return ks_pr.wpair[q-8];\n"
+                   "        unsigned r=(q-8u-KS_PAIR3)/KS_ROW,o=(q-8u-KS_PAIR3)%KS_ROW,k=ks_nth_row(r);",
+                "unsigned hd=ks_head(ns_m_version);\n"
+                "        if(q<hd)return ks_pr.wpair[q-8];\n"
+                "        unsigned r=(q-hd)/KS_ROW,o=(q-hd)%KS_ROW,k=ks_nth_row(r);")
+        replace(f, "memset(ks_pr.wpair,0,KS_PAIR3);",
+                "memset(ks_pr.wpair,0,sizeof ks_pr.wpair);ns_m_version=3;")
+        anchor = "    /* Directory/backup reads may take time."
+        replace(f, anchor, "    if(!ns_m_prepare()){ks_unverified();return;}\n" + anchor)
+        replace(f, "static void ks_unverified(void){",
+                "static void ks_unverified(void){\n    ns_m_fail();")
+        replace("hub-song-browser.h", "static void sb_guard_refuse(struct sb_state *s,const char *why){",
+                "static void sb_guard_refuse(struct sb_state *s,const char *why){\n    ns_m_fail();")
+        replace("song-sidecar-copy.h", "static void sc_finish(unsigned stage,const char *msg){",
+                "static void sc_finish(unsigned stage,const char *msg){\n    ns_m_title_done(&stage,&msg);")
     frame = "static void direct_finish_frame(unsigned n){"
     replace("direct-rhythm.h", frame, frame + "\n    ns_test_frame(n);")
     poll = "static void hpf_poll(void){"
@@ -74,6 +118,7 @@ static int ns_test_read_done(void);
 
 class NativeSaveHub(knobs.BuddyPlayKnobHub):
     preflight = False
+    managed = False
 
     @classmethod
     def setUpClass(cls):
@@ -82,7 +127,7 @@ class NativeSaveHub(knobs.BuddyPlayKnobHub):
         def with_gate(src, dst, *args, **kwargs):
             result = copytree(src, dst, *args, **kwargs)
             if Path(src).resolve() == FIRMWARE:
-                instrument(Path(dst), cls.preflight)
+                instrument(Path(dst), cls.preflight, cls.managed)
             return result
 
         with patch("shutil.copytree", side_effect=with_gate):
@@ -273,7 +318,8 @@ class PreflightNativeSaveHub(NativeSaveHub):
     preflight = True
 
     def attempt(self, free, post_ref=False, prior=False, corrupt=False,
-                pre_ref=False, late_row=False, stale_ready=False, silence=False, start=False):
+                pre_ref=False, late_row=False, stale_ready=False, silence=False, start=False,
+                substitute=None):
         c = self.joined_rig()
         c.card.projects[0] = ("Control", project("Probe", slots=(4 if pre_ref else 0,)))
         for slot in range(128):
@@ -298,6 +344,28 @@ class PreflightNativeSaveHub(NativeSaveHub):
                     ready = requests[0] if stale_ready and len(requests) == 2 else msg
                     return [PREFIX + [1] + ready[9:]]
                 return []
+            if self.managed and msg[:8] == knobs.FILES + [1] and len(msg) >= 20:
+                kind, pack, slot = msg[16:19]
+                if kind == 5 and pack == 7 and slot in c.card.samples and msg[19] != 1:
+                    name, raw = c.card.samples[slot]
+                    if "CB Title 06-0001.wav" in name:
+                        self.assertEqual(c.fm1_value("ns_managed"), 1)
+                        self.assertEqual(c.fm1_value("ns_committed"), 0)
+                        events.append(("pending-title", slot))
+                    if substitute and f"CB {substitute} 06-0001.wav" in name and not any(
+                        e[0] == "substitute" for e in events
+                    ):
+                        changed = bytearray(raw)
+                        if substitute == "Title":
+                            # A different fully valid title with identical
+                            # whole WAV CRC. Existing byte proof must reject.
+                            changed[56] = ord("B")
+                            changed[120:124] = zlib.crc32(changed[44:120]).to_bytes(4, "little")
+                            self.assertEqual(zlib.crc32(raw), zlib.crc32(changed))
+                        else:
+                            changed[72] ^= 1
+                        c.card.samples[slot] = name, bytes(changed)
+                        events.append(("substitute", slot))
             if msg == knobs.FILES + [11, 5, 7, 2, 247]:
                 events.append(("pcm", len(requests)))
                 if late_row and events.count(("pcm", 3)) == 3 and len(requests) == 3:
@@ -443,3 +511,51 @@ class PreflightNativeSaveHub(NativeSaveHub):
 for _name in dir(NativeSaveHub):
     if _name.startswith("test_") and _name not in PreflightNativeSaveHub.__dict__:
         setattr(PreflightNativeSaveHub, _name, None)
+
+
+class ManagedTitleSaveHub(PreflightNativeSaveHub):
+    """First managed revision, using the actual compiled writers."""
+
+    managed = True
+
+    def test_managed_knob_writer_binds_exact_title(self):
+        c, dispatch, events = self.attempt({2, 3, 4})
+        self.assertEqual(len(dispatch), 1)
+        self.assertEqual(len(c.card.written), 3)
+        self.assertIn(("pending-title", 4), events)
+        parts, knob, title = [c.card.samples[slot][1] for slot, _, _ in c.card.written]
+        self.assertEqual(knob[48], 4, "managed writer must emit title binding")
+        self.assertEqual(knob[52], 3)
+        self.assertEqual(int.from_bytes(knob[56:60], "little"), len(parts))
+        self.assertEqual(int.from_bytes(knob[60:64], "little"), zlib.crc32(parts))
+        self.assertEqual(int.from_bytes(knob[64:68], "little"), zlib.crc32(c.card.projects[5][1]))
+        self.assertEqual(int.from_bytes(knob[68:72], "little"), len(title))
+        self.assertEqual(int.from_bytes(knob[72:76], "little"), zlib.crc32(title[44:120]))
+        self.assertEqual(knob[knobs.CUTOFF_AT + 8] & 127, c.join_cutoff)
+        self.assertEqual(c.fm1_value("bp_focus_value"), c.join_cutoff - 8)
+        self.assertEqual(c.fm1_value("ns_result"), 1)
+        self.assertEqual(c.fm1_value("ns_managed"), 2)
+        self.assertEqual(c.fm1_value("ns_committed"), 1)
+
+    def test_same_checksum_wrong_title_never_commits(self):
+        c, dispatch, events = self.attempt({2, 3, 4}, substitute="Title")
+        self.assertEqual(len(dispatch), 1)
+        self.assertEqual(len(c.card.written), 3)
+        self.assertIn(("substitute", 4), events)
+        self.assertEqual(c.fm1_value("ns_result"), 0)
+        self.assertEqual(c.fm1_value("ns_managed"), 3)
+        self.assertEqual(c.fm1_value("ns_committed"), 0)
+
+    def test_changed_knob_binding_never_publishes_title(self):
+        c, dispatch, events = self.attempt({2, 3, 4}, substitute="Knobs")
+        self.assertEqual(len(dispatch), 1)
+        self.assertEqual(len(c.card.written), 2)
+        self.assertIn(("substitute", 3), events)
+        self.assertEqual(c.fm1_value("ns_result"), 0)
+        self.assertEqual(c.fm1_value("ns_managed"), 3)
+        self.assertEqual(c.fm1_value("ns_committed"), 0)
+
+
+for _name in dir(PreflightNativeSaveHub):
+    if _name.startswith("test_") and _name not in ManagedTitleSaveHub.__dict__:
+        setattr(ManagedTitleSaveHub, _name, None)
