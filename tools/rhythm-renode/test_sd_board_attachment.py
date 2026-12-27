@@ -12,10 +12,11 @@ class StopBeforeLaunch(Exception):
 
 
 class SdBoardAttachmentTest(unittest.TestCase):
-    def launch_lines(self, card_enabled, dsp_stand_in=None):
+    def launch_lines(self, card_enabled, dsp_stand_in=None, extra=""):
         with tempfile.TemporaryDirectory() as workspace:
             root = Path(workspace)
             original = "sdmmc: SD.STM32FSDMMC @ sysbus 0x40012c00\n    IRQ -> nvic@49\n    DMAReceive -> dma2@3\n"
+            original += extra
             (root / "panel-board.repl").write_text(original)
             panel = "spi2Idle: SPI.RhythmDspBusObserver @ spi2\n"
             (root / "rhythm-panel.repl").write_text(panel)
@@ -47,6 +48,12 @@ class SdBoardAttachmentTest(unittest.TestCase):
                     self.assertFalse((temporary / "dsp-panel.repl").exists())
                 if card_enabled:
                     private_board = (temporary / "sd-panel-board.repl").read_text()
+                    self.assertEqual(private_board.count("0x40023000"), 1)
+                    if extra:
+                        self.assertIn(extra, private_board)
+                    else:
+                        self.assertIn("crc: CRC.STM32_CRC @ sysbus 0x40023000", private_board)
+                        self.assertIn("series: STM32Series.F0\n    configurablePoly: true", private_board)
                     self.assertIn("SD.RhythmSDMMC", private_board)
                     self.assertIn("DMAReceive -> sdDmaRequest@0", private_board)
                     self.assertIn("sdDmaRequest: SD.RhythmSdDmaRequest", private_board)
@@ -66,6 +73,9 @@ class SdBoardAttachmentTest(unittest.TestCase):
 
     def test_existing_stage_is_unchanged_when_card_uses_rhythm_controller(self):
         self.launch_lines(True)
+
+    def test_existing_crc_is_preserved(self):
+        self.launch_lines(True, extra="fileCRC: CRC.STM32_CRC @ sysbus 0x40023000\n")
 
     def test_no_card_keeps_original_controller(self):
         self.launch_lines(False)

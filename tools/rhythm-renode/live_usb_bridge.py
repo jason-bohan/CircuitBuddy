@@ -276,6 +276,12 @@ class LiveRhythmBridge:
             route = "    DMAReceive -> dma2@3"
             if board.count(stock) == 1 and board.count(route) == 1:
                 card_board = tmp_path / "sd-panel-board.repl"
+                # 7474 computes USB file checksums on the peripheral at 0x40023000.
+                # Mirror Renode 1.17.1's stm32f777.repl configurable CRC instance.
+                # Keep a staged device if the caller already supplies one.
+                if "0x40023000" not in board.lower() and not re.search(r"(?m)^crc:", board):
+                    board += ("\ncrc: CRC.STM32_CRC @ sysbus 0x40023000\n"
+                              "    series: STM32Series.F0\n    configurablePoly: true\n")
                 card_board.write_text(
                     board.replace(stock, "sdmmc: SD.RhythmSDMMC @", 1).replace(
                         route, "    DMAReceive -> sdDmaRequest@0\n\nsdDmaRequest: SD.RhythmSdDmaRequest @ none"

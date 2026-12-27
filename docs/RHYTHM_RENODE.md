@@ -229,6 +229,22 @@ contained step 6 and level 83. SHA-256 changed from
 `99175cfe86b83ea3b669e8325c2a1c5b19e5f63720fa4e715c128ba8136ceb8f`
 to `0beecd25bca01cd9ed723097493f7e8498ee37e625900dc43ec8d980d9509b3a`.
 
+A new Renode process booted from a copy of the saved card with fresh
+synthetic NOR. At 8290 ms the applied slot was 0 in pack 2, step 6 was
+on and level was 83. Pressing pad 5 again turned that step off by 8770 ms.
+Without saving, sending `CF 00` restored the step by 9470 ms in the same
+slot. The source image hash stayed unchanged. This proves cold application
+and a same-slot reload in a one-project fixture. It leaves the separate
+control-slot and Buddy cases above open.
+
+The original F746 board lacked the CRC peripheral at 0x40023000. A USB
+read of the saved project returned every byte correctly but reported
+`FFFFFFFF`, so the file check rejected it. The private SD board now uses
+the configurable CRC peripheral from Renode's STM32F777 board. A separate
+fresh boot on the same saved image with this peripheral returned 169092
+bytes over USB with CRC-32 `92B17A12` and the exact SHA-256 above.
+This was a requested read after boot, separate from the SAVE trace.
+
 This trace gives no spontaneous USB completion signal for the FM-1.
 A supported upstream request would need an explicit pack and slot, a
 transaction ID and a result after the write finishes, including failure

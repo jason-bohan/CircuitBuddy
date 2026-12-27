@@ -171,5 +171,13 @@
     "contiguous_requests": 331,
     "final_byte_address": "0x100E00",
     "final_ms": 11475.889
+  },
+  "separate_cold_usb_readback": {
+    "pack": 2,
+    "slot": 0,
+    "status": "file-read",
+    "size": 169092,
+    "sha256": "0beecd25bca01cd9ed723097493f7e8498ee37e625900dc43ec8d980d9509b3a",
+    "crc32": "92B17A12"
   }
 }
