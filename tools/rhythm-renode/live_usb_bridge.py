@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -156,10 +157,12 @@ def parse_usbh_out_packets(midi_text: str) -> list[tuple[int, str]]:
     return result
 
 
-def decode_usb_midi_sysex(hex_packets: list[str]) -> list[list[int]]:
+def decode_usb_midi_sysex(hex_packets: list[str], partial: list[int] | None = None) -> list[list[int]]:
     """Decode a sequence of 4-byte USB-MIDI hex packets into SysEx byte lists (cable 0)."""
     messages: list[list[int]] = []
-    partial: list[int] = []
+    # A large file reply can straddle two consecutive guest polls.
+    if partial is None:
+        partial = []
     for hp in hex_packets:
         pkt = bytes.fromhex(hp)
         if len(pkt) != 4:
@@ -174,14 +177,30 @@ def decode_usb_midi_sysex(hex_packets: list[str]) -> list[list[int]]:
         body = list(pkt[1:1 + count])
         partial.extend(body)
         if cin != 4:
-            messages.append(partial)
-            partial = []
+            messages.append(partial.copy())
+            partial.clear()
     return messages
 
 
 # Same swap as dsp_trace.py --stand-in: the stand-in on SPI2, PD0 (command strobe) and PD9 (core 0 select) wired to it.
 STOCK_DSP_SPI2 = "spi2Idle: SPI.RhythmDspBusObserver @ spi2"
 DSP_STAND_IN_WIRING = "\ngpioPortD:\n    0 -> spi2Idle@0\n    9 -> spi2Idle@1\n"
+
+
+def sd_attachment(seed: Path, output: Path | None = None) -> str:
+    """Only allow persistence on a new, independent disposable image."""
+    if not seed.is_file() or not seed.stat().st_size:
+        raise ValueError("Expected a nonempty SD image file")
+    path = to_wsl_path((output or seed).absolute())
+    if any(c in path for c in '\r\n"'):
+        raise ValueError("Invalid SD image path")
+    if output is not None:
+        with seed.open("rb") as source, output.open("xb") as dest:
+            shutil.copyfileobj(source, dest)
+    return (f'sdCard: SD.SDCard @ sdmmc\n'
+            f'    imageFile: "{path}"\n'
+            f'    capacity: 0x{seed.stat().st_size:x}\n'
+            f'    persistent: {str(output is not None).lower()}\n')
 
 
 class LiveRhythmBridge:
@@ -197,6 +216,7 @@ class LiveRhythmBridge:
         sd_image: Path | str | None = None,
         itcm: bool = False,
         dsp_stand_in: bool | None = None,
+        sd_output: Path | str | None = None,
     ):
         self.renode_bin = renode_bin
         self.stage_dir = Path(stage_dir)
@@ -204,6 +224,9 @@ class LiveRhythmBridge:
         self.boot_ms = boot_ms if boot_ms is not None else (CARD_BOOT_MS if sd_image else DEFAULT_BOOT_MS)
         self.startup_timeout = startup_timeout
         self.sd_image = Path(sd_image) if sd_image else None
+        self.sd_output = Path(sd_output) if sd_output is not None else None
+        if self.sd_output is not None and self.sd_image is None:
+            raise ValueError("sd_output requires sd_image")
         # The stock F746 board has no ITCM RAM at 0x0 and reads ITCMCR (0xE000EF90) as 0,
         # so the 7474 host reports mod_check 3 and refuses module SDK traffic (#542).
         self.itcm = itcm
@@ -253,6 +276,12 @@ class LiveRhythmBridge:
             route = "    DMAReceive -> dma2@3"
             if board.count(stock) == 1 and board.count(route) == 1:
                 card_board = tmp_path / "sd-panel-board.repl"
+                # 7474 computes USB file checksums on the peripheral at 0x40023000.
+                # Mirror Renode 1.17.1's stm32f777.repl configurable CRC instance.
+                # Keep a staged device if the caller already supplies one.
+                if "0x40023000" not in board.lower() and not re.search(r"(?m)^crc:", board):
+                    board += ("\ncrc: CRC.STM32_CRC @ sysbus 0x40023000\n"
+                              "    series: STM32Series.F0\n    configurablePoly: true\n")
                 card_board.write_text(
                     board.replace(stock, "sdmmc: SD.RhythmSDMMC @", 1).replace(
                         route, "    DMAReceive -> sdDmaRequest@0\n\nsdDmaRequest: SD.RhythmSdDmaRequest @ none"
@@ -266,16 +295,8 @@ class LiveRhythmBridge:
                     f"machine LoadPlatformDescription @{to_wsl_path(card_board)}\n"
                 )
                 qspi_line = ""
-            sd_wsl = to_wsl_path(self.sd_image)
-            sd_size = self.sd_image.stat().st_size
             sd_repl = tmp_path / "sd.repl"
-            sd_repl.write_text(
-                f'sdCard: SD.SDCard @ sdmmc\n'
-                f'    imageFile: "{sd_wsl}"\n'
-                f'    capacity: 0x{sd_size:x}\n'
-                f'    persistent: false\n',
-                encoding="utf-8",
-            )
+            sd_repl.write_text(sd_attachment(self.sd_image, self.sd_output), encoding="utf-8")
             sd_repl_wsl = to_wsl_path(sd_repl)
             sd_lines = f"machine LoadPlatformDescription @{sd_repl_wsl}\n"
         if self.itcm:
@@ -385,9 +406,12 @@ quit
         return resp.get("in_packets", [])
 
     def close(self) -> None:
+        exporting = self.sd_output is not None and self._sock is not None
+        shutdown_ok = False
         if self._sock is not None:
             try:
                 self.request({"cmd": "quit"})
+                shutdown_ok = True
             except Exception:
                 pass
             try:
@@ -396,6 +420,12 @@ quit
                 pass
             self._sock = None
         if self._proc is not None:
+            if exporting:
+                # Let Renode dispose the persistent card after the quit RPC.
+                try:
+                    shutdown_ok = self._proc.wait(timeout=10) == 0 and shutdown_ok
+                except subprocess.TimeoutExpired:
+                    shutdown_ok = False
             if self._proc.poll() is None:
                 self._proc.terminate()
             try:
@@ -416,6 +446,8 @@ quit
         if self._tmpdir is not None:
             self._tmpdir.cleanup()
             self._tmpdir = None
+        if exporting and not shutdown_ok:
+            raise RuntimeError("Unclean Renode shutdown; discard the SD output")
 
 
 def run_circuitbuddy_host(

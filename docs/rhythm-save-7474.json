@@ -1,0 +1,183 @@
+{
+  "scope": "Renode 1.17.1, native panel control only, no Buddy module",
+  "sha256": {
+    "stage/rhythm.bin": "726cec727bbb2c7e10b24886b8d6661d01ad82f8f55639e5d378dd6d7d2fad43",
+    "stage/nor.bin": "e708366c81067fd364a8fa299b9662fe65da5eefa5b4be604e4564126240481c",
+    "stage/panel-board.repl": "e592f319b1556d414394bda6206f6d0680d43cd6f797eee254a41c583bcc5260",
+    "card/seed.img": "58fdf9966e42bb3160fec488a65a44bfcb3cb9ffa63b471065eaff49753e4c7f",
+    "clean.img": "f3c7d5830fe9b3ffd4284871d997f18f33de285bf173119cf901e50341accb2f",
+    "card/files/Sessions/00_Probe.ncs": "99175cfe86b83ea3b669e8325c2a1c5b19e5f63720fa4e715c128ba8136ceb8f",
+    "clean.ncs": "0beecd25bca01cd9ed723097493f7e8498ee37e625900dc43ec8d980d9509b3a"
+  },
+  "pack": 2,
+  "slot": 0,
+  "button_fields": [
+    "poll_start_ms",
+    "pc",
+    "logical_button",
+    "down"
+  ],
+  "arm": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 9830,
+        "end_ms": 9830,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 9830,
+        "end_ms": 10060,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 10060,
+        "end_ms": 10290,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 10290,
+        "end_ms": 10520,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 10520,
+        "end_ms": 11020,
+        "usb": []
+      }
+    ],
+    "button_trace_7474": {
+      "ok": true,
+      "buttons": [
+        [
+          10220,
+          134387160,
+          25,
+          1
+        ],
+        [
+          10220,
+          134480170,
+          25,
+          1
+        ],
+        [
+          10460,
+          134387160,
+          25,
+          0
+        ],
+        [
+          10460,
+          134480170,
+          25,
+          0
+        ]
+      ],
+      "ms": 11020
+    }
+  },
+  "second": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 11020,
+        "end_ms": 11020,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 11020,
+        "end_ms": 11250,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 11250,
+        "end_ms": 11480,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 11480,
+        "end_ms": 11710,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 11710,
+        "end_ms": 13710,
+        "usb": []
+      }
+    ],
+    "button_trace_7474": {
+      "ok": true,
+      "buttons": [
+        [
+          11400,
+          134387160,
+          25,
+          1
+        ],
+        [
+          11400,
+          134480170,
+          25,
+          1
+        ],
+        [
+          11630,
+          134387160,
+          25,
+          0
+        ],
+        [
+          11630,
+          134480170,
+          25,
+          0
+        ]
+      ],
+      "ms": 13710
+    }
+  },
+  "sd_cmd24": {
+    "first_ms": 11407.038,
+    "last_project_ms": 11475.542,
+    "first_byte": "0x103600",
+    "stride_bytes": 512,
+    "contiguous_requests": 331,
+    "final_byte_address": "0x100E00",
+    "final_ms": 11475.889
+  },
+  "separate_cold_usb_readback": {
+    "pack": 2,
+    "slot": 0,
+    "status": "file-read",
+    "size": 169092,
+    "sha256": "0beecd25bca01cd9ed723097493f7e8498ee37e625900dc43ec8d980d9509b3a",
+    "crc32": "92B17A12"
+  }
+}
