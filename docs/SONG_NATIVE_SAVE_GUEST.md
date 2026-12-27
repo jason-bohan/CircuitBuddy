@@ -315,3 +315,52 @@ A native change at final readback also refused before Buddy application.
 Replacing Parts or Knobs between preflight and recall refused the changed
 bytes and did not report a completed managed Open. The latter cases do
 not establish restoration of all prior RAM contents.
+
+## Managed automatic recall interlock experiment
+
+The explicit cold Open gate alone did not cover direct native Rhythm
+Project selection. On a fresh compiled host with actual managed writer
+media and missing Title slot 4, selecting pack 7/project 5 from the Rhythm
+(Program Change in the stand-in), stopping and focusing the Grid's Track
+2 loaded two saved Buddy notes without entering Songs. Expected zero;
+the fail-first regression reproduced the alternate route.
+
+The opt-in automatic-recall experiment examines the existing fresh Parts
+directory before the normal loader enters the live parser. It probes each
+listed Knobs file read-only, validates transport and ordinary v1–3
+framing, generation, flags and unique row hashes. It defers the Buddy Play
+automatic preset read during this classification, even when Buddy Play is
+the first view. An ordinary verified legacy cohort keeps the ordinary
+automatic Parts and Knobs recall. A v4 marker **parks** the Buddy recall
+even if the title might be intact: recognition of a format is not proof
+of a complete managed revision. The player can still select the native
+project normally and can explicitly use the preceding verified cold Open.
+Unverified, ambiguous or recognisably malformed Knobs locators park rather
+than guess at a legacy fallback in this dedicated experiment. A project
+notice, interrupted read or transport Start retires the probe; a subsequent
+eligible Stop/selection obtains fresh directory evidence.
+
+The tests exercise Grid and Buddy Play entry points, intact/missing/wrong
+title (including identical whole-file checksum), a real legacy writer
+control, explicit verified Open after parking, the managed refusal of
+legacy Open-anyway on a changed native file, damaged/malformed Knobs,
+and cancellation during a probe. Disallowing auto recall of candidate
+media does not undo the native Project selection. A successfully parked
+managed cohort requires the explicit #1241 route, not a guessed Open.
+
+This is still an isolated test host and is **not** a production format
+rollout. A cut after Parts but before a v4 Knobs file exists cannot be
+identified from legacy-compatible archives alone. The version probe is
+not a durable intent record or a concurrency lease; old-reader
+compatibility, existing managed revisions/retention, assigned takes,
+historical native PCM and native backup, and a non-disturbing real guest
+session remain separate prerequisites. More work is needed to avoid
+clearing previous edited live Parts after a failed actual recall.
+
+The ten focused automatic-recall cases passed on the compiled stand-in.
+The incomplete/complete managed automatic paths both parked, the complete
+one subsequently restored its actual two notes and Cutoff via explicit
+Open, and the real legacy v3 writer control retained two notes and its
+saved Cutoff without using Songs. Start and native project change during
+the probe did not apply Parts; both required a fresh classification.
+No test wrote media on recall.
