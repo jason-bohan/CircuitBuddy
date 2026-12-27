@@ -267,3 +267,51 @@ for normal recall; the candidate v4 decoder is used only when verifying
 its own write. A production Saved Titles/Open gate, revision history,
 native retention, session continuity for the real guest, actual filesystem
 capacity, and physical dock testing remain open under #1231.
+
+## Managed first-revision cold Open experiment
+
+`tests/linked/test_managed_song_cold_open.py` uses actual saved media from
+the preceding managed writer, then boots a separate FM-1 host on a distinct
+control project. No Python serialization of the candidate Knobs is used for
+the positive case. The existing host's first cold Open did not restore the
+saved Cutoff: the actual writer froze 115, but the normal reader played 127.
+Its normal v4 recall was deliberately unsupported.
+
+The opt-in cold reader uses the guide's ordered directory and verified
+native project. It permits exactly one generation-1 Parts, Knobs and title
+locator. It holds the guide and defers automatic Buddy recall while reading
+all three via the existing direct file reader. It verifies the Parts with
+the real non-applying `hpf_parse_byte`/archive validation, Knobs framing,
+version, row hashes and exact pairing, and the title with `st_finish`.
+The candidate record must match independently observed native CRC,
+Parts size/CRC and title size/core CRC. It re-reads the native file after
+this proof. Neither missing title nor a different title with the same
+whole-file CRC is allowed to reach the live parsers.
+
+For a complete cohort the same SEL Open gesture continues down the actual
+Open path. The subsequent Parts and Knobs reads are compared byte-for-byte
+with the verified preflight copies **before** replay into the original live
+parsers. Only matching Parts, v4 Knobs, and a fully verified native/title
+cohort produce the successful managed result. Corrupt, missing, ambiguous
+or replaced files refuse; this is not an automatic rollback. The legacy
+production host is unchanged.
+
+The prototype holds bounded buffers in the **temporary host only** and
+refuses prior revision history and assigned takes rather than guessing.
+The native sample references are checked by the guide, not certified against
+historical sample PCM; no native backup is created. The regular Parts loader
+still clears old live pages at read start, so preserving an already-edited
+RAM performance through a late I/O failure needs its own design and tests.
+Concurrent-editor atomicity, full previous-generation recovery, actual
+physical storage capacity, real guest live-store continuity, and the
+production Saved Titles/Open experience remain open. Do not flash this
+test variant or interpret its synthetic-card results as a physical pass.
+
+The eight focused compiled cases passed: the positive cold Open restored
+both saved notes and Cutoff 115, while the missing-title, same-full-CRC
+wrong title, wrong Parts binding and ambiguous generations refused without
+applying notes or knobs (including after leaving the refused guide).
+A native change at final readback also refused before Buddy application.
+Replacing Parts or Knobs between preflight and recall refused the changed
+bytes and did not report a completed managed Open. The latter cases do
+not establish restoration of all prior RAM contents.
