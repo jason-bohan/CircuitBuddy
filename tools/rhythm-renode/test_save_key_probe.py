@@ -38,6 +38,39 @@ FAKE_SAVE = [(25, 1), (25, 0)]
 
 
 class SaveKeyProbe(unittest.TestCase):
+    def test_verify_requires_stock_down_and_up(self):
+        from unittest.mock import Mock
+        from renode_usb_server import LiveRhythmUsbServer
+
+        def run(code, consumed=False):
+            server = LiveRhythmUsbServer.__new__(LiveRhythmUsbServer)
+            cpu, guest = Mock(), Mock()
+            hooks = {}
+            cpu.AddHook.side_effect = lambda pc, fn: hooks.update({pc: fn})
+            server.ms = 0
+
+            def request(req):
+                if req["cmd"] == "button_trace_7474":
+                    return server.button_trace(cpu)
+                button = 27 if req["keys"] == [[0, 1]] else code
+                for down in (1, 0):
+                    server.ms += 230
+                    cpu.GetRegisterUnsafe.side_effect = {1: Mock(RawValue=button), 2: Mock(RawValue=down)}.__getitem__
+                    for pc, hook in hooks.items():
+                        if consumed and button == 25 and pc == 0x0804012A:
+                            continue
+                        hook(cpu, pc)
+
+            guest.request.side_effect = request
+            result = probe.verify(guest, (2, 3))
+            self.assertEqual(cpu.AddHook.call_count, 2)
+            return result
+
+        self.assertEqual(run(25)["native_save"], "unverified")
+        for code, consumed in [(26, False), (25, True)]:
+            with self.assertRaisesRegex(ValueError, "logical button 25"):
+                run(code, consumed)
+
     def test_unique_match_across_full_guest_sweep(self):
         guest = Guest({**PLAY, (2, 1): [(26, 1), (26, 0)], (27, 7): FAKE_SAVE})
         result = probe.scan(guest)
@@ -104,6 +137,7 @@ class SaveKeyProbe(unittest.TestCase):
             self.assertIs(bridge.call_args.kwargs["sd_image"], build.return_value)
             self.assertIsNone(bridge.call_args.kwargs["sd_output"])
             self.assertTrue(bridge.call_args.kwargs["itcm"])
+            self.assertEqual(bridge.call_args.kwargs["startup_timeout"], 360)
 
 
 if __name__ == "__main__":

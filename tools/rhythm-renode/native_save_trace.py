@@ -133,7 +133,8 @@ def main(argv=None):
     # Reserve the output before any action. Never replace a prior run or input.
     with args.out.open("x", encoding="utf-8") as out:
         with PanelRhythmBridge(stage_dir=args.stage.resolve(), renode_bin=args.renode,
-                               sd_image=args.sd_image, sd_output=args.sd_output, itcm=True) as guest:
+                               sd_image=args.sd_image, sd_output=args.sd_output, itcm=True,
+                               startup_timeout=360) as guest:
             report = capture(guest, verified_save_key=args.verified_save_key,
                              confirm=args.confirm, observe_ms=args.observe_ms, read_project=args.read_project)
         if args.sd_image and file_hash(args.sd_image) != seed:

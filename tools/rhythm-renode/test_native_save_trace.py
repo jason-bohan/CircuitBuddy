@@ -175,6 +175,7 @@ class NativeSaveTrace(unittest.TestCase):
         bridge.return_value.__exit__.side_effect = persist_on_exit
         trace.main(args + ["--sd-image", str(seed), "--sd-output", str(saved)])
         self.assertEqual(bridge.call_args.kwargs["sd_output"], saved)
+        self.assertEqual(bridge.call_args.kwargs["startup_timeout"], 360)
         report = json.loads(out.read_text())
         self.assertEqual(report["native_save"], "unverified")
         for key, path in (("rhythm", firmware), ("seed", seed), ("output", saved)):

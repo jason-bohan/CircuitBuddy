@@ -77,6 +77,23 @@ class LiveRhythmUsbServer(RhythmUsbProbe):
             self.out(self.writer, self.out_ep, raw)
         return self.pump(tick_ms, step_ms)
 
+    def button_trace(self, cpu):
+        """Opt-in passive 7474 observer. Drain events between panel requests."""
+        if not hasattr(self, "buttons"):
+            self.buttons = []
+
+            def observe(core, pc):
+                # Pinned Arrhythmia tools/build_lightshow.py BW_SITES and STOCK_BW.
+                # hook_button(ctx, code, down, d) may consume an edge before stock.
+                if len(self.buttons) < 64:
+                    self.buttons.append([self.ms, int(pc), int(core.GetRegisterUnsafe(1).RawValue),
+                                         int(core.GetRegisterUnsafe(2).RawValue)])
+
+            cpu.AddHook(0x080295D8, observe)
+            cpu.AddHook(0x0804012A, observe)
+        result, self.buttons = self.buttons, []
+        return {"ok": True, "ms": self.ms, "buttons": result}
+
     def usb_trace(self, since=None):
         """Read raw transfers since a previous cursor, draining IN without ticking.
 
@@ -149,6 +166,8 @@ def serve_usb_bridge(machine, host="127.0.0.1", port=0, port_file=None, boot_ms=
                         try:
                             if cmd == "ping":
                                 resp = {"ok": True, "ms": server.ms, "enum": enum_info}
+                            elif cmd == "button_trace_7474":
+                                resp = server.button_trace(machine["sysbus.cpu"])
                             elif cmd == "usb_trace":
                                 resp = server.usb_trace(req.get("since"))
                             elif cmd == "tick":

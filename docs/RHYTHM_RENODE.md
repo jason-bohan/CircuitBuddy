@@ -107,18 +107,31 @@ panel and USB board files, rhythm.bin and synthetic nor.bin. On the Windows
 bench the stage was reported under
 `C:\repos\cb-modules-offline\build\rhythm-renode\midi-verified-4`.
 Run from Linux or a working WSL session with dosfstools and mtools.
+Run one probe at a time. These two probes allow six minutes of wall time
+for startup. Two concurrent card boots here exceeded the standard 90 seconds.
+This timeout says nothing about the time required to save a song.
+
+For a private reconstruction of the board, start with Renode 1.17.1's
+`platforms/cpus/stm32f746.repl` and omit the final `ApplySVD` line.
+Check the resulting bytes against `flash_probe.BOARD_HASH` before calling
+`flash_probe.add_panel_and_host`. The resulting `panel-board.repl` here
+hashed to `e592f319b1556d414394bda6206f6d0680d43cd6f797eee254a41c583bcc5260`.
+Use the same flash board composition as in `flash_probe.py`, with the
+synthetic NOR. Keep the firmware and card images outside version control.
 
 ```sh
 stage=/path/to/midi-verified-4
-python3 "$model/save_key_probe.py" --stage "$stage" --renode "$renode" --scan
+python3 "$model/save_key_probe.py" --stage "$stage" --renode "$renode" --verify 21 2
 ```
 
-This separate guest presses panel switches on an ephemeral synthetic card.
-It checks the known Play switch and looks for one switch producing logical
-button 25 down and up in coherent [devkit 09 input log pages](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/tools/inputlog.py).
-If the build lacks the log or the control fails, stop. Do not substitute
-25 as a scan position. The log precedes input routing. A match alone cannot
-tell whether stock firmware handled SAVE.
+This separate guest uses an ephemeral synthetic card. The pinned application
+did not return a usable devkit 09 page here. The optional `--scan` mode needs
+that log and checks Play before sweeping. Instead, `--verify` observes the
+[7474 button dispatch and stock entry](https://github.com/llcoolkm/arrhythmia/blob/9f4a5e2dc9cecdfb4a3be2c62d5dc48e77632d30/tools/build_lightshow.py#L96-L100)
+with passive Renode hooks. It requires Shift (0:1, logical 27) and then the
+candidate (21:2, logical 25) to deliver press and release at both sites.
+A button consumed before stock fails this check. No hook injects a guest
+call. These are emulated panel coordinates, not MIDI commands.
 
 ### Collect control traces
 
@@ -176,3 +189,49 @@ including channel MIDI. The file-service ACK belongs to the readback.
 
 All reports leave native SAVE unverified. No physical or FM-1 remote SAVE
 capability follows from a guest button injection.
+
+### Observed native panel SAVE on 7474 (#1231)
+
+The [USB phases, button edges and SD summary](rhythm-save-7474.json) come from
+a run with Renode 1.17.1, the pinned application, synthetic NOR, the
+DSP stand-in and a new FAT32 image from `rhythm_file_replace_probe.build_card`.
+No Buddy module was on the card. The project was
+`Rhythm/01_CB Probe/Sessions/00_Probe.ncs`. This is a two-press native
+panel control, with no FM-1 request.
+
+* Check the settings reply byte 25 (2 here), pack record (2 and
+  `01_CB Probe`) and the [applied slot](../rhythm-companion/grid.c) (0).
+  The stock store pointer was 0x20012C48 with its self-pointer at +0x29484.
+  Check pointers per run. Do not assume this address or derive pack ID
+  directly from the folder prefix.
+* In the stopped boot view use the existing `dsp_trace_session.py` pad
+  gesture in the same guest. Set panel ADC pad 5 to 4095 for 240 ms,
+  release to -1 and advance 240 ms. Step 6 at store offset
+  `0x2E4 + 8*5 + 2` changed from 0 to 1. Send MIDI `B0 1D 53` (T1 level 83).
+  The store's level byte at +0x28D30 still read 100 before SAVE.
+* In that guest, drain `button_trace_7474` around each call to
+  `capture(g, verified_save_key=(21, 2), observe_ms=ms)`. Use 500 then
+  2000 for `ms`. Each call records one press, labelled arm by the tool.
+  The second was the explicit confirmation. Both saw logical 25 down
+  and up at the dispatch and stock sites. No project file service ran
+  between presses. Read the card copy independently with mtools.
+
+| Guest time (ms) | Observation |
+| --- | --- |
+| 9830–11020 | First capture. Down/up polls 10220/10460. No USB data. Project SHA-256 unchanged. |
+| 11020–13710 | Second capture. Down/up polls 11400/11630. No USB data, including 2000 ms after the release phase. |
+| 11407.038–11475.889 | SD model logged 332 CMD24 requests, starting at byte 0x103600 and ending at 0x100E00. These are command times, not a durability signal. |
+
+The guest clock advanced only through the bridge from boot. Button times
+are starts of 10 ms polling intervals. Settings queries on both sides
+of the captures succeeded. After shutdown the 169092-byte RUSE file
+contained step 6 and level 83. SHA-256 changed from
+`99175cfe86b83ea3b669e8325c2a1c5b19e5f63720fa4e715c128ba8136ceb8f`
+to `0beecd25bca01cd9ed723097493f7e8498ee37e625900dc43ec8d980d9509b3a`.
+
+This trace gives no spontaneous USB completion signal for the FM-1.
+A supported upstream request would need an explicit pack and slot, a
+transaction ID and a result after the write finishes, including failure
+and cancellation. A saved revision identifier or checksum would let the
+FM-1 compare exact readback to the confirmed edit even when the previous
+file had the same name. A timer or a second button edge cannot do that.

@@ -1,6 +1,6 @@
 """Correlate a Renode SPI4 switch with the logical SAVE button (#1231).
 
-Requires --scan, a local 7474 stage, Renode, dosfstools and mtools. Presses
+Requires --scan or --verify, a local 7474 stage, Renode, dosfstools and mtools. Presses
 guest switches only, using a temporary synthetic card without persistence.
 A match proves neither stock button handling nor a native SAVE.
 """
@@ -75,7 +75,7 @@ def scan(guest):
         baseline = snapshot(guest)
         if button_edges(previous, baseline):
             raise ValueError("Unexpected button between trials")
-        guest.request({"cmd": "panel_press", "keys": [list(key)], "hold_ms": 150, "after_ms": 250})
+        guest.request({"cmd": "panel_press", "keys": [list(key)], "hold_ms": 230, "after_ms": 250})
         previous = snapshot(guest)
         edges = button_edges(baseline, previous)
         if not edges:
@@ -100,19 +100,44 @@ def scan(guest):
             "button": SAVE, "scan_positions": 224, **matches[0]}
 
 
+def verify(guest, candidate):
+    """Check both 7474 dispatch sites without needing the optional devkit log."""
+    def drain():
+        return guest.request({"cmd": "button_trace_7474"})["buttons"]
+
+    if drain():
+        raise ValueError("Unexpected prior button events")
+    trials = []
+    for switch, logical in [((0, 1), 27), (candidate, SAVE)]:
+        guest.request({"cmd": "panel_press", "keys": [list(switch)], "hold_ms": 230, "after_ms": 230})
+        edges = drain()
+        expected = [[pc, logical, down] for down in (1, 0) for pc in (0x080295D8, 0x0804012A)]
+        if [row[1:] for row in edges] != expected:
+            raise ValueError(f"Expected logical button {logical} at both dispatch sites, got {edges}")
+        trials.append({"switch": list(switch), "edges": edges})
+    return {"scope": "guest button dispatch only", "native_save": "unverified",
+            "edge_fields": ["poll_start_ms", "pc", "button", "down"], "trials": trials}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", type=Path, required=True)
     parser.add_argument("--renode", default=DEFAULT_RENODE_BIN)
-    parser.add_argument("--scan", action="store_true", required=True, help="press all guest switches")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--scan", action="store_true", help="press all guest switches using devkit 09")
+    mode.add_argument("--verify", type=int, nargs=2, metavar=("POSITION", "BIT"),
+                      help="check Shift and one SAVE candidate using passive 7474 guest hooks")
     args = parser.parse_args(argv)
+    if args.verify and not (0 <= args.verify[0] < 28 and 0 <= args.verify[1] < 8):
+        parser.error("expected scan position 0..27 and bit 0..7")
     if file_hash(args.stage / "rhythm.bin") != APP_HASH:
         parser.error("Expected the pinned 7474 application")
     with TemporaryDirectory(prefix="cb-key-probe-") as folder:
         card = build_card(Path(folder) / "synthetic.img")
         with PanelRhythmBridge(stage_dir=args.stage.resolve(), renode_bin=args.renode,
-                               sd_image=card, sd_output=None, itcm=True) as guest:
-            result = scan(guest)
+                               sd_image=card, sd_output=None, itcm=True,
+                               startup_timeout=360) as guest:
+            result = verify(guest, args.verify) if args.verify else scan(guest)
     print(json.dumps(dict(result, firmware_sha256=APP_HASH)))
 
 
