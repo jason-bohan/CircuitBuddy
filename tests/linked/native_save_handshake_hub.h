@@ -1,7 +1,8 @@
 /* Test-only wiring for one in-place SAVE in an isolated linked host.
- * Exercise the existing Songs writer unchanged after post-SAVE readback.
+ * Exercise the existing Songs writer after post-SAVE readback, with an
+ * opt-in candidate title binding in the managed temporary host only.
  * Only a first title explicitly confirmed at SAVE can be published.
- * No replay, full-song success or production routing. */
+ * No production routing or whole-song hardware proof. */
 static struct sns_context ns_test_live(void){
     return (struct sns_context){1,direct.pack,direct.project,
         direct.connected && direct.have_pack && direct.known_project && !direct.parts_parked && sb_stopped()};
@@ -41,6 +42,58 @@ static void ns_test_drop(void){
 /* The name comes from the real editor. Keep a private copy across both
    verified writes, then use the guarded title writer exactly once. */
 static struct song_name_editor ns_name;
+/* Candidate title-binding publication, isolated to the opt-in host. Knobs
+   remains uncommitted until the actual title writer verifies every byte. */
+enum { NSM_IDLE, NSM_PENDING, NSM_COMPLETE, NSM_PARTIAL };
+static unsigned ns_m_state;
+#if NS_TEST_MANAGED
+static int ns_m_prepare(void){
+    if(!ns_name.length)return 1;
+    if(ns_m_state==NSM_PENDING || ns_test_gate.phase!=SNS_VERIFIED ||
+       !ks_pr.native_ok || ks_pr.native!=ns_test_gate.crc ||
+       ks_pr.wpair[0]!=3 || bp_ks.pack!=ns_test_gate.target.pack ||
+       bp_ks.project!=ns_test_gate.target.slot || bp_ks.newgen!=1){
+        ns_m_state=NSM_PARTIAL;return 0;
+    }
+    struct st_record title;uint8_t native[4];
+    for(unsigned i=0;i<4;i++)native[i]=(uint8_t)(ns_test_gate.crc>>(8*i));
+    st_init(&title,bp_ks.pack,bp_ks.project,native,ns_name.text,ns_name.length,1);
+    uint32_t sum=st_crc(&title);
+    for(unsigned i=0;i<4;i++){ks_pr.wpair[16+i]=st_le(ST_SIZE,i);ks_pr.wpair[20+i]=st_le(sum,i);}
+    ns_m_version=4;ns_m_state=NSM_PENDING;return 1;
+}
+static void ns_m_fail(void){
+    if(ns_m_state==NSM_PENDING || ns_m_state==NSM_PARTIAL){
+        ns_m_state=NSM_PARTIAL;ns_name.length=0;
+    }
+}
+static int ns_m_confirm(void){
+    if(ns_m_version==3)return ks_pr.pver==3;
+    if(ns_m_state==NSM_PENDING && ks_pr.pver==4 && !memcmp(ks_pr.prec,ks_pr.wpair,24))return 1;
+    ns_m_state=NSM_PARTIAL;return 0;
+}
+static void ns_m_title_done(unsigned *stage,const char **msg){
+    if(ns_m_state!=NSM_PENDING || !sc.title)return;
+    /* SC_DONE is reachable only after the existing writer compared the
+       whole readback byte for byte and rechecked final settings. Verify the
+       frozen record's semantic CRC too, not the whole-WAV CRC residue. */
+    if(*stage==SC_DONE && sc.file[0].head!=HP_NONE && sc.file[0].size==ST_SIZE &&
+       sc.file[0].gen==1 && sc.pack==ns_test_gate.target.pack &&
+       sc.dest==ns_test_gate.target.slot && ks_pr.version==4 &&
+       bp_ks.pack==sc.pack && bp_ks.project==sc.dest &&
+       ks_pr.rpair[0]==3 && ks_le32(ks_pr.rpair+12)==ns_test_gate.crc &&
+       ks_parts_id.valid && ks_parts_id.pack==sc.pack && ks_parts_id.project==sc.dest &&
+       ks_pr.rpair[1]==ks_parts_id.slot &&
+       (unsigned)(ks_pr.rpair[2]|ks_pr.rpair[3]<<8)==ks_parts_id.gen &&
+       ks_le32(ks_pr.rpair+4)==ks_parts_id.size && ks_le32(ks_pr.rpair+8)==ks_parts_id.crc &&
+       ks_le32(ks_pr.rpair+16)==ST_SIZE &&
+       ks_le32(ks_pr.rpair+20)==st_crc((const struct st_record *)track_pcm[sc.file[0].head])){
+        ns_m_state=NSM_COMPLETE;ks_pr.state=2;ks_commit_from(ks_pr.rpair,4);
+    }else {
+        ns_m_state=NSM_PARTIAL;*stage=SC_PARTIAL;*msg="Managed SAVE incomplete";
+    }
+}
+#endif
 static void ns_pf_fail(const char *why){
     unsigned post=ns_test_gate.phase==SNS_VERIFIED;
     ns_pf_refused=1;ns_name.length=0;ns_test_drop();
@@ -125,17 +178,31 @@ static void ns_test_publish(void){
     struct song_native_deps *d=sb_deps(s);
     if(!d || !sb_title_writable(d) || d->pack!=ns_test_gate.target.pack ||
        d->project!=ns_test_gate.target.slot || sb_title_ctx.history.count ||
-       sb_title_ctx.history.bad){ns_name.length=0;return;}
+       sb_title_ctx.history.bad){
+        if(NS_TEST_MANAGED)ns_m_state=NSM_PARTIAL;
+        ns_name.length=0;return;
+    }
+    if(NS_TEST_MANAGED && (ns_m_state!=NSM_PENDING || ks_pr.version!=4)){
+        ns_m_state=NSM_PARTIAL;ns_name.length=0;
+        bs_join_status(BS_PARTS_ONLY,"Managed SAVE incomplete");return;
+    }
     s->joined=0;
     for(unsigned i=0;i<4;i++)d->native_crc[i]=(uint8_t)(ns_test_gate.crc>>(8*i));
     sb_title_begin(s,d);
-    if(!s->title_edit)return;
+    if(!s->title_edit){
+        if(NS_TEST_MANAGED){ns_m_state=NSM_PARTIAL;ns_name.length=0;}
+        return;
+    }
     memcpy(track_pcm[s->filter_page],&ns_name,sizeof ns_name);
     ns_name.length=0;
     sb_title_input(s,1u<<B_SAVE,0,0,0);
 }
 static int ns_test_poll(void){
     if(ns_pf_poll())return 1;
+    if(NS_TEST_MANAGED && ns_m_state==NSM_PENDING && ns_name.length &&
+       bs_join_state!=BS_PARTS && bs_join_state!=BS_KNOBS && bs_join_state!=BS_DONE){
+        ns_m_state=NSM_PARTIAL;ns_name.length=0;
+    }
     ns_test_publish();
     if(!sns_pending(&ns_test_gate))return 0;
     struct sns_context live=ns_test_live();

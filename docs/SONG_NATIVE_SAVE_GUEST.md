@@ -234,3 +234,36 @@ actually inspect the binding, distinguish legacy from managed files, preserve
 previous revisions and handle interruption during publication before enabling
 managed SAVE. Native state continuity, physical media low-space/short-write
 controls and dock acceptance remain open on #1231.
+
+## Managed first-revision writer experiment
+
+The opt-in `ManagedTitleSaveHub` compiles a temporary copy of the actual
+Knobs and title writers with the candidate v4 record above. The ordinary
+firmware and the preceding native guest and first-title preflight builds
+remain on v3. It is still limited to a previously unused archive history
+and the deterministic synthetic native peer. At the Knobs write, after
+verified native readback and the actual frozen Parts write, the temporary
+host constructs the expected generation-1 title from the frozen name,
+pack, slot and native CRC using `st_init`. It writes the 24-byte pairing
+record as part of the existing Knobs WAV; the usual Knobs writer computes
+the file size and transport CRC, writes the archive, and reads it back.
+The experimental confirmation requires the parsed version and all 24
+pairing bytes to match. Knobs verification does **not** publish the managed
+revision. The existing title writer still performs exact-byte readback
+and final settings verification; only its successful completion with a
+matching record-core CRC and size establishes the managed commit.
+
+In the actual compiled first-revision path the original assertion expected
+v4 but found v3. The new tests check actual written Parts size/CRC, native
+CRC, independently computed title-core CRC and size, and the frozen knob
+row after a later live edit. A substituted valid title with a different
+name but the very same full-file CRC is refused by the exact-byte title
+reader; a changed Knobs binding refuses before the title write. Neither
+negative publishes the managed revision.
+
+This is a writer experiment, not a managed reader or shipped version
+assignment. Ordinary v1–3 readers in this isolated host still reject v4
+for normal recall; the candidate v4 decoder is used only when verifying
+its own write. A production Saved Titles/Open gate, revision history,
+native retention, session continuity for the real guest, actual filesystem
+capacity, and physical dock testing remain open under #1231.
