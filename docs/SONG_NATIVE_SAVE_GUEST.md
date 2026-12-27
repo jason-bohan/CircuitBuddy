@@ -141,8 +141,10 @@ unchanged because its live-store disturbance has not been resolved.
 At the explicit name SAVE, the host freezes the Buddy Parts, Knobs and title.
 It uses the actual strict PCM directory and complete, sealed saved-project
 reference scan to require three empty, unreferenced slots. Prior same-project
-Parts, Knobs, title or legacy archive-family rows refuse this first-revision experiment rather than
-rotate or recover an older revision. No native SAVE is issued on a short card.
+Parts, Knobs, title or legacy archive-family rows refuse this first-revision
+experiment rather than rotate or recover an older revision. Native SAVE is not
+issued with fewer than three empty, unreferenced PCM IDs. This counts logical
+PCM addresses, not physical FAT clusters or directory allocation space.
 The earlier READY only established provisional capability: the read-only scan
 closes before a new transaction probes for the two-second READY lease. A stale
 READY cannot confirm the new request. After independent native readback, the
@@ -162,11 +164,73 @@ changed the synthetic native project, wrote Parts and Knobs, and had no title.
 The new route refuses before op 2, while exactly three safe slots allows all
 three verified writes and the frozen cutoff (a subsequent edit stays live).
 Tests also cover a missing but referenced slot, malformed duplicate PCM rows,
-prior or malformed archive rows, transport start during preflight, a new native reference after SAVE, a late occupied row before
-Parts allocation, stale readiness, and silence after dispatch with a late result.
+prior or malformed archive rows, transport start during preflight, a new native
+reference after SAVE, a late occupied row before Parts allocation, stale
+readiness, and silence after dispatch with a late result.
 
 This proves the ordering and capacity guard against synthetic file-service
 responses only. It does not reserve physical space against a concurrent editor,
 restore previous native bytes, bind a renamed title to the whole revision, or
 prove that the additional file sessions preserve live edits in the guest.
 Do not enable production routing or treat these results as a hardware pass.
+
+
+## Separate unchanged-native revision-binding experiment
+
+The first-title route deliberately refuses existing archive history. The next
+linked fixture constructs a potential managed interruption with the actual
+**legacy** Parts, Knobs and title writers, all on disposable synthetic media.
+It is not a reproduction of a failure on the physical dock or a defect in a
+legitimate manual save that intentionally keeps its old title. Native pack 7,
+slot 5 has identical saved bytes (CRC `E0FC097E`) throughout.
+
+| Media snapshot | Parts / Knobs | Title | Fresh actual Saved Titles + Open |
+| --- | --- | --- | --- |
+| A, complete | generation 1, cutoff 115 | AA | AA / 115 / Song opened |
+| B, captured after Knobs and before intended rename | generation 2, cutoff 103, different Parts CRC | AA | AA / 103 / Song opened |
+| B, rename completed | generation 2, cutoff 103 | AAA | AAA / 103 / Song opened |
+
+All three titles and Buddy files came from actual compiled writers. The fresh
+readers start on a different control project, locate the title, complete the
+manual pack/project guide and invoke SEL Open. They make no writes. The cut B
+bytes are also the legitimate deliberate keep-AA outcome of the manual route;
+a title bound only to native CRC cannot distinguish those intents. The existing
+Previous Versions action can recall the retained A with matching native bytes.
+
+The test-only C peer in `tests/linked/song_revision_binding_peer.c` explores
+an **unassigned** candidate v4 Knobs pairing record. It uses the existing v3
+pairing bytes (exact Parts size/CRC and native CRC) plus 8 bytes: expected
+title WAV size and verified `st_record` core CRC-32 in little-endian order.
+**Whole-title-WAV CRC is not valid identity evidence:** the actual AA and AAA
+files have identical whole-file CRCs because each embeds its body checksum
+and has a fixed suffix. The initial full-file-CRC candidate failed; the
+independently recomputed record-core CRC differs and covers generation,
+pack, slot, native CRC and title. It validates the
+native RUSE and actual title with existing observers; its Parts observation is
+limited to real writer-verified fixture bytes, WAV framing and exact hash.
+The candidate bytes are constructed from the real v3 fixture in the test,
+**not written by the production firmware**. Normal v1–3 manual behavior remains
+separate. No extra PCM address for a separate publication record is required
+for this candidate, although increasing the file size can consume more space.
+
+With an unchanged native project, verify both independently observed candidate
+revisions before deciding: an intended rename whose expected title is missing
+or different is incomplete, and the retained complete A can be **offered**, not
+automatically opened. The uncut rename and an explicit keep-AA binding can
+both be complete. A changed native CRC cannot restore absent historical native
+bytes. The peer also rejects a cut after Parts before Knobs, torn Knobs,
+corrupt or missing title, corrupted Parts, wrong project identity and an
+unverified native binding. It does not offer an unverified previous title. It assumes a separate
+validated archive locator/generation order, which still needs live integration.
+
+```sh
+PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store:tests/linked \
+  python3 -m unittest test_song_revision_recovery
+```
+
+This proves a candidate binding and the reason it is necessary, not the final
+managed writer or a production Saved Titles/Open fix. Those readers must
+actually inspect the binding, distinguish legacy from managed files, preserve
+previous revisions and handle interruption during publication before enabling
+managed SAVE. Native state continuity, physical media low-space/short-write
+controls and dock acceptance remain open on #1231.
