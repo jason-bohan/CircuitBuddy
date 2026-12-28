@@ -141,7 +141,7 @@ class ManagedColdOpen(bp_open.BuddyPlaySongOpen):
         finally:
             self.host = host
 
-    def cold(self, files, named=True):
+    def cold(self, files, named=True, expected_title="AA"):
         c = self.c = Chain(self.host, {}, card=BP_CARD, hub=True)
         self.addCleanup(c.close)
         c.card.samples = dict(files)
@@ -158,7 +158,7 @@ class ManagedColdOpen(bp_open.BuddyPlaySongOpen):
         if named:
             c.fm1_turn("K2", 1)
             c.pump(5000)
-            self.assertEqual(c.fm1_value("songs_name_hash"), title_hash("AA"))
+            self.assertEqual(c.fm1_value("songs_name_hash"), title_hash(expected_title))
         else:
             c.fm1_turn("SELECT", 1)
             c.pump(300)

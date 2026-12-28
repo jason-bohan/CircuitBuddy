@@ -471,3 +471,34 @@ different prior title with the same whole-file CRC, two free slots, and
 native change before dispatch refuse without a native request. Native
 change or prior archive mutation after dispatch refuse new Buddy writes.
 A late third-slot loss at final allocation refuses without rotation.
+
+## Cold Current Open with two managed revisions
+
+The first-only explicit reader refused a complete second revision from
+the actual two-generation writer (A AA and B AAA with different notes
+and Cutoff). The isolated successor reader admits exactly one locator
+for each of generations 1 and 2 in each of the three archive families.
+No duplicate generation or aliased slot is accepted. It selects only
+the second cohort for Current, checks its actual marked Parts with the
+non-applying parser, the Knobs generation and exact pairing, the
+verified second title record/core CRC, and the independently reread
+native project. The ordinary Open path receives only the selected Parts
+and Knobs bytes after exact reread comparison; earlier files are never
+applied as a fallback if the selected revision is incomplete or changes.
+
+The fixture uses the actual writer's full pack and both actual cut
+snapshots. Current rejects the cut before Knobs, the cut before title,
+ambiguous directory entries and a valid-but-wrong title even when its
+whole-WAV checksum matches. The completed renamed song is tested through
+Songs discovery and the real Open controls; it must restore the second
+Parts generation and exact CRC, different performance and frozen
+Cutoff, without writes. A late replacement of the selected Knobs file between
+preflight and live replay likewise refuses, rather than applies it or
+falls back to the previous Cutoff. This is still a test-only successor
+with unchanged native bytes; it is not a production reader, a general
+migration contract or a proof of Previous. The explicit Previous
+selector is deliberately refused by this narrow successor pending its
+own verified older-cohort selection. Retained historical native files,
+keep-name saves, editor leases, assigned takes, prior live RAM
+preservation on a late I/O failure and physical dock acceptance
+remain separate.
