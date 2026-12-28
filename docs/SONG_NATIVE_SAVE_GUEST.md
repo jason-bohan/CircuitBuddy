@@ -566,3 +566,59 @@ refusal without any native request or Buddy write. The release still
 needs production integration, real native SAVE support on the daily Rhythm
 build and proof of original native/PCM identity, assigned takes,
 recovery on physical media and all other boundaries above.
+
+## Candidate native retention copy probe (not a SAVE)
+
+An independently retained previous native file is required before a
+changed-native save can replace the live slot. The MIDI file map lists
+project writes (type 3), but the default linked SyntheticCard accepts
+only type 5 sample publication. Do not infer native retention from that
+stand-in. The separate disposable
+[native_retention_probe.py](../tools/emulation_dashboard/native_retention_probe.py)
+reuses the file service on an exact pinned 7474 app and synthetic NOR,
+building its own one-project seed. It refuses incomplete or duplicate
+directory evidence, any occupied destination, wrong source bytes or
+CRC, then tries one type-3 copy to the empty second project slot. It
+checks the entire source/destination file bytes and seed PCM through
+the service; only a fresh guest on the exported new SD can report
+cold copy verified. The original seed and NOR hashes must stay intact.
+It sends no Program Change or panel/native SAVE, accepts no real card
+image and never retries a refused write. This is a capability probe,
+not an integrated retention or live-state-continuity proof.
+
+With Renode and the prepared stock guest, run from the repository:
+
+```sh
+python tools/emulation_dashboard/native_retention_probe.py --stage /path/to/prepared-7474 --out build/new-native-retention-probe.json
+```
+
+Use a new output path; the probe reserves it exclusively. Synthetic
+self-checks cover a simulated copy, source/PCM preservation, warm and
+fresh-reader exact bytes, refusal, occupied slot, wrong source CRC,
+duplicate/incomplete directories and preservation of a complete SysEx
+when pacing USB transfers. Use `--control-wav` on a **separate** new
+synthetic image to test the same block transport against a normal PCM
+write, or `--pace-packets 16` to service the simulated USB endpoint
+between groups without changing file-protocol framing. After an attempted
+write, even an unacknowledged one, audit the independently booted exported
+SD for the original native/PCM bytes and any partial destination; never
+retry the same uncertain slot.
+
+The first actual 7474 run in Renode 1.17.1 accepted session and project
+write header but the first 8192-byte transfer had no qualifying ACK.
+A second, independent unpaced **type-5 PCM control** accepted the same
+header and also went silent at block 1. The exported control image's
+fresh guest listed only the original project and PCM; both matched every
+expected byte and the target was not listed. This points to a shared
+large-message transport/timing limitation, not proof that type-3 writes
+are unsupported. It is not evidence of any physical SD failure or native
+SAVE support. A separate fresh seed with 16 USB-MIDI events per paced group passed:
+the real guest acknowledged all 21 data blocks, CRC and filename.
+A fresh Renode process on the independently exported SD listed project
+0 and project 1, both exact copies of the 169092-byte synthetic native
+file (SHA-256 `99175cfe86b83ea3b669e8325c2a1c5b19e5f63720fa4e715c128ba8136ceb8f`).
+The seed PCM matched too, and the input SD/NOR hashes remained intact.
+[Recorded guest proof](rhythm-native-retention-7474.json). This supports
+a separate native-file retention route in the emulated stock guest,
+not live native SAVE, an active-state preservation guarantee, or
+restoration of independently retained historical sample bytes.
