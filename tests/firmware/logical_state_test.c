@@ -44,6 +44,14 @@ static void test_split_bytes_and_pixel_rows_ignored(void) {
     uint8_t row[] = {0xF0, 0x7D, 0x46, 0x53, 0x01, 5, 0, 0, 0, 3, 1, 2, 3, 0xF7};
     unsigned before = st.updates;
     assert(cb_logical_receive(&st, row, sizeof row) == 0 && st.updates == before);
+    /* A full four-event diagnostic frame must not alter the normal display.
+       It shares the wire namespace but is decoded only by the trace viewer. */
+    uint8_t diag[47] = {1, 0, 0, 0, 0, 0, 4};
+    for (unsigned i=0;i<4;i++) diag[7 + 10*i + 5] = 3;
+    assert(feed(CB_MSG_DIAG, diag, sizeof diag) == 0);
+    assert(st.updates == before && st.cursor == (0x10 | 0x20 << 7));
+    assert(feed(CB_MSG_CURSOR, (uint8_t[]){0x01, 0x02}, 2) == 1);
+    assert(st.updates == before + 1 && st.cursor == (0x01 | 0x02 << 7));
 }
 
 static void test_page_title_markers(void) {
