@@ -1,0 +1,259 @@
+{
+  "boot": {
+    "slot": 0,
+    "step6": 1,
+    "pack": 2,
+    "ok": true,
+    "running": 0,
+    "level": 83
+  },
+  "dir": [
+    true,
+    {
+      "0": "00_Probe.ncs",
+      "1": "01_Retained.ncs"
+    }
+  ],
+  "selection": [
+    {
+      "requested": 1,
+      "states": [
+        [
+          1000,
+          {
+            "slot": 1,
+            "step6": 0,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 100
+          }
+        ],
+        [
+          2000,
+          {
+            "slot": 1,
+            "step6": 0,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 100
+          }
+        ],
+        [
+          3000,
+          {
+            "slot": 1,
+            "step6": 0,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 100
+          }
+        ],
+        [
+          4000,
+          {
+            "slot": 1,
+            "step6": 0,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 100
+          }
+        ],
+        [
+          5000,
+          {
+            "slot": 1,
+            "step6": 0,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 100
+          }
+        ]
+      ]
+    },
+    {
+      "requested": 0,
+      "states": [
+        [
+          1000,
+          {
+            "slot": 1,
+            "step6": 1,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 83
+          }
+        ],
+        [
+          2000,
+          {
+            "slot": 1,
+            "step6": 1,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 83
+          }
+        ],
+        [
+          3000,
+          {
+            "slot": 1,
+            "step6": 1,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 83
+          }
+        ],
+        [
+          4000,
+          {
+            "slot": 1,
+            "step6": 1,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 83
+          }
+        ],
+        [
+          5000,
+          {
+            "slot": 1,
+            "step6": 1,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 83
+          }
+        ]
+      ]
+    },
+    {
+      "requested": 1,
+      "states": [
+        [
+          1000,
+          {
+            "slot": 1,
+            "step6": 0,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 100
+          }
+        ],
+        [
+          2000,
+          {
+            "slot": 1,
+            "step6": 0,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 100
+          }
+        ],
+        [
+          3000,
+          {
+            "slot": 1,
+            "step6": 0,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 100
+          }
+        ],
+        [
+          4000,
+          {
+            "slot": 1,
+            "step6": 0,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 100
+          }
+        ],
+        [
+          5000,
+          {
+            "slot": 1,
+            "step6": 0,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 100
+          }
+        ]
+      ]
+    },
+    {
+      "requested": 0,
+      "states": [
+        [
+          1000,
+          {
+            "slot": 1,
+            "step6": 1,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 83
+          }
+        ],
+        [
+          2000,
+          {
+            "slot": 1,
+            "step6": 1,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 83
+          }
+        ],
+        [
+          3000,
+          {
+            "slot": 1,
+            "step6": 1,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 83
+          }
+        ],
+        [
+          4000,
+          {
+            "slot": 1,
+            "step6": 1,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 83
+          }
+        ],
+        [
+          5000,
+          {
+            "slot": 1,
+            "step6": 1,
+            "pack": 2,
+            "ok": true,
+            "running": 0,
+            "level": 83
+          }
+        ]
+      ]
+    }
+  ]
+}

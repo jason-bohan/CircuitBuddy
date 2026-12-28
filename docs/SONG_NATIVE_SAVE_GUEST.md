@@ -683,3 +683,59 @@ preserve the native live store while retaining/validating the prior
 file, or establish a durable retention before edits with a safe
 identity/validity mechanism, and prove a real edited native SAVE after
 that flow. No claim is made about the owner's physical SD card.
+
+### Positive control: retention before live edits
+
+In a new disposable 7474 guest, the paced type-3 copy retained A at
+project slot 1. A second guest on the exported image independently
+verified both A files and the PCM before editing slot 0. A pad press
+made step 6 active; CC29 requested Level 83. There was no file-service
+session between the edits and the two panel SAVE presses. The live
+observer retained step 6 and reported Level 83 after the confirmation.
+Neither press produced unsolicited USB traffic in the sampled phases.
+
+A third independent guest on exported post-SAVE storage read the exact
+169092-byte new native file from slot 0, with step 6 active and Level 83
+(SHA-256 `1673bebe5472175457ae02f645a5cac9d635efa7bbb3dc293b1440455d86447d`).
+Slot 1 retained the complete original A and the seed PCM was unchanged.
+The source and intermediate images were unchanged. The initial live
+state after the third boot was still the old seed state, so this is
+cold **file** readback, not proof that the player had opened B.
+[Recorded control](rhythm-retention-before-edit-7474.json).
+
+The reproducible dashboard probe `tools/emulation_dashboard/native_retention_save_probe.py`
+uses the pinned synthetic app/NOR, creates every card itself, and tries
+an additional explicit cold guest selection of old A and new B after
+independent file verification. It does not use a physical MIDI port or
+accept an owner's card image. The strict pre-arm Level-83 observer
+refused on a repeat even after 1000 ms extra guest time (live step 6
+was still on; the Level store was still 100).
+[Strict observer receipt](rhythm-retention-before-edit-level-observer-7474.json).
+The observer is therefore recorded without claiming
+that the CC has reached the saved store before SAVE; the exact 83
+value must be observed after confirmation and in the cold file.
+File readback and actual selection are
+separate receipts; neither is a transaction-specific native completion
+message. The experiment does not show that a retained copy remains
+valid across arbitrary intervening changes, or that file service is
+safe while native edits are live. The integrated FM-1 transaction and
+production guest extension remain blocked on those guarantees.
+
+The corrected repeat again produced the same B hash and exact retained
+A and PCM. Explicit cold PC1 displayed slot 1, step 6 off and Level
+100. PC0, observed after 1000 ms, still reported slot 1 with A's data;
+the probe exited nonzero rather than scoring cold selection as passed.
+[Repeat and selection receipt](rhythm-retention-before-edit-cold-select-7474.json).
+
+A separate diagnostic preseeded the disposable card with two distinct
+project files (not a retained-copy or SAVE test). Four explicit PC
+requests, 1→0→1→0, with five seconds of guest time per request,
+repeatedly applied the expected step 6 and Level data. However, the
+existing read-only slot observer remained at **1** after PC0, even
+though step 6 and Level matched the contents of file 0. The exact
+selection state is therefore unverified: content observations cannot
+substitute for a trustworthy applied slot identity. The observer may
+be stale or observe a different native field; this is not evidence that
+stock hardware fails to load slot 0. [Independent selection control](rhythm-retention-guest-select-control-7474.json).
+Do not weaken the identity assertion or infer native SAVE authority
+from either the request or the observed pattern data.

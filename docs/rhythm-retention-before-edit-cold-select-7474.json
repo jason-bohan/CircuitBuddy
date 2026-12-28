@@ -1,0 +1,197 @@
+{
+  "scope": "Retain before editing, then save on the pinned stock 7474 guest (#1231).",
+  "firmware_sha256": "726cec727bbb2c7e10b24886b8d6661d01ad82f8f55639e5d378dd6d7d2fad43",
+  "nor_sha256": "e708366c81067fd364a8fa299b9662fe65da5eefa5b4be604e4564126240481c",
+  "state": "cold-file-verified",
+  "copy": {
+    "state": "warm-copy-verified",
+    "steps": {
+      "begin": "ack",
+      "header": "ack",
+      "block1": "ack",
+      "block2": "ack",
+      "block3": "ack",
+      "block4": "ack",
+      "block5": "ack",
+      "block6": "ack",
+      "block7": "ack",
+      "block8": "ack",
+      "block9": "ack",
+      "block10": "ack",
+      "block11": "ack",
+      "block12": "ack",
+      "block13": "ack",
+      "block14": "ack",
+      "block15": "ack",
+      "block16": "ack",
+      "block17": "ack",
+      "block18": "ack",
+      "block19": "ack",
+      "block20": "ack",
+      "block21": "ack",
+      "crc": "ack",
+      "name": "ack"
+    },
+    "project_sha256": "99175cfe86b83ea3b669e8325c2a1c5b19e5f63720fa4e715c128ba8136ceb8f",
+    "copied_sha256": "99175cfe86b83ea3b669e8325c2a1c5b19e5f63720fa4e715c128ba8136ceb8f"
+  },
+  "cold_before_edit_verified": true,
+  "panel": {
+    "before_edit": {
+      "running": 0,
+      "step6": 0,
+      "ok": true,
+      "pack": 2,
+      "slot": 0,
+      "level": 100
+    },
+    "after_pad": {
+      "running": 0,
+      "step6": 1,
+      "ok": true,
+      "pack": 2,
+      "slot": 0,
+      "level": 100
+    },
+    "before_save": {
+      "running": 0,
+      "step6": 1,
+      "ok": true,
+      "pack": 2,
+      "slot": 0,
+      "level": 100
+    },
+    "arm": {
+      "scope": "guest USB observations only",
+      "readback": null,
+      "native_save": "unverified",
+      "timebase": "guest poll time in ms, not event or commit time",
+      "poll_ms": 10,
+      "panel_key": [
+        21,
+        2
+      ],
+      "phases": [
+        {
+          "name": "pre-drain",
+          "start_ms": 20030,
+          "end_ms": 20030,
+          "usb": []
+        },
+        {
+          "name": "baseline",
+          "start_ms": 20030,
+          "end_ms": 20260,
+          "usb": []
+        },
+        {
+          "name": "arm-hold",
+          "start_ms": 20260,
+          "end_ms": 20490,
+          "usb": []
+        },
+        {
+          "name": "arm-release",
+          "start_ms": 20490,
+          "end_ms": 20720,
+          "usb": []
+        },
+        {
+          "name": "post",
+          "start_ms": 20720,
+          "end_ms": 21220,
+          "usb": []
+        }
+      ]
+    },
+    "after_arm": {
+      "running": 0,
+      "step6": 1,
+      "ok": true,
+      "pack": 2,
+      "slot": 0,
+      "level": 100
+    },
+    "confirm": {
+      "scope": "guest USB observations only",
+      "readback": null,
+      "native_save": "unverified",
+      "timebase": "guest poll time in ms, not event or commit time",
+      "poll_ms": 10,
+      "panel_key": [
+        21,
+        2
+      ],
+      "phases": [
+        {
+          "name": "pre-drain",
+          "start_ms": 21220,
+          "end_ms": 21220,
+          "usb": []
+        },
+        {
+          "name": "baseline",
+          "start_ms": 21220,
+          "end_ms": 21450,
+          "usb": []
+        },
+        {
+          "name": "arm-hold",
+          "start_ms": 21450,
+          "end_ms": 21680,
+          "usb": []
+        },
+        {
+          "name": "arm-release",
+          "start_ms": 21680,
+          "end_ms": 21910,
+          "usb": []
+        },
+        {
+          "name": "post",
+          "start_ms": 21910,
+          "end_ms": 23910,
+          "usb": []
+        }
+      ]
+    },
+    "after_confirm": {
+      "running": 0,
+      "step6": 1,
+      "ok": true,
+      "pack": 2,
+      "slot": 0,
+      "level": 83
+    }
+  },
+  "cold_initial_live": {
+    "running": 0,
+    "ok": true,
+    "pack": 2,
+    "slot": 0,
+    "step6": 0,
+    "level": 100
+  },
+  "cold_file": {
+    "projects": {
+      "0": "00_Probe.ncs",
+      "1": "01_Retained.ncs"
+    },
+    "new_sha256": "1673bebe5472175457ae02f645a5cac9d635efa7bbb3dc293b1440455d86447d",
+    "new_size": 169092,
+    "step6": 1,
+    "level": 83,
+    "old_sha256": "99175cfe86b83ea3b669e8325c2a1c5b19e5f63720fa4e715c128ba8136ceb8f",
+    "retained_exact": true,
+    "pcm_exact": true
+  },
+  "cold_select_old": {
+    "running": 0,
+    "ok": true,
+    "pack": 2,
+    "slot": 1,
+    "step6": 0,
+    "level": 100
+  },
+  "error": "Unexpected live guest state: {'running': 0, 'ok': True, 'pack': 2, 'slot': 1, 'step6': 0, 'level': 100}"
+}
