@@ -1,0 +1,107 @@
+{
+  "state": "characterized",
+  "firmware_sha256": "726cec727bbb2c7e10b24886b8d6661d01ad82f8f55639e5d378dd6d7d2fad43",
+  "nor_sha256": "e708366c81067fd364a8fa299b9662fe65da5eefa5b4be604e4564126240481c",
+  "scope": "Read-only stock 7474 synthetic guest. Test file-service requests without OPEN.\nNo writes, no native SAVE, no user media.\n",
+  "before": {
+    "pack": 2,
+    "level": 100,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "selector_slot": 0,
+    "step7": 0,
+    "ok": true,
+    "running": 0,
+    "observer_flags": 2053,
+    "phase": 0,
+    "step6": 0,
+    "slot": 0
+  },
+  "edited": {
+    "pack": 2,
+    "level": 100,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "selector_slot": 0,
+    "step7": 0,
+    "ok": true,
+    "running": 0,
+    "observer_flags": 2053,
+    "phase": 0,
+    "step6": 1,
+    "slot": 0
+  },
+  "pcm_no_open": {
+    "phase_ms": 3020,
+    "reply_opcodes": [],
+    "declared": null,
+    "received": 0,
+    "crc": null,
+    "verified": false
+  },
+  "after_pcm": {
+    "pack": 2,
+    "level": 100,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "selector_slot": 0,
+    "step7": 0,
+    "ok": true,
+    "running": 0,
+    "observer_flags": 2053,
+    "phase": 0,
+    "step6": 1,
+    "slot": 0
+  },
+  "native_no_open": {
+    "phase_ms": 3020,
+    "reply_opcodes": [],
+    "declared": null,
+    "received": 0,
+    "crc": null,
+    "verified": false
+  },
+  "after_native": {
+    "pack": 2,
+    "level": 100,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "selector_slot": 0,
+    "step7": 0,
+    "ok": true,
+    "running": 0,
+    "observer_flags": 2053,
+    "phase": 0,
+    "step6": 1,
+    "slot": 0
+  },
+  "directory_no_open": {
+    "phase_ms": 3020,
+    "reply_opcodes": []
+  },
+  "after_directory": {
+    "pack": 2,
+    "level": 100,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "selector_slot": 0,
+    "step7": 0,
+    "ok": true,
+    "running": 0,
+    "observer_flags": 2053,
+    "phase": 0,
+    "step6": 1,
+    "slot": 0
+  },
+  "input_unchanged": true
+}
