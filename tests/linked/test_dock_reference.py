@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: MPL-2.0
+"""The dock reference compares control flow, never the captured song."""
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from dock_reference import FILE, IN, OUT, TRUNCATE_AT, compare, main, summarize
+
+
+def frame(*body):
+    return FILE + bytes(body) + b"\xf7"
+
+
+def session(reply):
+    return [(100, OUT, frame(64)), (130, IN, reply), (150, OUT, frame(65))]
+
+
+class DockReference(unittest.TestCase):
+    def test_no_song_or_performance_payload_and_no_inferred_ready(self):
+        rows = session(frame(4, *bytes(12)))
+        rows[2:2] = [(131, OUT, frame(11, 5, 7, 2)),
+                     (132, IN, frame(12, 5, 7, 3, *b"PRIVATE.wav")),
+                     (133, IN, frame(2, *b"PRIVATE")),
+                     (134, OUT, [0x90, 67, 96]), (135, OUT, [0x90, 67, 0])]
+        result = summarize(rows)
+        self.assertNotIn("PRIVATE", json.dumps(result))
+        self.assertEqual(result["counts"]["F->R note_on"], 1)
+        self.assertEqual(result["counts"]["F->R note_off"], 1)
+        self.assertEqual(result["events"][-1]["ms"], 50)
+        self.assertIsNone(result["bp_ready"])
+        self.assertEqual(len(result["events"]), 6)
+
+    def test_rejects_write_unknown_or_dropped_even_after_output_fills(self):
+        rows = session(frame(4))
+        for message in [frame(1, *bytes(11), 1, *bytes(8)), frame(2), frame(3), frame(7), frame(6)]:
+            trace = summarize(rows + [(160, OUT, message)])
+            self.assertEqual(compare(trace, trace)["result"], "inconclusive")
+        trace = summarize([(i, OUT, frame(64)) for i in range(TRUNCATE_AT + 4)]
+                          + [(999, OUT, frame(7))])
+        self.assertEqual(len(trace["events"]), TRUNCATE_AT)
+        self.assertEqual(trace["dropped"], 5)
+        self.assertEqual(trace["counts"]["F->R FILE_WRITE"], 1)
+        self.assertEqual(compare(trace, trace)["result"], "inconclusive")
+
+    def test_reports_first_mismatch_ignoring_clock_and_time_origin(self):
+        rows = session(frame(4, *bytes(12)))
+        reference = summarize(rows, ready=2)
+        later = [(0, IN, [248])] + [(ms + 50, way, data) for ms, way, data in rows]
+        self.assertEqual(compare(reference, summarize(later))["operations"], 3)
+        refused = summarize(session(frame(5, *bytes(11), 3)))
+        self.assertEqual(refused["events"][1]["detail"], "refused-03")
+        self.assertEqual(compare(reference, refused)["first_difference"], 2)
+        self.assertEqual(compare(reference, summarize(rows[:-1]))["first_difference"], 3)
+        for incomplete in ([], rows[1:], rows[:-1], rows[:1] + rows, rows + rows[-1:]):
+            report = summarize(incomplete)
+            self.assertEqual(compare(report, report)["result"], "inconclusive")
+
+    def test_cli_compares_usb_without_disclosing_input_on_errors(self):
+        with TemporaryDirectory() as folder:
+            raw, ref = Path(folder) / "capture.json", Path(folder) / "report.json"
+            raw.write_text(json.dumps({"usb": [
+                [">", 2, 1, "DATA", "04f0002004290163070340f7"],
+                [">", 4, 1, "DATA", "04f0002004290163070341f7"]]}))
+            ref.write_text(json.dumps(summarize(session(frame(4)))))
+            output, errors = io.StringIO(), io.StringIO()
+            with redirect_stdout(output), redirect_stderr(errors):
+                self.assertEqual(main([str(raw), "--against", str(ref)]), 1)
+                self.assertEqual(json.loads(output.getvalue())["comparison"]["first_difference"], 2)
+                raw.write_text('{"usb": "PRIVATE"}')
+                self.assertEqual(main([str(raw)]), 2)
+            self.assertNotIn("PRIVATE", output.getvalue() + errors.getvalue())
