@@ -535,3 +535,34 @@ recover-previous-copy path proves separate-copy/remap with trusted
 retained bytes. Real native historical-file retention, keep-name saves,
 assigned takes, prior live RAM, concurrent-editor leases, production
 format and memory budgets and physical verification remain open.
+
+## Normal SAVE retains the existing song name
+
+The earlier append experiment required an explicit rename and a
+capability probe before confirming SAVE. A normal SAVE on the inspected
+named song instead needs to freeze the existing verified title and the
+live Buddy snapshots in the same user gesture. The test-only successor
+captures that known title before calling the ordinary snapshot path,
+then performs the prior cohort/reference preflight and fresh capability
+probe; there is no extra player rename, editor or separate probe action.
+Only the same native project bytes are admitted by this experiment.
+After the verified native result and both real Buddy writes, the
+ordinary guarded title writer appends the same name with the next title
+generation. This intentionally costs a third fresh PCM address: the
+new title's independently verified core CRC distinguishes a complete
+keep-name revision from the interruption before its title write, even
+though both names display identically. It cannot rotate or overwrite
+the only retained complete revision. Two fresh safe addresses do not
+suffice for this candidate.
+
+The actual saved AA → AA writer media is used by fresh Songs hosts.
+Current must open the second performance and Previous the first only
+on an explicit confirmation. Both actual incomplete same-name cuts
+must refuse Current, even when the older AA title is visible; Previous
+can restore the verified earlier performance. The focused cases also
+verify exactly one fresh probe and one native request after SAVE, a later
+live Cutoff edit not changing the frozen revision, and two-address
+refusal without any native request or Buddy write. The release still
+needs production integration, real native SAVE support on the daily Rhythm
+build and proof of original native/PCM identity, assigned takes,
+recovery on physical media and all other boundaries above.

@@ -120,7 +120,7 @@ class ManagedSecondRevision(intent.ManagedPartsIntent):
         finally:
             self.host = host
 
-    def prepare_b(self):
+    def prepare_b(self, rename=True):
         host = self.host
         turn, pad = Chain.fm1_turn, Chain.rhythm_pad
 
@@ -145,14 +145,17 @@ class ManagedSecondRevision(intent.ManagedPartsIntent):
         c.fm1_tap("EDIT")
         c.pump(4000)
         self.assertEqual(c.fm1_value("songs_state"), 3)
-        c.fm1_turn("K4", -1)
-        c.pump(100)
-        self.assertEqual(c.fm1_value("ns_editor"), 1)
-        c.fm1_tap("SEL")  # append A to the existing AA title
+        if rename:
+            c.fm1_turn("K4", -1)
+            c.pump(100)
+            self.assertEqual(c.fm1_value("ns_editor"), 1)
+            c.fm1_tap("SEL")  # append A to the existing AA title
+        else:
+            self.assertEqual(c.fm1_value("ns_editor"), 0)
         return c
 
-    def execute_b(self, c, post_change=None, late_fill=False):
-        requests = []
+    def execute_b(self, c, post_change=None, late_fill=False, probe=True):
+        requests = self.b_requests = []
         answer = c.card.answer
         self.cut_b_parts = self.cut_b_knobs = None
         filled = []
@@ -180,8 +183,9 @@ class ManagedSecondRevision(intent.ManagedPartsIntent):
             return []
 
         c.card.answer = peer
-        self.assertEqual(c.fm1_value("ns_probe"), 1, "existing revision must be eligible")
-        c.pump(100)
+        if probe:
+            self.assertEqual(c.fm1_value("ns_probe"), 1, "existing revision must be eligible")
+            c.pump(100)
         c.fm1_tap("SAVE")
         c.pump(100)
         for _ in range(300):
