@@ -1,0 +1,128 @@
+{
+  "scope": "synthetic stock 7474 fresh native restore from protected type-5 source, not a production restore command",
+  "state": "cold-restore-and-select-exact-protected-A",
+  "archive_sha256": "66f992d2dd25829129758d0b504820489db60ad0e3812a59ac3446855b766b8a",
+  "native_A_sha256": "99175cfe86b83ea3b669e8325c2a1c5b19e5f63720fa4e715c128ba8136ceb8f",
+  "edited_A_sha256": "f555ff434df46eaefeb3c4214f9144c3a28f5b0e0178a52f1ee94c94f1bd9b22",
+  "initial_projects": [
+    true,
+    {
+      "0": "00_Probe.ncs",
+      "1": "01_Audition.ncs"
+    }
+  ],
+  "protected_source_exact": true,
+  "write": {
+    "begin": "ack",
+    "header": "ack",
+    "block1": "ack",
+    "block2": "ack",
+    "block3": "ack",
+    "block4": "ack",
+    "block5": "ack",
+    "block6": "ack",
+    "block7": "ack",
+    "block8": "ack",
+    "block9": "ack",
+    "block10": "ack",
+    "block11": "ack",
+    "block12": "ack",
+    "block13": "ack",
+    "block14": "ack",
+    "block15": "ack",
+    "block16": "ack",
+    "block17": "ack",
+    "block18": "ack",
+    "block19": "ack",
+    "block20": "ack",
+    "block21": "ack",
+    "crc": "ack",
+    "name": "ack"
+  },
+  "warm_directory": [
+    true,
+    {
+      "0": "00_Probe.ncs",
+      "1": "01_Audition.ncs",
+      "2": "02_Restored.ncs"
+    }
+  ],
+  "cold_directory": [
+    true,
+    {
+      "0": "00_Probe.ncs",
+      "1": "01_Audition.ncs",
+      "2": "02_Restored.ncs"
+    }
+  ],
+  "cold_restored_exact": true,
+  "cold_edited_exact": true,
+  "cold_B_exact": true,
+  "cold_archive_exact": true,
+  "cold_PCM_exact": true,
+  "boot_B": {
+    "ok": true,
+    "pack": 2,
+    "slot": 0,
+    "running": 0,
+    "step6": 1,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "observer_flags": 2053,
+    "phase": 0,
+    "selector_slot": 0,
+    "level": 83,
+    "step7": 0
+  },
+  "edited_A": {
+    "ok": true,
+    "pack": 2,
+    "slot": 1,
+    "running": 0,
+    "step6": 0,
+    "observer_slot_buffers": [
+      1,
+      0
+    ],
+    "observer_flags": 5,
+    "phase": 0,
+    "selector_slot": 1,
+    "level": 100,
+    "step7": 1
+  },
+  "restored_A": {
+    "ok": true,
+    "pack": 2,
+    "slot": 1,
+    "running": 0,
+    "step6": 0,
+    "observer_slot_buffers": [
+      1,
+      2
+    ],
+    "observer_flags": 2053,
+    "phase": 0,
+    "selector_slot": 2,
+    "level": 100,
+    "step7": 0
+  },
+  "return_B": {
+    "ok": true,
+    "pack": 2,
+    "slot": 0,
+    "running": 0,
+    "step6": 1,
+    "observer_slot_buffers": [
+      0,
+      2
+    ],
+    "observer_flags": 5,
+    "phase": 0,
+    "selector_slot": 0,
+    "level": 83,
+    "step7": 0
+  },
+  "input_unchanged": true
+}

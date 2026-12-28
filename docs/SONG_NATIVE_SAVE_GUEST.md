@@ -1061,3 +1061,40 @@ wrong-context and same-whole-CRC substituted title cases are refused.
 See [cold protected source test](../tests/linked/test_managed_cold_protected_native.py).
 This only proves the read-only candidate binding. It does not apply Buddy
 or native state and does not recreate the disposable audition pad.
+
+
+### Stock 7474 fresh-pad restore from protected source
+
+A separate disposable guest fixture started with current B, an edited
+audition A, and the independently retained type-5 container. The host
+read and checked the container, extracted the exact native A payload,
+confirmed an empty project directory slot, then sent 21 paced type-3
+blocks. Header, blocks, CRC and name all acknowledged. A clean export
+and separate cold guest gave the same A bytes in new slot 2, without
+altering the edited pad 1, current B, ordinary PCM, or protected container.
+A further fresh guest, with no prior file-service session, selected B,
+edited A, recovered A, then B by normal Program Change and confirmed
+the active selector, drum steps and level at each stop. See
+[stock fresh-pad restore receipt](rhythm-protected-native-restore-7474.json).
+This is actual stock guest transfer/select evidence on synthetic storage,
+not a combined FM-1 production restore or native SAVE confirmation.
+
+### Temporary FM-1 historical restore gate
+
+The isolated host successor resolves a protected source rather than
+trusting the edited old native pad. It asks for explicit confirmation
+before reconstructing A in a new empty native pad. It re-lists and
+rereads the protected file and repeats the native directory before
+writing; it refuses a renamed, duplicate, corrupt or newly occupied
+candidate. After exact native transfer and fresh directory/readback,
+the protected source is independently re-listed and reverified.
+Only then does it guide explicit selection of the fresh native pad,
+verify that pad again, and apply the original logical source's Buddy
+Parts and Knobs. The old edited pad is not overwritten; Current B
+remains independently readable. No automatic Program Change occurs.
+A same-name silent PCM without the private chunk is not historical
+evidence, and does not disable opening an intact Current revision.
+See [test-only compiled restoration](../tests/linked/test_managed_protected_restore.py).
+The host buffer is not a device RAM design. Permanent archive ownership,
+historical sample identity, restore reclamation and production native
+SAVE completion remain unproven.
