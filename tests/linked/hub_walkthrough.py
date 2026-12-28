@@ -21,7 +21,8 @@ presses what a player would press, then keeps:
     python tests/linked/hub_walkthrough.py --rhythm-recording build/rhythm-renode/n8-link.wav --only grid-kit-keys
 
 --rhythm-recording plays a recording of the emulated sound chip (tools/rhythm-renode/dsp_live_wav.py --out) for the
-Rhythm instead of the sample player; it sounds right only for the MIDI it was recorded from, so it is for comparing.
+Rhythm instead of the sample player; it sounds right only for the MIDI it was recorded from. It is a listening
+reference, never a current-step Rhythm audio check.
 
 --steps-json writes the step list the listen-only page (web/hub-listen.html) follows, so a log taken
 from the real units has the same step names. --compare reads such a log and shows, per step, which
@@ -385,11 +386,17 @@ def holds(want, got):
     return got == want
 
 
-def evaluate(step, state, peak, rpeak, crossed):
+RHYTHM_SAMPLE_MODEL = "event-driven sample model"
+RHYTHM_REFERENCE = "reference recording"
+
+
+def evaluate(step, state, peak, rpeak, crossed, rhythm_audio_source=RHYTHM_SAMPLE_MODEL):
     """Return the verdict and actual mismatches, even for audio- or MIDI-only steps."""
     missed = {k: (want, state[k]) for k, want in step.get("expect", {}).items()
               if not holds(want, state[k])}
-    for key, level in (("sound", peak), ("rsound", rpeak)):
+    reference = rhythm_audio_source == RHYTHM_REFERENCE
+    audio_checks = (("sound", peak),) if reference else (("sound", peak), ("rsound", rpeak))
+    for key, level in audio_checks:
         if key in step and (level >= SILENT_DB) != step[key]:
             missed[key] = ("sound" if step[key] else "silence", f"{level:.0f} dBFS")
     if "expect_cc123" in step:
@@ -402,11 +409,13 @@ def evaluate(step, state, peak, rpeak, crossed):
     absent = [w for w in step.get("expect_sent", []) if not any(x.startswith(w) for x in sent)]
     if absent:
         missed["sent"] = (absent, "not on the wire")
-    checked = bool(step.get("expect")) or any(k in step for k in ("sound", "rsound", "expect_cc123", "expect_sent"))
+    checked = (bool(step.get("expect")) or any(k in step for k in ("sound", "expect_cc123", "expect_sent"))
+               or ("rsound" in step and not reference))
     if not checked:
         return "not checked", missed
     if step.get("gap"):
-        return ("known gap" if missed else "ok (gap closed?)"), missed
+        # Passing the other assertions cannot close a gap whose sound check was skipped.
+        return ("known gap" if missed else "ok" if reference and "rsound" in step else "ok (gap closed?)"), missed
     return ("finding" if missed else "ok"), missed
 
 
@@ -572,13 +581,15 @@ class Walk:
         changed = {k: (self.state.get(k), v) for k, v in state.items() if self.state.get(k) != v and k != "peak_db"}
         self.state = state
         crossed = [(ms, way, m) for ms, way, m in c.hub_log[log_at:] if m != [0xF8]]
-        verdict, missed = evaluate(s, state, peak, rpeak, crossed)
+        source = RHYTHM_REFERENCE if isinstance(self.voices, RecordedVoices) else RHYTHM_SAMPLE_MODEL
+        unchecked = {"rsound": RHYTHM_REFERENCE} if source == RHYTHM_REFERENCE and "rsound" in s else {}
+        verdict, missed = evaluate(s, state, peak, rpeak, crossed, rhythm_audio_source=source)
         shot = f"shots/{n:02d}-{s['id']}-fm1.png"
         c.fm1_cmd(f"shot {self.out / shot}", lambda t: t.startswith(("ok", "fail")))
         grid = f"shots/{n:02d}-{s['id']}-rhythm.png"
         (self.out / grid).write_bytes(grid_png([c.rhythm.led(p) for p in range(32)]))
         return dict(n=n, id=s["id"], group=s["group"], do=s["do"], gap=s.get("gap"), verdict=verdict,
-                    missed={k: list(v) for k, v in missed.items()}, fm1_ms=[started, c.fm1_ms],
+                    missed={k: list(v) for k, v in missed.items()}, unchecked=unchecked, fm1_ms=[started, c.fm1_ms],
                     page=PAGES.get(state["cb_page"], state["cb_page"]), state=state,
                     changed={k: list(v) for k, v in changed.items()},
                     crossed=[[ms, way, bytes(m[:24]).hex(" ") + (" ..." if len(m) > 24 else ""), hub_label(m)]
@@ -589,7 +600,7 @@ class Walk:
                     grid_status={k: v for k, v in c.rhythm.status().items() if k in ("base", "page", "running",
                                                                                      "capture", "safe")},
                     fm1_shot=shot, rhythm_shot=grid, sound=sound, peak_db=round(peak, 1),
-                    rhythm_sound=rsound, rhythm_peak_db=round(rpeak, 1),
+                    rhythm_sound=rsound, rhythm_peak_db=round(rpeak, 1), rhythm_audio_source=source,
                     rhythm_voices=[list(v) for v in self.voices.played[played_at:]],
                     sequenced=len(self.sequenced) - seq_at,
                     card_files=[[slot, name, ok] for slot, name, ok in c.card.written[written_at:]])
@@ -635,7 +646,9 @@ def log_text(steps):
         out.append(f"## step {s['n']} {s['id']}: {s['do']}")
         out.append(f"#  verdict {s['verdict']}; FM-1 page {s['page']}; FM-1 output "
                    + (f"peak {s['peak_db']:.0f} dBFS" if s["sound"] else "silent")
-                   + "; Rhythm " + (f"peak {s['rhythm_peak_db']:.0f} dBFS" if s["rhythm_sound"] else "silent")
+                   + f"; Rhythm ({s['rhythm_audio_source']}) "
+                   + (f"peak {s['rhythm_peak_db']:.0f} dBFS" if s["rhythm_sound"] else "silent")
+                   + (f"; unchecked {json.dumps(s['unchecked'])}" if s["unchecked"] else "")
                    + (f"; missed {json.dumps(s['missed'])}" if s["missed"] else "")
                    + (f"; {gap_text(s['gap'])}" if s["gap"] else ""))
         for slot, name, ok in s.get("card_files", ()):
@@ -655,6 +668,9 @@ def write_page(out, steps, compare=None):
     counts = {}
     for s in steps:
         counts[s["verdict"]] = counts.get(s["verdict"], 0) + 1
+    unchecked_audio = sum("rsound" in s["unchecked"] for s in steps)
+    audio_summary = (f" Rhythm audio not verified in {unchecked_audio} step(s) (reference recording)."
+                     if unchecked_audio else "")
     css = ("body{font:14px system-ui,sans-serif;background:#111;color:#ddd;margin:24px}"
            "h1{font-size:20px}section{border-top:1px solid #333;padding:12px 0}"
            ".row{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}img{border:1px solid #333}"
@@ -667,7 +683,7 @@ def write_page(out, steps, compare=None):
              "pass or gap verdict.'><meta name='viewport' content='width=device-width,initial-scale=1'>"
              f"<style>{css}</style></head><body><h1>Test hub walk-through</h1>"
              f"<p>{len(steps)} steps on the test hub (FM-1 hosting the Rhythm, no bridge). "
-             + ", ".join(f"{v}: {n}" for v, n in sorted(counts.items())) + ". The log is "
+             + ", ".join(f"{v}: {n}" for v, n in sorted(counts.items())) + "." + audio_summary + " The log is "
              "<a href='walkthrough.log'>walkthrough.log</a>; the data is <a href='walkthrough.json'>"
              "walkthrough.json</a>.</p>"]
     for s in steps:
@@ -684,7 +700,8 @@ def write_page(out, steps, compare=None):
             f"<img src='{s['fm1_shot']}' width='240' height='240' alt='FM-1 screen'>"
             f"<div><img src='{s['rhythm_shot']}' alt='Rhythm pads'>"
             + (f"<br>FM-1 <audio controls preload='none' src='{s['sound']}'></audio>" if s["sound"] else "")
-            + (f"<br>Rhythm <audio controls preload='none' src='{s['rhythm_sound']}'></audio>"
+            + (f"<br>Rhythm ({html.escape(s['rhythm_audio_source'])}) "
+               f"<audio controls preload='none' src='{s['rhythm_sound']}'></audio>"
                if s["rhythm_sound"] else "") + "</div>"
             f"<pre>{html.escape(chr(10).join(lines))}</pre>{extra}</div></section>")
     parts.append("</body></html>")
@@ -756,7 +773,7 @@ def main(argv=None):
     ap.add_argument("--compare", help="a log from web/hub-listen.html to set beside the simulation")
     ap.add_argument("--only", help="comma-separated step ids (the rest are skipped)")
     ap.add_argument("--rhythm-recording", help="a WAV of the emulated Rhythm (tools/rhythm-renode/dsp_live_wav.py --out) "
-                    "to play for the Rhythm in place of the sample player; each scene starts it again from 0")
+                    "as a listening reference, not a Rhythm audio check; each scene starts it again from 0")
     args = ap.parse_args(argv)
     if args.steps_json:
         Path(args.steps_json).write_text(json.dumps(steps_json(), indent=1) + "\n")
@@ -773,7 +790,8 @@ def main(argv=None):
     write_page(out, result, compare)
     for s in result:
         print(f"{s['n']:2d} {s['verdict']:16s} {s['id']:22s} {s['page']}"
-              + (f"  missed {s['missed']}" if s["missed"] else ""))
+              + (f"  missed {s['missed']}" if s["missed"] else "")
+              + (f"  unchecked {s['unchecked']}" if s["unchecked"] else ""))
     print(f"{len(result)} steps in {time.time() - began:.0f} s: {out / 'index.html'}")
     return 0
 
