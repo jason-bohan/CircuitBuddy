@@ -1,0 +1,32 @@
+{
+  "scope": "synthetic 7474 native locator filename transport only",
+  "name": "01_CB R02-00-0001-3D10332F-01234567.ncs",
+  "length": 39,
+  "before": [
+    true,
+    {
+      "0": "00_Probe.ncs",
+      "1": "01_Retained.ncs"
+    }
+  ],
+  "rename_status": "silent",
+  "warm": [
+    true,
+    {
+      "0": "00_Probe.ncs",
+      "1": "01_CBR~1"
+    }
+  ],
+  "cold": [
+    true,
+    {
+      "0": "00_Probe.ncs",
+      "1": "01_CBR~1"
+    }
+  ],
+  "source_exact": true,
+  "target_exact": true,
+  "pcm_exact": true,
+  "seed_unchanged": true,
+  "verified": false
+}
