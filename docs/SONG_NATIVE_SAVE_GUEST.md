@@ -502,3 +502,36 @@ own verified older-cohort selection. Retained historical native files,
 keep-name saves, editor leases, assigned takes, prior live RAM
 preservation on a late I/O failure and physical dock acceptance
 remain separate.
+
+## Explicit Previous with the actual two-revision pack
+
+The Current-only successor intentionally refused EDIT Previous. The
+next opt-in host keeps both ordered directory locators separately:
+Current still requires both complete named cohorts; Previous requires
+exactly the two Parts generations and unique earlier Knobs and title.
+An incomplete second Knobs/title cohort can be present without making
+the older one the automatic current revision. EDIT then SEL arms the
+existing replacement confirmation; the second SEL starts verification
+of the selected earlier archive, not the newer one. The same real
+non-applying Parts parser, exact v4 pairing, title observer and native
+CRC reread validate that selection. The actual Previous recall pins
+the verified Knobs locator rather than trying newest first; mismatched
+bytes cannot be replayed, and the ordinary completion cue must agree
+with the verified generation, Parts CRC and row pairing.
+
+The fixture starts a new compiled host on the full A+B writer pack.
+It explicitly opens A with its exact earlier generation and Cutoff,
+then tests both actual interrupted B snapshots: Current refuses; the
+owner can deliberately choose verified Previous on the same guide.
+A valid but wrong old title (unchanged whole-WAV CRC) refuses A; the
+same pack can still open exact B through Current. No card writes or
+implicit fallback occur. This checks the exact native project file
+and retained Buddy revision, **not independently retained historical
+native audio**. Ordinary PCM or an active Sample Flip can have changed
+before first inspection while the native file and sidecars are intact.
+A later release control must retain expected PCM identities or say
+the audio revision is unverified; the existing offline
+recover-previous-copy path proves separate-copy/remap with trusted
+retained bytes. Real native historical-file retention, keep-name saves,
+assigned takes, prior live RAM, concurrent-editor leases, production
+format and memory budgets and physical verification remain open.
