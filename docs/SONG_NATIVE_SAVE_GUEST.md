@@ -1202,3 +1202,25 @@ a saved sample's bytes may be replaced in place while its native slot
 and name remain the same. A full previous-version contract must bind
 the exact sample/flip/take identities at the original revision's
 publication and keep those bytes or explicitly report them missing.
+
+### Candidate editable audition reuse across cold hosts
+
+A restored native audition now has an isolated, role-specific 27-byte
+`A1` locator (same compact context/native/title identity encoding as
+the earlier `R1` retained locator, but not an authoritative source).
+The [candidate reuse reader](../tests/linked/test_managed_native_audition_reuse.py)
+first verifies the protected container, then scans all native audition
+candidates. Each possible reuse is read and byte-compared with the
+protected source through the bounded spool. Exactly one match can be
+offered for explicit physical selection without another native write.
+Two exact matches refuse as ambiguous. An edited audition stays
+unchanged; a new empty pad is offered for explicit confirmation only
+when another safe location exists. A pad which appears empty in the
+native directory but has a same-project orphan Parts, Knobs, Title,
+bridge or protected Native family is not free, including malformed
+entries. Re-list that ownership before writing or applying.
+
+This is a test-host lifecycle proposal, not automatic device selection,
+garbage collection, or recovery of historical PCM/takes. The separate
+authoritative container, not the editable audition, remains the source
+of truth.
