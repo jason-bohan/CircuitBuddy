@@ -934,3 +934,78 @@ should be opened after those edits before native commit. The sole
 historical native backup also cannot be considered protected when it
 is the selected stock project; restart/reconnect and native panel Save
 on that view require separate release acceptance and enforcement.
+
+### Independent stock C edit and cancel/commit proof
+
+A fresh edit boot of the prepared synthetic bytes (no file session or
+PC after boot) verified B active, but pressing the already-populated
+step 6 did not remove it; the guard still refused the next SAVE.
+[Edit-gesture control](rhythm-retention-rolling-edit-refusal-7474.json).
+The final control instead observed and pressed a distinct blank step 7
+in a separate isolated passive fixture copy. The prepared card was
+preseeded with the exact same A, B and B-copy layout and compact names
+as the earlier independently verified stock file-copy run, not
+claimed to be the same exported SD image. One independent guest
+cold-audited the layout; the edit branches each used a fresh boot with
+no file session or PC before editing. The new step 7 registered while
+step 6 remained active. Closing the canceled branch without panel SAVE
+left the saved B source, both retained native files and PCM exact on a
+separate cold read. In the complete branch, two ordinary stock panel
+SAVE presses saved step 6 plus step 7 and Level 65; the independent
+cold file had C hash
+`056ce244b7b9a3af0aaf7d345f5875bb8060b36da7fe3d4fc57cd296c64b0f8b`,
+and both retained A and B plus PCM were byte-exact. The input synthetic
+storage remained unchanged. No spontaneous native-completion USB reply
+was observed. [Real stock rolling cancel/SAVE receipt](rhythm-retention-rolling-cancel-save-7474.json).
+This verifies the native-only cancel/commit branches on prepared
+storage; it is not a combined managed Buddy transaction or physical
+dock proof.
+
+### Historical native SAVE is not protected by the Buddy-only guard
+
+Another disposable 7474 control selected retained A at physical slot
+1 using the selector-aware stopped observation, added blank step 7,
+and sent the actual stock two-press panel SAVE. The independent cold
+read proved that A's saved native bytes had changed (step 7 on, hash
+`7296dda024a93d6adc1dfb6c334bde8a75de920aace7e4ee23301b47a12588f4`),
+under the same retained filename. B source, B backup, PCM and original
+synthetic seed stayed exact. [Historical native mutation receipt](rhythm-retained-native-panel-save-7474.json).
+This is not a report of damage to an owner's card. It does establish
+that the sole native backup must not be the writable historical
+selection in a release. Retain an independently verifiable source
+outside the audition project's writable pad or implement genuine native
+protection; test restart/reconnect recognition and refuse mixed or
+implicit Buddy publication. A separate disposable audition slot is a
+candidate, as is a protected native container. Neither is yet proven
+or size/capacity checked. Do not label the temporary Previous view as
+native read-only.
+
+## Cold Current C and explicit Previous B across interrupted C
+
+The isolated three-revision reader now requires unique contiguous
+locations across the actual Parts, Knobs and title families. Current
+means the highest observed generation has all three exact files and
+matching native bytes. Previous is an explicit choice. If a changed
+native C has already persisted but no new Parts file exists, the
+intact latest B title binds a different native CRC instead of naming
+C. The reader refuses Current, and may offer that exact complete B
+only if its unique retained locator and old archive cohort verify. If
+C's Parts or Parts+Knobs exist without a completed title, Current
+likewise refuses; B remains the explicit Previous. A canceled C
+preparation without native commit leaves the original B Current and
+A Previous, even when there is a new B retention location on disk.
+
+With actual writer outputs, a fresh compiled Current reader opens C's
+generation-3 notes and frozen knobs. For completed C and all three
+real writer cut images (before C Parts, before C Knobs, before C title),
+explicit Previous verifies B's logical archive identity and retained
+physical project slot 2, asks for manual physical selection, then
+re-reads exact native B before applying generation-2 Buddy data. The
+preparation-cancel branch opens B as Current and A as Previous. A
+substituted retained B or duplicate matching locator refuses before
+any prior Buddy application. No outgoing PC or media write occurs.
+This is the synthetic compiled-host proof of the rolling selection
+contract, not a claim that the sole retained project pad is protected
+from native stock SAVE. The authoritative historical protection,
+nondisturbing native completion, safe reclamation and physical testing
+remain separate release conditions.
