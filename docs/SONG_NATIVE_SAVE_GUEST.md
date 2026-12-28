@@ -47,8 +47,20 @@ Status 0 means full write and sync. Errors carry zero CRC. Codes are
 1 rejected, 2 reserved for confirmed Save Lock, 3 busy, 4 canceled,
 5 I/O or timeout and 6 identity changed. A timeout after dispatch or
 identity change can leave the project changed. Never retry automatically.
-The extension quarantines a timed-out job until reboot. The host test
-uses one transaction per boot. There is no cross-boot replay guarantee.
+While READY is outstanding, Main rechecks admission on each poll. If it
+observes a changed project, running transport or busy state, returning to
+the old state cannot revive that READY. A matching confirmation before
+expiry gets status 4. A change entirely between polls can still escape
+detection. Transaction IDs prevent replay within this guest boot only.
+
+The guest checks that the live project buffer stays the same across the
+first panel tap. If arming or revalidation fails, the panel may still be
+armed. The extension blocks further requests until guest reboot and never
+sends a cleanup tap that could commit. It also blocks further requests
+after timeout or any post-dispatch error. A second observed write to the
+same file before completion invalidates the first CRC. A failed repeat
+sync overrides earlier success. These checks cover the instrumented call
+sites only. They cannot undo a write or recover an older revision.
 
 ## Reproduce on a disposable guest
 
@@ -68,7 +80,7 @@ python3 -I "$sdk/tools/syx.py" unpack "$stock_syx" "$work/5706.bin"
 python3 "$model/build_guest.py" "$sdk" "$work/5706.bin" "$work/guest.bin"
 python3 "$model/exercise.py" "$stage" "$work/guest.bin" "$renode"
 python3 "$model/joined_guest.py" "$stage" "$work/guest.bin" "$renode"
-python3 -B -m unittest discover -s tests/firmware -p test_song_native_save_handshake.py
+python3 -B -m unittest discover -s tests/firmware -p 'test_song_native_save*.py'
 python3 -B -m unittest discover -s tests/linked -p test_song_native_save_handshake_hub.py
 ```
 

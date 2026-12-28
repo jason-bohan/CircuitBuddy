@@ -1,6 +1,6 @@
 """#1231. Compile the FM-1 native SAVE gate with its real USB framer and RUSE observer.
 
-The peer is a test double. No MIDI device, native writer or physical storage.
+The CR transaction loop uses a fake clock and stock callbacks. No MIDI device, native writer or physical storage.
 """
 import os
 from pathlib import Path
@@ -213,6 +213,86 @@ static void readback(void) {
     }
 }
 
+/* Exercise the CR loop without invoking stock firmware or USB. Inject
+   MIDI in stock_validate to interleave the callback with Main. */
+#define NS_HOST_TEST
+#define NS_TICK() tick
+#define SUSPEND_ALL() assert(!locked++)
+#define RESUME_ALL() assert(locked-- == 1)
+static struct state {
+    uint32_t ns_tx, ns_at;
+    uint8_t ns_pack, ns_slot;
+    volatile uint8_t ns_phase;
+} cr;
+static uint32_t tick, busy, starts, completion, replies, locked;
+static uint8_t interrupt[SNS_SHORT], reply[SNS_LONG];
+static void ns_request(struct state *, const uint8_t *, uint32_t);
+static uint32_t stock_validate(uint32_t pack, uint32_t slot) {
+    assert(!locked && pack == 2 && slot == 0);
+    if(interrupt[0]){
+        ns_request(&cr, interrupt, sizeof interrupt);
+        interrupt[0]=0;
+    }
+    return busy;
+}
+static uint32_t stock_start(uint32_t pack, uint32_t slot) {
+    assert(!stock_validate(pack,slot));
+    starts++;
+    return 255;
+}
+static uint32_t stock_poll(void) {return completion;}
+static uint32_t stock_crc(void) {return file.crc;}
+static void header(uint8_t *r, unsigned cmd) {memcpy(r,ready,6); r[6]=cmd;}
+static void put7(uint8_t *p, uint32_t v, unsigned n) {
+    while(n){p[--n]=v&127; v>>=7;}
+}
+static void ns_send(uint8_t *r, uint32_t n) {
+    assert(!locked && n == (r[8]==1 ? SNS_SHORT : SNS_LONG) && r[n-1]==0xf7);
+    memcpy(reply,r,n);
+    replies++;
+}
+#include "transaction.h"
+
+static void request(unsigned op, uint32_t id) {
+    struct sns_gate g={.tx=id, .target=live};
+    sns_frame(&g,op,out);
+    ns_request(&cr,out,sizeof out);
+}
+static void guest(void) {
+    struct sns_gate g={.tx=tx, .target=live};
+    tick=UINT32_MAX-1000;
+    request(SNS_PROBE,tx); ns_main(&cr);
+    assert(replies==1 && !memcmp(reply,ready,sizeof ready));
+    /* Returning to the same project cannot revive the old READY. */
+    busy=SNS_CHANGED; ns_main(&cr); busy=0;
+    request(SNS_SAVE,tx); ns_main(&cr);
+    assert(!starts && replies==2 && reply[16]==SNS_CANCELLED && !sns_u32(reply+17));
+    request(SNS_PROBE,++g.tx); ns_main(&cr);
+    sns_frame(&g,SNS_SAVE,interrupt);
+    busy=SNS_BUSY; ns_main(&cr); busy=0; ns_main(&cr);
+    assert(!starts && replies==4 && reply[16]==SNS_CANCELLED);
+    /* A new probe racing invalidation must survive, never inherit its lease. */
+    request(SNS_PROBE,++g.tx); ns_main(&cr);
+    ++g.tx; sns_frame(&g,SNS_PROBE,interrupt);
+    busy=SNS_BUSY; ns_main(&cr); busy=0; ns_main(&cr);
+    assert(replies==6 && reply[8]==SNS_READY_REPLY && sns_u32(reply+9)==g.tx);
+    tick+=2000;
+    request(SNS_SAVE,g.tx); ns_main(&cr);
+    assert(!starts && replies==7 && reply[16]==SNS_CANCELLED);
+    /* Duplicate and superseded traffic cannot start a second stock job. */
+    request(SNS_PROBE,++g.tx); ns_main(&cr);
+    request(SNS_SAVE,g.tx-1); ns_main(&cr);
+    assert(!starts && replies==8);
+    request(SNS_SAVE,g.tx); ns_main(&cr);
+    completion=255;
+    request(SNS_PROBE,g.tx+1); request(SNS_SAVE,g.tx); ns_main(&cr);
+    assert(starts==1 && replies==8);
+    completion=0; ns_main(&cr);
+    request(SNS_PROBE,g.tx); request(SNS_SAVE,g.tx); ns_main(&cr);
+    assert(starts==1 && replies==9 && reply[8]==SNS_RESULT && reply[16]==SNS_OK);
+    assert(sns_u32(reply+9)==g.tx && sns_u32(reply+17)==file.crc);
+}
+
 int main(int argc,char **argv) {
     assert(argc==2);
     if(!strcmp(argv[1],"transfer"))transfer();
@@ -220,6 +300,7 @@ int main(int argc,char **argv) {
     else if(!strcmp(argv[1],"aborts"))aborts();
     else if(!strcmp(argv[1],"timeout"))timeout();
     else if(!strcmp(argv[1],"readback"))readback();
+    else if(!strcmp(argv[1],"guest"))guest();
     else return 2;
     return 0;
 }
@@ -235,8 +316,12 @@ class NativeSaveHandshake(unittest.TestCase):
         cls.binary = source.with_suffix("")
         source.write_text(HARNESS)
         subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
-                        "-Wno-unused-function", "-I", str(ROOT / "firmware"), str(source),
+                        "-Wno-unused-function", "-I", str(ROOT / "firmware"),
+                        "-I", str(ROOT / "tools/rhythm-renode/native-save"), str(source),
                         "-o", str(cls.binary)], check=True)
+
+    def test_cr_ready_revocation_races_expiry_and_replay(self):
+        subprocess.run([self.binary, "guest"], check=True)
 
     def test_guest_peer(self):
         peer = self.binary.with_name("peer")
