@@ -93,6 +93,38 @@ System.IO.File.Delete(raw_path)
 check('raw trace marker', raw[0].split(' ')[0] + ' ' + raw[0].split(' ', 2)[2], 'M start')
 check('raw trace has every byte', len([l for l in raw if l.startswith('B ')]), int(d.BytesTransferred))
 check('raw trace boot reply', [l.split(' ')[3] for l in raw if l.startswith('B ')][3:6], ['00', '00', '01'])
+
+# BEGIN sends the address and bulk mode in separate command transfers.
+# END clocks bytes out in the same transfer as the address and mode.
+def bulk(data, command=False):
+    if command:
+        bus.WriteDoubleWord(GPIOD + 0x18, 1)
+        bus.WriteDoubleWord(GPIOD + 0x18, 1 << 16)
+    bus.WriteDoubleWord(GPIOD + 0x18, 1 << 25)
+    result = [d.Transmit(byte) for byte in data]
+    bus.WriteDoubleWord(GPIOD + 0x18, 1 << 9)
+    return result
+
+def restore(address, count):
+    preamble = [0x10, address >> 8, address & 255, 0x20, 1, 0, 0x40, 0, 0x40, 0]
+    # Renode DMA sends 40 followed by zeroes. Every clock must return data.
+    clocks = [0x40] + [0] * (count - 1)
+    return bulk(preamble + clocks + [0x20, 0], True)[10:-2]
+
+check('empty scratch', restore(0xe800, 4), [0]*4)
+bulk([0x10, 0xe8, 0], True)
+bulk([0x20, 1, 0], True)
+block = [i & 255 for i in range(4096)]
+bulk(block)
+bulk([0xa5]*4096)
+bulk([0x12, 0x34]*2048)
+bulk([0x20, 0], True)
+got = restore(0xe800, 4100)
+check('bulk byte order and chunk boundary', got == block + [0xa5]*4, True)
+check('bulk halfword address', restore(0xe810, 4), [0x12, 0x34]*2)
+check('outside scratch', restore(0xe930, 4), [0]*4)
+d.Reset()
+check('reset clears scratch', restore(0xe810, 4), [0]*4)
 print('DSP_STANDIN_TEST ' + ('PASS' if not failures else 'FAIL ' + '; '.join(failures)))
 """
 quit

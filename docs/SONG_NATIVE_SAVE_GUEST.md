@@ -62,6 +62,34 @@ same file before completion invalidates the first CRC. A failed repeat
 sync overrides earlier success. These checks cover the instrumented call
 sites only. They cannot undo a write or recover an older revision.
 
+## File sessions and live sequence memory
+
+The stock file service borrows the first 153,600 bytes of live project
+RAM for its buffers. During a session the sequence fields in that region
+are invalid. Judge preservation only after END completes. Never use a
+same-slot Program Change to recover the buffer. It discards later edits.
+
+In the pinned guest, BEGIN calls 0x080536D2 with DSP word address E80000,
+the live store pointer and length 0x29484. A write watchpoint on step 6
+then observed the buffer clear at 0x08022C28. END calls 0x08053690 for
+0x25800 bytes. The halfword write at 0x080464D0 restored zeros in the
+original model because the stand-in discarded bulk data. Older traces in
+this document reflect that limitation.
+
+The stand-in now retains the borrowed prefix in SPI byte order. BEGIN sends
+`10 E8 00` and `20 01 00` separately followed by data blocks. END combines
+the two words under one select, clocks four dummy bytes, then reads up to
+8192 bytes per address. The final transfer at `10 E9 20` reads 6144 bytes.
+The model has no project selector, pad or file knowledge.
+
+The empty-session control compares every borrowed byte before BEGIN and
+twice after END, toggling step 6 on and then off in separate sessions.
+It also compares the native project and sample on the exported card with
+the input and reports both disk hashes. No SAVE or reload occurs.
+This covers orderly sessions only. Do not assume that interrupted sessions
+or concurrent edits are safe. Repeat on hardware with disposable media
+before enabling the gesture.
+
 ## Reproduce on a disposable guest
 
 Use the private [Renode stage](RHYTHM_RENODE.md#find-the-guest-switch),
@@ -78,6 +106,7 @@ model=tools/rhythm-renode/native-save
 work=$(mktemp -d)
 python3 -I "$sdk/tools/syx.py" unpack "$stock_syx" "$work/5706.bin"
 python3 "$model/build_guest.py" "$sdk" "$work/5706.bin" "$work/guest.bin"
+python3 "$model/preserve.py" "$stage" "$stage/rhythm.bin" "$renode"
 python3 "$model/exercise.py" "$stage" "$work/guest.bin" "$renode"
 python3 "$model/joined_guest.py" "$stage" "$work/guest.bin" "$renode"
 python3 -B -m unittest discover -s tests/firmware -p 'test_song_native_save*.py'
@@ -87,10 +116,9 @@ python3 -B -m unittest discover -s tests/linked -p test_song_native_save_handsha
 The peer run in pack 2 slot 0 returned CRC `92B17A12` and the project
 [hash from the panel run](rhythm-save-7474.json). The fresh process
 loaded step 6 on and level 83, then a deliberate unsaved toggle and
-same-slot reload restored the step. A file-service session left step 6
-off in the live store even though the saved bytes were correct. The peer
-test explicitly reloads on its disposable card. **Do not copy that reload
-into a live instrument** where it could discard later edits.
+same-slot reload restored the step. The current peer checks the live step
+after file readback without reloading. The deliberate reload occurs only
+in the separate cold-boot control.
 
 A separate fault run changed the guest SD model's response for the directory
 CMD24 at byte 0x100E00 after 9000 ms from command complete to command timeout.
@@ -139,8 +167,8 @@ knob edit, wrong CRC, failed Knobs readback, project change and late result.
   Lock proof, Grid-initiated route, title replacement or same-slot rollback.
   A file mismatch after dispatch can already mean a changed native project.
 * Before enabling a live gesture, protect the previous revision, preflight
-  capacity for all three Buddy files, and resolve the live-store change
-  across file sessions. Test interruption, reconnect, a second editor and
+  capacity for all three Buddy files, and verify live sequence restoration
+  on hardware after END. Test interruption, reconnect, a second editor and
   the actual USB dock. Leave #1231 open until those cases are addressed.
 
 ## Separate compiled-host capacity experiment
@@ -148,7 +176,8 @@ knob edit, wrong CRC, failed Knobs readback, project change and late result.
 `PreflightNativeSaveHub` uses the same temporary-host writer and a deterministic
 native peer, not the Renode guest. It enables the experimental first-revision
 preflight only in that host. The historical guest route above is intentionally
-unchanged because its live-store disturbance has not been resolved.
+separate from this capacity test. Its earlier live-store observations
+used the original DSP stand-in.
 
 At the explicit name SAVE, the host freezes the Buddy Parts, Knobs and title.
 It uses the actual strict PCM directory and complete, sealed saved-project
@@ -1399,8 +1428,9 @@ handoff remains the only complete actual-guest receipt run.
 Two independent complete stock 7474 guest controls use the
 [diagnostic runner](../tools/emulation_dashboard/stock_same_slot_reload.py)
 on generated synthetic FAT media, never the owner's project. The default
-route manually saves pack 2 slot 0 with step 6 lit and level 83. A file-service
-OPEN alone clears step 6; CLOSE leaves it off. A MIDI Program Change to the
+route manually saves pack 2 slot 0 with step 6 lit and level 83. In the
+original stand-in, OPEN cleared step 6 and CLOSE left it off. A MIDI
+Program Change to the
 **same** slot 0 restores step 6 and level 83. The clean exported FAT contains
 the saved native step and level (SHA-256
 `0beecd25bca01cd9ed723097493f7e8498ee37e625900dc43ec8d980d9509b3a`);

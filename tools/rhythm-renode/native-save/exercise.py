@@ -79,13 +79,9 @@ def transaction(g, folder):
             check(fm.stdout.readline().strip() == "READ 2 0", "no commit evidence")
             data = read(g)
             print("file read", len(data), data[0x30e], data[0x28d30], flush=True)
-            # The stock file session can clear the live step. This isolated
-            # bench has no second editor. Explicitly reload before handoff.
+            # A reload would hide a lost live edit. END must restore the
+            # borrowed sequence memory before the Buddy handoff.
             g.tick(500, 10)
-            info = g.request({"cmd": "save_fixture_state"})
-            print("after file session", info, flush=True)
-            check((info["pack"], info["slot"], info["running"]) == (2, 0, 0), "context changed")
-            send(g, [207, 0], 600)
             current(g, 1, 83)
             path = folder / "fresh.ncs"
             path.write_bytes(data)

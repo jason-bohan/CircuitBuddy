@@ -183,7 +183,7 @@ def serve_usb_bridge(machine, host="127.0.0.1", port=0, port_file=None, boot_ms=
                                 resp = {"ok": True, "ms": server.ms, "in_packets": in_pkts}
                             elif cmd == "save_fixture_state":
                                 from native_save_fixture import project_state
-                                resp = project_state(machine)
+                                resp = project_state(machine, req.get("scratch_bytes", False))
                             elif cmd == "save_fixture_step6":
                                 adc = machine["sysbus.panelAdc"]
                                 adc.SetPad(5, 4095)
