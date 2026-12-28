@@ -1138,3 +1138,24 @@ project, not a promise that arbitrary dense native songs fit, and not
 yet a production writer/reader or device build. A native-side exact
 copy/snapshot or documented bounded access mechanism is preferable
 for the full capacity contract.
+
+### Conditional bounded protected SAVE without premature audition allocation
+
+The same spare-page spool may hold the independently read old native
+source in the test writer, rather than a full native-size host array.
+This successor writes and verifies the authoritative A container first,
+then re-reads the source native A before issuing a fresh native SAVE
+request. A changed source refuses before dispatch. It does **not** create
+a writable native audition project during ordinary SAVE: a fresh native
+pad is only needed if the player later explicitly restores Previous.
+This reduces needless native project slot consumption. After the real
+peer result is simulated, the host re-reads the changed source B and
+the retained A container before releasing the native spool and publishing
+the new Buddy revision. Missing READY or corrupt post-result retention
+refuses publication and returns the leased memory. The focused
+[test writer](../tests/linked/test_managed_protected_save_spool.py) uses
+actual A and B writer bytes with the synthetic peer and the real host
+page allocator. Sparse capacity is conditional. The earlier stock
+file-session disturbance still blocks production use of pre-native
+read/snapshot on a live edit; no new native command or device deployment
+is proved by this route.
