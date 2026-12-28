@@ -1,0 +1,59 @@
+{
+  "scope": "synthetic 7474 native compact locator filename transport only",
+  "names": {
+    "1": "01_R1ABAACPIQGMXQCI2FM4.ncs",
+    "2": "02_R1ABAACPIQGMXQ.ncs",
+    "3": "03_R1ABAAC.ncs"
+  },
+  "lengths": {
+    "1": 27,
+    "2": 21,
+    "3": 14
+  },
+  "before": [
+    true,
+    {
+      "0": "00_Probe.ncs",
+      "1": "01_Retained.ncs",
+      "2": "02_Retained.ncs",
+      "3": "03_Retained.ncs"
+    }
+  ],
+  "rename_status": {
+    "1": "ack",
+    "2": "ack",
+    "3": "ack"
+  },
+  "warm": [
+    true,
+    {
+      "0": "00_Probe.ncs",
+      "1": "01_R1ABAACPIQGMXQCI2FM4.ncs",
+      "2": "02_R1ABAACPIQGMXQ.ncs",
+      "3": "03_R1ABAAC.ncs"
+    }
+  ],
+  "exported_dir": " Volume in drive : is CBPROBE    \n Volume Serial Number is CE26-3C0B\nDirectory for ::/Rhythm/01_CB Probe/Sessions\n\n.            <DIR>     2026-12-27  20:35 \n..           <DIR>     2026-12-27  20:35 \n00_PROBE NCS    169092 2026-12-27  20:35  00_Probe.ncs\n02_R1A~1 NCS    169092 2026-12-27  20:35  02_R1ABAACPIQGMXQ.ncs\n03_R1A~1 NCS    169092 2026-12-27  20:35  03_R1ABAAC.ncs\n01_R1A~1 NCS    169092 2026-12-27  20:35  01_R1ABAACPIQGMXQCI2FM4.ncs\n        6 files             676 368 bytes\n                         65 366 016 bytes free\n\n",
+  "cold": [
+    true,
+    {
+      "0": "00_Probe.ncs",
+      "1": "01_R1ABAACPIQGMXQCI2FM4.ncs",
+      "2": "02_R1ABAACPIQGMXQ.ncs",
+      "3": "03_R1ABAAC.ncs"
+    }
+  ],
+  "source_exact": true,
+  "target_exact": {
+    "1": true,
+    "2": true,
+    "3": true
+  },
+  "pcm_exact": true,
+  "seed_unchanged": true,
+  "verified": {
+    "1": true,
+    "2": true,
+    "3": true
+  }
+}

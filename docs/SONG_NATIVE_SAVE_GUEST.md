@@ -789,3 +789,51 @@ edits. A native-completion capability on supported daily firmware remains
 necessary. Retention for a third changed revision must preserve A and B
 until C's publication actually completes; preparation alone cannot retire
 Previous. The existing physical verification remains separate.
+
+## Retained location survives a changed native commit
+
+A native backup name can be an address, but the exact old native bytes
+and old managed archive pairing still establish the revision. The first
+readable 39-byte candidate name was not usable on stock 7474: a synthetic
+rename returned no ACK, and both warm and fresh cold directory scans
+reported the FAT short alias `01_CBR~1`. Source, retained native bytes,
+PCM and seed remained intact. [Long-name refusal receipt](rhythm-retention-locator-long-name-7474.json).
+A separate stock guest accepted 27-, 21- and 14-byte compact names. Each
+was ACKed and listed exactly on warm and independent cold reads, and all
+three retained files, the source and PCM read back byte for byte.
+[Compact-name transport receipt](rhythm-retention-locator-compact-name-7474.json).
+This proves filename transport, not a whole managed SAVE or production
+format assignment.
+
+The next opt-in temporary writer uses the tested 27-character address:
+`NN_R1` + 18 uppercase unpadded Base32 symbols + `.ncs`. `NN` is the
+actual zero-based retention slot, `R1` is the experimental version tag.
+The canonical 11 encoded bytes are big-endian context (3 bytes:
+pack 5 bits, source slot 6 bits, generation 7 bits), old native CRC32
+(4 bytes) and old title **core** CRC32 (4 bytes), with unused top bits
+zero. Only SD packs 1–31, distinct source and retained slots 0–63, and
+prior generations 1–127 are supported. No additional PCM slot is needed.
+The real old title and native CRC are already checked by the prior-archive
+gate; the candidate name is written and reread before native dispatch.
+
+A separate fresh compiled verifier derives the expected location from
+the prior Parts/Knobs/title files, requires exactly one canonical matching
+slot/name, then checks independent native file length/format/CRC, the
+old title's actual pack/slot/generation and core CRC, and the prior Parts
+and Knobs v4 binding. A duplicate matching location refuses even if both
+contain the same project. Missing or renamed backup, substituted native
+bytes, wrong pack/source/generation/Parts slot, missing archive, and a
+valid-but-different title with equal whole-WAV CRC all refuse. Actual
+writer data is tested before native result and on the two captured
+interrupted archive writes as well as the fully published changed B.
+A fresh compiled Current reader also explicitly opens the actual changed
+B native bytes and generation-2 Buddy files with the expected cutoff,
+without changing the retained A or either set of archives.
+
+The verifier only establishes a readable persistent A location. It does
+not select it, restore native content to the original project slot, or
+apply A's Buddy archives on top of live B. Those actions require explicit
+Previous Version confirmation, applied-project validation, full parsers
+and non-disturbing safety guarantees. The controlled writer still is not
+safe to deploy on daily firmware when the player has unsaved native
+edits; exact filename transport does not change that blocker.
