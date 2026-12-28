@@ -1,0 +1,217 @@
+{
+  "scope": "synthetic 7474 protected native source container against stock native project SAVE only",
+  "state": "authoritative-container-survives-audition-native-save",
+  "archive_name": "01_CB Native 01-0001.wav",
+  "archive_size": 173964,
+  "archive_sha256": "66f992d2dd25829129758d0b504820489db60ad0e3812a59ac3446855b766b8a",
+  "native_A_sha256": "99175cfe86b83ea3b669e8325c2a1c5b19e5f63720fa4e715c128ba8136ceb8f",
+  "write": {
+    "begin": "ack",
+    "header": "ack",
+    "block1": "ack",
+    "block2": "ack",
+    "block3": "ack",
+    "block4": "ack",
+    "block5": "ack",
+    "block6": "ack",
+    "block7": "ack",
+    "block8": "ack",
+    "block9": "ack",
+    "block10": "ack",
+    "block11": "ack",
+    "block12": "ack",
+    "block13": "ack",
+    "block14": "ack",
+    "block15": "ack",
+    "block16": "ack",
+    "block17": "ack",
+    "block18": "ack",
+    "block19": "ack",
+    "block20": "ack",
+    "block21": "ack",
+    "block22": "ack",
+    "crc": "ack",
+    "name": "ack"
+  },
+  "warm_directory": [
+    true,
+    {
+      "0": "00_Seed.wav",
+      "1": "01_CB Native 01-0001.wav"
+    }
+  ],
+  "cold_directory": [
+    true,
+    {
+      "0": "00_Seed.wav",
+      "1": "01_CB Native 01-0001.wav"
+    }
+  ],
+  "cold_archive_exact": true,
+  "cold_B_exact": true,
+  "cold_Audition_exact": true,
+  "cold_PCM_exact": true,
+  "boot_B": {
+    "level": 83,
+    "observer_flags": 2053,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "ok": true,
+    "step7": 0,
+    "running": 0,
+    "pack": 2,
+    "step6": 1,
+    "selector_slot": 0,
+    "phase": 0,
+    "slot": 0
+  },
+  "audition_A": {
+    "level": 100,
+    "observer_flags": 5,
+    "observer_slot_buffers": [
+      1,
+      0
+    ],
+    "ok": true,
+    "step7": 0,
+    "running": 0,
+    "pack": 2,
+    "step6": 0,
+    "selector_slot": 1,
+    "phase": 0,
+    "slot": 1
+  },
+  "edited_audition": {
+    "level": 100,
+    "observer_flags": 5,
+    "observer_slot_buffers": [
+      1,
+      0
+    ],
+    "ok": true,
+    "step7": 1,
+    "running": 0,
+    "pack": 2,
+    "step6": 0,
+    "selector_slot": 1,
+    "phase": 0,
+    "slot": 1
+  },
+  "arm": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 17570,
+        "end_ms": 17570,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 17570,
+        "end_ms": 17800,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 17800,
+        "end_ms": 18030,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 18030,
+        "end_ms": 18260,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 18260,
+        "end_ms": 18760,
+        "usb": []
+      }
+    ]
+  },
+  "confirm": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 18760,
+        "end_ms": 18760,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 18760,
+        "end_ms": 18990,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 18990,
+        "end_ms": 19220,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 19220,
+        "end_ms": 19450,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 19450,
+        "end_ms": 21450,
+        "usb": []
+      }
+    ]
+  },
+  "after_panel_save": {
+    "level": 100,
+    "observer_flags": 67589,
+    "observer_slot_buffers": [
+      1,
+      1
+    ],
+    "ok": true,
+    "step7": 1,
+    "running": 0,
+    "pack": 2,
+    "step6": 0,
+    "selector_slot": 1,
+    "phase": 0,
+    "slot": 1
+  },
+  "final_directory": [
+    true,
+    {
+      "0": "00_Seed.wav",
+      "1": "01_CB Native 01-0001.wav"
+    }
+  ],
+  "final_archive_exact": true,
+  "final_B_exact": true,
+  "final_PCM_exact": true,
+  "audition_changed": true,
+  "audition_sha256": "7296dda024a93d6adc1dfb6c334bde8a75de920aace7e4ee23301b47a12588f4",
+  "input_images_unchanged": true
+}
