@@ -1224,3 +1224,48 @@ This is a test-host lifecycle proposal, not automatic device selection,
 garbage collection, or recovery of historical PCM/takes. The separate
 authoritative container, not the editable audition, remains the source
 of truth.
+
+### Original-publication PCM receipt (candidate v5)
+
+A later scan of the current pack cannot certify earlier sample audio.
+The [original-publication writer experiment](../tests/linked/test_managed_original_pcm_identity.py)
+therefore captures the complete deduplicated set of base and active-flip
+PCM slots from the verified native-result RUSE, **before** the original
+Buddy revision is published. The real file reader verifies ordered bytes,
+transport CRC, size and mono 16-bit PCM structure. Five leased 256-byte
+pages hold a canonical 16-byte reference bitmap and 128 size/CRC-32 pairs;
+unknown/missing/reserved references cannot be certified, and unreferenced
+records must be zero. The candidate Knobs v5 chunk extends the v4
+Parts/native/title binding with this 1040-byte table and a four-byte CRC
+over the pairing bytes and table. It fits in the existing single 8 KiB
+Knobs block even with all 81 knob rows; no additional PCM slot or
+unaccounted-for large buffer is needed for the receipt itself.
+
+The previous managed-Parts v3 intent marker is retained: an interrupted
+Parts-only revision cannot enter the legacy automatic recall path. The
+canonical protected Native namespace and private cbnt chunk are not
+certified as playable sample audio.
+
+The compiled writer re-reads every listed dependency before publishing
+the title; a same-name, same-slot WAV with changed bytes during that
+interval refuses title publication and reports an incomplete revision.
+The [independent cold receipt peer](../tests/linked/native_pcm_receipt_peer.c)
+uses the saved writer bytes and the actual RUSE/PCM observers. Original
+base and active-flip files pass; replacement or missing PCM, a tampered
+receipt and omitted references refuse. The [compiled Current Open
+experiment](../tests/linked/test_managed_original_pcm_open.py) reads that
+same original writer's candidate v5 files after a fresh host boot,
+checks their full native PCM references against the receipt, and only
+then permits the real Parts/Knobs recall. Interrupted Parts-only media
+without Knobs or Title remains parked on native project selection.
+Same-name replacement does not
+apply the Buddy performance; legacy v4 never gains a v5 guarantee from
+a later successful scan.
+
+This is a checksum-and-size identity receipt, not an archived copy of
+the audio or a cryptographic proof against deliberate CRC collisions.
+It does not recover replaced WAVs, certify assigned Buddy takes, provide
+an atomic native filesystem lock, or yet connect this v5 reader to
+the protected Previous restore/second-revision writer. The cold peer's
+fixture reads are bounded, while the compiled reader streams direct PCM.
+No production version assignment or hardware SAVE route is implied.
