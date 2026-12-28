@@ -1045,3 +1045,19 @@ The test peer is synthetic; the actual stock transfer and cold
 protection proof above is separate. No change to the shipped firmware,
 production handshake, or module binaries is made here. A cold resolver
 and safe restore to an independently editable pad still need proof.
+
+### Cold protected-source resolver (test only)
+
+A fresh read-only C peer consumes actual writer-produced Parts, Knobs,
+title and protected-container bytes, without a connection to the native
+project pad. The earlier native-locator resolver refuses an altered or
+missing audition pad. The new peer still resolves the exact old source
+when that independently named container and the old archive cohort
+verify. A canonical envelope binds pack, logical source, generation,
+native byte count and CRC, and the prior title record-core CRC; it also
+checks the actual native structure, exact silent sample tail and prior
+archive pairing. Corrupt, missing, ambiguous, truncated, overlong,
+wrong-context and same-whole-CRC substituted title cases are refused.
+See [cold protected source test](../tests/linked/test_managed_cold_protected_native.py).
+This only proves the read-only candidate binding. It does not apply Buddy
+or native state and does not recreate the disposable audition pad.
