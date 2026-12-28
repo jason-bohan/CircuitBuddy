@@ -622,3 +622,64 @@ The seed PCM matched too, and the input SD/NOR hashes remained intact.
 a separate native-file retention route in the emulated stock guest,
 not live native SAVE, an active-state preservation guarantee, or
 restoration of independently retained historical sample bytes.
+
+## Retain exact native file before negotiating the next SAVE
+
+The ordinary same-name SAVE previously proved only the three Buddy
+archives and sent its native request while no old native copy existed.
+The next isolated FM-1 host adds a retention gate **before** its fresh
+native READY request. The existing preflight and non-applying prior
+cohort verification stay in control of the original frozen Buddy
+snapshots. The last old-native read is captured byte-for-byte and must
+match the exact inspected file, with a sealed project inventory. A
+vacant project address is selected; a strict fresh complete re-list
+must still match the prior directory before the first write. The new
+type-3 stream writes that one fresh locator only, using 21 checked
+blocks, verified CRC, and a deterministic generation-bearing name.
+
+After the rename ACK it re-lists, requiring exactly the prior directory
+plus the expected new locator. Both old source and new target must be
+read independently, in order, and match the original bytes and CRC.
+Only then may the already-frozen transaction seek a fresh native READY.
+No Program Change, Buddy write or native SAVE request precedes the
+retention proof. A refused write, occupied destination in the fresh
+listing, modified source or backup during reread, lost context or
+incomplete directory refuses without dispatching native SAVE. The
+candidate still refuses a changed native result after dispatch; even
+then the independently verified earlier copy is left intact. It is
+not yet a complete changed-native writer or an automatic rollback.
+
+The copied host uses a synthetic type-3 responder for the compiled
+FM-1's stream, explicitly distinct from the real 7474 disposable
+copy proof above. Large host-only buffers are not a firmware memory
+budget. The reserved project filename is an experiment, not an assigned
+production storage format or a Previous selector. Protected backup
+catalogue identity, independently retained old PCM and takes, concurrent
+editor exclusion, available media space, non-disturbing guest session
+continuity and real daily firmware native SAVE remain open. In
+particular, a fresh directory check cannot prevent an unobserved
+external change after it completes.
+
+### Release blocker: native live edit continuity
+
+A separate real stock 7474 Renode guest, using the exact same synthetic
+seed and the existing native fixture state observer, reproduced a
+critical problem. Boot was pack 2, slot 0, stopped, live step 6 off,
+level 100. A real panel pad edit turned step 6 on. A read-only complete
+pack-directory session returned the expected single pack, but the
+same live state observer then reported step 6 off, with pack, slot,
+transport and level unchanged. The original SD bytes stayed intact;
+no copy or native SAVE was attempted. A fresh independent guest then
+isolated OPEN (03 40): pad edit left step 6 on, a 500 ms no-action
+control kept it on, the open ACK alone reset it to off **before any
+directory, read or write command**, and close left it off. Again the
+pack, slot, stopped transport and level did not change and the seed
+hash stayed unchanged. See the
+[recorded guest observation](rhythm-retention-live-state-7474.json).
+Do **not** enable this pre-native retention sequence on physical units
+just because the compiled writer gate or actual cold copy passes. The
+file session may lose unsaved native edits. The native extension must
+preserve the native live store while retaining/validating the prior
+file, or establish a durable retention before edits with a safe
+identity/validity mechanism, and prove a real edited native SAVE after
+that flow. No claim is made about the owner's physical SD card.
