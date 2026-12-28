@@ -47,6 +47,17 @@ class Verdicts(unittest.TestCase):
                 self.assertEqual(verdict, want)
                 self.assertEqual(bool(missed), want in ("known gap", "finding"))
 
+    def test_replay_keeps_independent_checks_but_cannot_close_audio_gap(self):
+        for peak in (-180, -12):
+            for want in (False, True):
+                step = {"rsound": want}
+                self.assertEqual(hw.evaluate(step, {}, -180, peak, [], hw.RHYTHM_REFERENCE), ("not checked", {}))
+                self.assertEqual(hw.evaluate(dict(step, gap=8), {}, -180, peak, [], hw.RHYTHM_REFERENCE),
+                                 ("not checked", {}))
+                step.update(gap=8, expect={"slot": 1})
+                self.assertEqual(hw.evaluate(step, {"slot": 1}, -180, peak, [], hw.RHYTHM_REFERENCE), ("ok", {}))
+                self.assertEqual(hw.evaluate(step, {"slot": 2}, -180, peak, [], hw.RHYTHM_REFERENCE)[0], "known gap")
+
     def test_every_step_asserts_an_outcome(self):
         """A step with screenshots only reports "not checked"; none is left that way."""
         bare = [s["id"] for s in hw.STEPS
@@ -60,6 +71,34 @@ class Verdicts(unittest.TestCase):
         wrong_way = messages[:-1] + [(100, "R->F", [0xbf, 123, 0])]
         self.assertEqual(hw.evaluate(step, {}, -180, -180, wrong_way)[0], "known gap")
         self.assertEqual(hw.evaluate({"expect_cc123": False}, {}, -180, -180, messages)[0], "finding")
+
+
+@unittest.skipIf(unicorn is None, "unicorn is not installed")
+class ReplayEvidence(unittest.TestCase):
+    def test_reference_recording_does_not_prove_current_note(self):
+        # A deliberately loud synthetic reference, with no note actions in the rig.
+        recording = hw.wav_bytes(b"\x00\x20" * (2 * 4 * int(hw.RATE)))
+        step = {"id": "reference-only", "group": "Test", "do": "Touch nothing.",
+                "act": [("wait", 200)], "rsound": True}
+        with tempfile.TemporaryDirectory() as out:
+            steps = hw.walk(out, steps=[step, dict(step, id="missing-midi", expect_sent=["90 3c 7f"]),
+                                       dict(step, id="state-only", expect={"direct_connected": 1})],
+                            recording=recording)
+            for observed in steps:
+                self.assertEqual(observed["rhythm_voices"], [])
+                self.assertGreater(observed["rhythm_peak_db"], hw.SILENT_DB)
+                self.assertTrue((Path(out) / observed["rhythm_sound"]).read_bytes().startswith(b"RIFF"))
+            self.assertEqual([s["verdict"] for s in steps], ["not checked", "finding", "ok"])
+            self.assertEqual([s["rhythm_audio_source"] for s in steps], ["reference recording"] * 3)
+            self.assertEqual([s["unchecked"] for s in steps], [{"rsound": "reference recording"}] * 3)
+            self.assertIn("sent", steps[1]["missed"])
+            log = hw.log_text(steps)
+            hw.write_page(out, steps)
+            page = (Path(out) / "index.html").read_text()
+            self.assertIn("Rhythm audio not verified in 3 step(s)", page)
+            for text in (log, page):
+                self.assertIn("reference recording", text)
+                self.assertIn("rsound", text)
 
 
 @unittest.skipIf(unicorn is None, "unicorn is not installed")
@@ -122,6 +161,8 @@ class Walkthrough(unittest.TestCase):
 
     def test_the_rhythm_is_heard(self):
         by_id = {s["id"]: s for s in self.steps}
+        self.assertTrue(all(s["rhythm_audio_source"] == hw.RHYTHM_SAMPLE_MODEL and not s["unchecked"]
+                            for s in self.steps))
         # a kit pad plays its row's sample: the Snare (slot 1) on Track 2
         self.assertEqual(by_id["grid-kit-pad"]["rhythm_voices"], [[1, 1, 60, 96]])
         # Buddy Play: the FM-1 picks the Buddy take (CC 8 to slot 80) on tracks 4-6 and plays C, E and G
