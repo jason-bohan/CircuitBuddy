@@ -1098,3 +1098,43 @@ See [test-only compiled restoration](../tests/linked/test_managed_protected_rest
 The host buffer is not a device RAM design. Permanent archive ownership,
 historical sample identity, restore reclamation and production native
 SAVE completion remain unproven.
+
+
+### Native transfer memory boundary and bounded restoration spool
+
+The FM-1 track allocator has 383 pages of 128 signed 16-bit samples:
+98,048 bytes **in total**, before recorded takes, sequencer notes, and
+other leases. A 169,092-byte RUSE project cannot fit uncompressed.
+The earlier host-only array therefore does not establish device
+feasibility. Read-only 7474 guest controls with nonzero native read
+addresses 1 and 2 each echoed the address in the header but returned
+blocks 1–21, the complete exact 169,092 bytes and whole CRC. A small
+PCM read with address 1 likewise returned the entire exact 9,644-byte
+file; the synthetic SD input was unchanged. See
+[range-address receipt](rhythm-native-range-read-7474.json). Those
+particular request addresses do not implement partial/range reads.
+
+The isolated [leased RLE spool](../tests/linked/native_archive_spool.h)
+streams literal and repeated-byte runs into actual free track pages,
+uses a small state structure, checks exact native byte count and CRC,
+and rewinds for independent readback and native upload. The compiled
+[historical recovery test](../tests/linked/test_managed_native_pool_spool.py)
+replaces its 169,092-byte native reader buffer with this spool. The
+actual sparse writer fixture compressed to 2,693 bytes in 11 pages;
+native readback and Buddy notes/knobs still verified, with all spool
+pages returned. The [allocator control](../tests/linked/test_native_archive_spool.py)
+tests exact repeated replay, exhaustion even with an entirely free
+device-sized pool on an incompressible stream, preserving marked take
+pages, wrong CRC and interrupted input. Capacity failure never evicts
+a take or pretends that a partial source is valid. In the compiled host,
+forcing all but four free pages to be occupied during the protected
+source read refused before the native write, returned its own leases,
+and preserved all simulated take-page allocation marks and sentinel
+bytes. Cancellation and transport Start after the native header also
+returned the spool leases without publishing the new native project.
+
+This is conditional feasibility for the restored **sparse** test
+project, not a promise that arbitrary dense native songs fit, and not
+yet a production writer/reader or device build. A native-side exact
+copy/snapshot or documented bounded access mechanism is preferable
+for the full capacity contract.

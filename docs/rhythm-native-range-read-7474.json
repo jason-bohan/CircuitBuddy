@@ -1,0 +1,63 @@
+{
+  "scope": "nonzero read request address on unmodified 7474; synthetic seed, no writes",
+  "cases": [
+    {
+      "kind": 3,
+      "slot": 0,
+      "request_address": 1,
+      "original_size": 169092,
+      "header_address": 1,
+      "footer_address": 22,
+      "result": "complete",
+      "declared": 169092,
+      "received": 169092,
+      "first_block": 1,
+      "last_block": 21,
+      "blocks": 21,
+      "crc_ok": true,
+      "full_exact": true,
+      "suffix_address_bytes_exact": false,
+      "suffix_address_8KiB_exact": false,
+      "sha256": "99175cfe86b83ea3b669e8325c2a1c5b19e5f63720fa4e715c128ba8136ceb8f"
+    },
+    {
+      "kind": 3,
+      "slot": 0,
+      "request_address": 2,
+      "original_size": 169092,
+      "header_address": 2,
+      "footer_address": 22,
+      "result": "complete",
+      "declared": 169092,
+      "received": 169092,
+      "first_block": 1,
+      "last_block": 21,
+      "blocks": 21,
+      "crc_ok": true,
+      "full_exact": true,
+      "suffix_address_bytes_exact": false,
+      "suffix_address_8KiB_exact": false,
+      "sha256": "99175cfe86b83ea3b669e8325c2a1c5b19e5f63720fa4e715c128ba8136ceb8f"
+    },
+    {
+      "kind": 5,
+      "slot": 0,
+      "request_address": 1,
+      "original_size": 9644,
+      "header_address": 1,
+      "footer_address": 3,
+      "result": "complete",
+      "declared": 9644,
+      "received": 9644,
+      "first_block": 1,
+      "last_block": 2,
+      "blocks": 2,
+      "crc_ok": true,
+      "full_exact": true,
+      "suffix_address_bytes_exact": false,
+      "suffix_address_8KiB_exact": false,
+      "sha256": "d696faf3ab32ed7f7f67477299dd82a9cd13b10a3bc7eb50851da9a27d174370"
+    }
+  ],
+  "seed_unchanged": true
+}
