@@ -93,6 +93,7 @@ class RhythmStandin:
         # False models a rejected load.
         self.load_accepted = True
         self.slot = None
+        self.slot_buffers = [0, 0]
         self.start()
 
     def apply_project(self, slot):
@@ -101,6 +102,10 @@ class RhythmStandin:
         a, b, c, ctrl, obj = 0x20010000, 0x20010040, 0x20010080, 0x20010100, 0x20010200
         self.applies += 1
         self.slot = slot
+        # Model the two observer halves separately, including an inactive
+        # slot word that can remain stale (stock 7474 receipt, #1269).
+        selected = (self.applies - 1) & 1
+        self.slot_buffers[selected] = slot
         w = lambda at, *words: self.cpu.mem_write(at, struct.pack(f"<{len(words)}I", *words))
         w(DISP_PTR, a)
         w(a, b)
@@ -108,7 +113,12 @@ class RhythmStandin:
         w(c, ctrl + 4)
         w(ctrl, 0x08066F64)                     # the project controller's vtable
         w(ctrl + 0x44, obj)
-        w(obj + 0x44, slot)
+        first, second = 0x20010400, 0x20010500
+        w(obj + 4, 5 | (selected << 11))
+        w(obj + 12, first, second)
+        w(first + 44, self.slot_buffers[0])
+        w(second + 44, self.slot_buffers[1])
+        w(obj + 0x44, self.slot_buffers[0])   # old fixed observer word
         w(TM_BLOCK, 0x54524D54, ctrl, 0, self.applies)
 
     # --- the module -------------------------------------------------------------

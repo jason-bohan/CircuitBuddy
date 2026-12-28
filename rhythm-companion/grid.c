@@ -175,15 +175,29 @@ static __attribute__((noinline)) unsigned midi(unsigned msg) {
  * Arrhythmia's track-modes block counts the loads, same-slot reloads included.
  * 0 when anything doesn't check out. */
 #define TM_BLOCK 0x2004f440u
-/* A word of SRAM, 0 unless p+off is an aligned address inside it. */
+/* Prove the whole span before reading an SRAM observer. */
+static inline unsigned valid_span(uint32_t p,uint32_t off){
+    return !(p&3u) && p-0x20000000u<=0x4fffcu-off;
+}
 static inline uint32_t peek(uint32_t p,uint32_t off){
-    p+=off;return (p&3u) || p-0x20000000u>0x4fffcu ? 0 : *(volatile uint32_t *)p;
+    return valid_span(p,off) ? *(volatile uint32_t *)(p+off) : 0;
 }
 static unsigned applied_project(void){
-    uint32_t P=peek(peek(peek(peek(0x20006eecu,0),0),0x38),0)-4u,gen=peek(TM_BLOCK,12);
-    if(peek(P,0)!=0x08066f64u || peek(TM_BLOCK,0)!=0x54524d54u || peek(TM_BLOCK,4)!=P)return 0;
-    uint32_t slot=peek(peek(P,0x44),0x44);
-    return slot<64 && gen==peek(TM_BLOCK,12) ? 128u|slot|(gen&1u)<<6 : 0;
+    uint32_t P=peek(peek(peek(peek(0x20006eecu,0),0),0x38),0)-4u;
+    const volatile uint32_t *tm=(const volatile uint32_t *)TM_BLOCK;
+    const volatile uint32_t *pc=(const volatile uint32_t *)P;
+    uint32_t gen=tm[3];
+    if(!valid_span(P,0x44) || pc[0]!=0x08066f64u || tm[0]!=0x54524d54u || tm[1]!=P)return 0;
+    /* 7474 observer field 11: bit 11 selects +12 or +16;
+     * the old fixed word can stay at the other project's slot (#1269). */
+    uint32_t o=pc[17];
+    if(!valid_span(o,16))return 0;
+    const volatile uint32_t *obs=(const volatile uint32_t *)o;
+    uint32_t flags=obs[1],index=3+((flags>>11)&1u),buf=obs[index];
+    if(!valid_span(buf,44))return 0;
+    uint32_t slot=*(volatile uint8_t *)(buf+44);
+    return slot<64 && flags==obs[1] && buf==obs[index] && o==pc[17]
+        && gen==tm[3] ? 128u|slot|(gen&1u)<<6 : 0;
 }
 static __attribute__((noinline)) void release_synth(void){
     if(GRID->sounding && midi(0x8eu | ((unsigned)GRID->sounding<<8)))GRID->sounding=0;
@@ -307,7 +321,8 @@ static void discard_change(void) {
     GRID->count--;
 }
 
-static void take_snapshot(volatile struct mc_pw_ent *e, unsigned written) {
+/* Keep snapshot code out of frame to leave room for the observer checks. */
+static __attribute__((noinline)) void take_snapshot(volatile struct mc_pw_ent *e, unsigned written) {
     unsigned t=e->track;
     GRID->pattern[t]=e->pattern;
     GRID->start[t]=e->old_set>>8;
