@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from dock_reference import FILE, IN, OUT, TRUNCATE_AT, compare, main, summarize
+from dock_reference import FILE, IN, OUT, TRUNCATE_AT, bluetooth_report, compare, main, summarize
 
 
 def frame(*body):
@@ -18,6 +18,50 @@ def frame(*body):
 
 def session(reply):
     return [(100, OUT, frame(64)), (130, IN, reply), (150, OUT, frame(65))]
+
+
+def viewer(*events):
+    rows = [dict(ms=(0xfffffffe + i) & 0xffffffff, kind=k, a=a, b=b, c=c)
+            for i, (k, a, b, c) in enumerate(events)]
+    frames = [dict(session=12, frame=i // 4, dropped=0, events=rows[i:i+4])
+              for i in range(0, len(rows), 4)]
+    return dict(schema="circuitbuddy-dock-trace-v1", session=12, gaps=0, localLost=0,
+                remoteLost=0, frames=frames)
+
+
+class BluetoothViewer(unittest.TestCase):
+    def test_compare_only_shared_operations_across_timestamp_wrap(self):
+        doc = viewer((10, 64, 1, 0), (11, 4, 0, 0), (10, 11, 1, 0),
+                     (11, 11, 0, 0), (10, 65, 1, 0), (5, 208, 6, 14),
+                     (2, 0x90, 72, 123), (1, 252, 0, 0))
+        observed = bluetooth_report(doc)
+        self.assertEqual(observed["bp_ready"], 2)
+        self.assertEqual(observed["events"][-1]["ms"], 7)
+        self.assertEqual(observed["counts"]["F->R note_on"], 1)
+        self.assertNotIn("123", json.dumps(observed))
+        rows = session(frame(4))
+        rows[2:2] = [(131, OUT, frame(11, 5, 7, 2)), (132, IN, frame(11, 5, 7, 1, 0)),
+                     (133, IN, frame(12, 5, 7, 1, *b"private"))]
+        self.assertEqual(compare(summarize(rows), observed)["operations"], 5)
+
+    def test_loss_and_session_change_rejected(self):
+        doc = viewer(*[(10, 64, 1, 0)] * 5)
+        for field in ("gaps", "localLost", "remoteLost"):
+            with self.assertRaises(ValueError):
+                bluetooth_report(dict(doc, **{field: 1}))
+        for field, val in (("session", 13), ("frame", 3), ("dropped", 1)):
+            bad = dict(doc["frames"][1], **{field: val})
+            with self.assertRaises(ValueError):
+                bluetooth_report(dict(doc, frames=[doc["frames"][0], bad]))
+
+    def test_refused_and_ambiguous_transfers(self):
+        refused = bluetooth_report(viewer((10, 64, 1, 0), (11, 5, 3, 0), (9, 7, 2, 0), (10, 65, 1, 0)))
+        self.assertIsNone(refused["bp_ready"])
+        self.assertEqual(refused["events"][1]["detail"], "refused-03")
+        self.assertEqual(refused["events"][2]["detail"], "refused")
+        for middle in ((10, 1, 1, 0), (10, 11, 0, 0), (7, 14, 0, 0), (10, 2, 1, 0)):
+            report = bluetooth_report(viewer((10, 64, 1, 0), middle, (10, 65, 1, 0)))
+            self.assertEqual(compare(report, report)["result"], "inconclusive")
 
 
 class DockReference(unittest.TestCase):

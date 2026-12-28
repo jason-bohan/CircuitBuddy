@@ -62,15 +62,8 @@ def _classify(direction, message):
     return "other", None
 
 
-def summarize(messages, *, ready=None):
-    """Accept Chain.hub_log triples. Only the compiled host can supply bp_ready."""
-    if ready is not None and (type(ready) is not int or ready not in (0, 1, 2)):
-        raise ValueError("Invalid readiness probe")
-    events = []
-    counts = Counter()
-    dropped = 0
+def _hub_events(messages):
     previous = -1
-    origin = None
     for index, (ms, direction, raw) in enumerate(messages):
         if index >= 262144 or type(ms) is not int or ms < 0 or ms < previous or direction not in (IN, OUT):
             raise ValueError("Invalid or excessive dock log")
@@ -84,10 +77,19 @@ def summarize(messages, *, ready=None):
         elif status < 128 or any(b >= 128 for b in message[1:]) or (
                 status < 240 and len(message) != (2 if status >> 4 in (12, 13) else 3)):
             raise ValueError("Malformed MIDI message")
-        if origin is None:
-            origin = ms
         previous = ms
         event, detail = _classify(direction, message)
+        yield ms, direction, event, detail
+
+
+def _report(rows, ready):
+    events = []
+    counts = Counter()
+    dropped = 0
+    origin = None
+    for ms, direction, event, detail in rows:
+        if origin is None:
+            origin = ms
         counts[f"{direction} {event}"] += 1
         if event.islower():
             continue
@@ -102,19 +104,135 @@ def summarize(messages, *, ready=None):
             "counts": dict(counts), "bp_ready": ready}
 
 
+def summarize(messages, *, ready=None):
+    """Accept Chain.hub_log triples and an optional compiled-host readiness probe."""
+    if ready is not None and (type(ready) is not int or ready not in (0, 1, 2)):
+        raise ValueError("Invalid readiness probe")
+    return _report(_hub_events(messages), ready)
+
+
+def _uint(record, field, limit):
+    value = record.get(field)
+    if type(value) is not int or not 0 <= value <= limit:
+        raise ValueError("Invalid dock trace field")
+    return value
+
+
+def _ble_events(doc):
+    """Read the viewer export. A gap invalidates the whole comparison."""
+    session = _uint(doc, "session", 16383)
+    for field in ("gaps", "localLost", "remoteLost"):
+        _uint(doc, field, 0)
+    frames = doc["frames"]
+    if not isinstance(frames, list) or not 1 <= len(frames) <= 4096:
+        raise ValueError("Missing or oversized frame list")
+    previous = None
+    elapsed = total = 0
+    for number, frame in enumerate(frames):
+        if _uint(frame, "session", 16383) != session or _uint(frame, "frame", 16383) != number:
+            raise ValueError("Mixed or discontinuous trace")
+        _uint(frame, "dropped", 0)
+        events = frame["events"]
+        if not isinstance(events, list) or len(events) > 4:
+            raise ValueError("Invalid trace batch")
+        total += len(events)
+        if total > 4096:
+            raise ValueError("Viewer event limit exceeded")
+        for event in events:
+            ms = _uint(event, "ms", 0xffffffff)
+            if previous is not None:
+                delta = (ms - previous) & 0xffffffff
+                if delta >= 0x80000000:
+                    raise ValueError("Trace time went backwards")
+                elapsed += delta
+            previous = ms
+            kind = _uint(event, "kind", 11)
+            if not kind:
+                raise ValueError("Invalid trace kind")
+            yield elapsed, kind, *(_uint(event, key, 255) for key in "abc")
+    if not total:
+        raise ValueError("No trace events")
+
+
+def bluetooth_report(doc):
+    """Decode Pacdot's v1 event fields, without exposing the original MIDI bytes."""
+    if doc.get("schema") != "circuitbuddy-dock-trace-v1":
+        raise ValueError("Wrong trace schema")
+    rows = []
+    ready = None
+    for ms, kind, a, b, c in _ble_events(doc):
+        direction = "FM-1"
+        detail = None
+        if kind in (1, 2):
+            direction = IN if kind == 1 else OUT
+            if not (128 <= a <= 239 or a in TRANSPORT) or max(b, c) > 127:
+                raise ValueError("Invalid trace MIDI event")
+            event, detail = _classify(direction, bytes((a, b, c)))
+        elif kind == 3:
+            event, detail = "LINK", "confirmed" if b else "unconfirmed"
+            if not b:
+                ready = None
+        elif kind == 5:
+            ready = c & 3
+            if ready == 3:
+                raise ValueError("Invalid Buddy Play state")
+            event, detail = "BP_READY", ready
+        elif kind == 9:
+            event = "JOB_FAILED"
+            detail = {1: "timeout", 2: "refused", 3: "checksum", 4: "busy", 5: "lost"}.get(b, "other")
+        elif kind in (10, 11):
+            if c == 1:  # settings request/reply
+                continue
+            if c != 0:
+                raise ValueError("Invalid file flag")
+            if kind == 10:
+                direction = OUT
+                if b not in (0, 1):
+                    raise ValueError("Invalid submission status")
+                # v1 omits the mode byte for opcode 1. A read and a write
+                # header are indistinguishable until more evidence appears.
+                event = {64: "FILE_BEGIN", 65: "FILE_END", 11: "DIRECTORY", 1: "FILE_OPEN",
+                         2: "FILE_WRITE", 3: "FILE_WRITE", 7: "FILE_WRITE"}.get(a, "FILE_UNKNOWN")
+                if not b:
+                    event = "FILE_BUSY"
+            else:
+                direction = IN
+                event = REPLIES.get(a, "FILE_UNKNOWN")
+                if a == 5:
+                    detail = f"refused-{b:02X}"
+        elif kind in (6, 7) and a in (11, 14, 18):
+            event = "WRITE_JOB"
+        else:
+            continue
+        rows.append((ms, direction, event, detail))
+    return dict(_report(rows, ready), source="bluetooth-v1")
+
+
 def compare(reference, observed):
     """Compare file operations in order without equating the two instruments' clocks."""
     for report in (reference, observed):
         if report.get("format") != "dock-reference-v1" or report.get("dropped") != 0:
             return {"result": "inconclusive", "reason": "incomplete report"}
-        if report["counts"].get("F->R FILE_WRITE"):
+        if report["counts"].get("F->R FILE_WRITE") or report["counts"].get("FM-1 WRITE_JOB"):
             return {"result": "inconclusive", "reason": "write traffic observed"}
+        if report["counts"].get("F->R FILE_BUSY") or report["counts"].get("F->R FILE_OPEN"):
+            return {"result": "inconclusive", "reason": "busy or ambiguous file submission"}
         if report["counts"].get("F->R FILE_UNKNOWN") or report["counts"].get("R->F FILE_UNKNOWN"):
             return {"result": "inconclusive", "reason": "unknown file operation"}
 
+    ble = observed.get("source") == "bluetooth-v1"
+
     def operations(report):
-        return [(e["direction"], e["event"], e.get("detail")) for e in report["events"]
-                if e["event"].startswith(("DIRECTORY", "FILE_"))]
+        result = []
+        for row in report["events"]:
+            event = row["event"]
+            if not event.startswith(("DIRECTORY", "FILE_")):
+                continue
+            if ble and event in ("DIRECTORY_ENTRY", "FILE_DATA"):
+                continue  # The BLE trace deliberately omits payload packets.
+            detail = None if ble and event == "DIRECTORY" else row.get("detail")
+            result.append((row["direction"], event, detail))
+        return result
 
     expected, actual = operations(reference), operations(observed)
     if not expected or not actual:
@@ -129,7 +247,8 @@ def compare(reference, observed):
                     "expected": left[1] if left[1] in known else "unknown",
                     "observed": right[1], "direction": right[0]}
     if len(expected) != len(actual):
-        return {"result": "different", "first_difference": min(len(expected), len(actual)) + 1}
+        return {"result": "different", "first_difference": min(len(expected), len(actual)) + 1,
+                "expected_operations": len(expected), "observed_operations": len(actual)}
     opened = False
     for _, event, _ in actual:
         if event == "FILE_BEGIN":
@@ -156,11 +275,15 @@ def _read(path):
 def main(argv=None):
     from dock_usb_capture import usb_messages
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("capture", type=Path, help="Renode USB capture JSON")
+    parser.add_argument("capture", type=Path, help="Renode USB or Bluetooth dock viewer JSON")
     parser.add_argument("--against", type=Path, help="compiled test hub report")
     args = parser.parse_args(argv)
     try:
-        report = summarize(usb_messages(_read(args.capture)))
+        doc = _read(args.capture)
+        if doc.get("schema") == "circuitbuddy-dock-trace-v1":
+            report = bluetooth_report(doc)
+        else:
+            report = summarize(usb_messages(doc))
         if args.against:
             report["comparison"] = compare(_read(args.against), report)
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, OSError, RecursionError, OverflowError):
