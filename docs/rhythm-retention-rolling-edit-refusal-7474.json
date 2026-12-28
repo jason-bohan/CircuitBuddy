@@ -1,0 +1,18 @@
+{
+  "scope": "real stock 7474 exact preseeded prepared A/B/B layout; independent prior real copy proof, separate fresh edit boots; native files only",
+  "state": "unverified",
+  "cold_prepared": {
+    "source_sha256": "50d6e68bca613914e33f98434d44c42dce4eebd6a8cee2ddd6b6decfa4de1737",
+    "step6": 1,
+    "level": 83,
+    "A_exact": true,
+    "B_exact": true,
+    "PCM_exact": true,
+    "directory": {
+      "0": "00_Probe.ncs",
+      "1": "01_R1ABAACPIQGMXRENCWPA.ncs",
+      "2": "02_R1ABAAENGM6UDIOZKDEE.ncs"
+    }
+  },
+  "error": "{'slot': 0, 'running': 0, 'level': 83, 'selector_slot': 0, 'phase': 0, 'ok': True, 'observer_flags': 2053, 'pack': 2, 'observer_slot_buffers': [0, 0], 'step6': 1}"
+}

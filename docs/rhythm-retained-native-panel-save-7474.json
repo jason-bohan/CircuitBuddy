@@ -1,0 +1,169 @@
+{
+  "scope": "real stock 7474 synthetic historical selected project native panel SAVE; no physical or Buddy writer",
+  "state": "historical-native-overwritten",
+  "boot_B": {
+    "phase": 0,
+    "step7": 0,
+    "step6": 1,
+    "observer_flags": 2053,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "pack": 2,
+    "ok": true,
+    "selector_slot": 0,
+    "running": 0,
+    "slot": 0,
+    "level": 83
+  },
+  "historical_A_before": {
+    "phase": 0,
+    "step7": 0,
+    "step6": 0,
+    "observer_flags": 5,
+    "observer_slot_buffers": [
+      1,
+      0
+    ],
+    "pack": 2,
+    "ok": true,
+    "selector_slot": 1,
+    "running": 0,
+    "slot": 1,
+    "level": 100
+  },
+  "historical_A_edited": {
+    "phase": 0,
+    "step7": 1,
+    "step6": 0,
+    "observer_flags": 5,
+    "observer_slot_buffers": [
+      1,
+      0
+    ],
+    "pack": 2,
+    "ok": true,
+    "selector_slot": 1,
+    "running": 0,
+    "slot": 1,
+    "level": 100
+  },
+  "arm": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 17570,
+        "end_ms": 17570,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 17570,
+        "end_ms": 17800,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 17800,
+        "end_ms": 18030,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 18030,
+        "end_ms": 18260,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 18260,
+        "end_ms": 18760,
+        "usb": []
+      }
+    ]
+  },
+  "confirm": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 18760,
+        "end_ms": 18760,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 18760,
+        "end_ms": 18990,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 18990,
+        "end_ms": 19220,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 19220,
+        "end_ms": 19450,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 19450,
+        "end_ms": 21450,
+        "usb": []
+      }
+    ]
+  },
+  "after_panel_save": {
+    "phase": 0,
+    "step7": 1,
+    "step6": 0,
+    "observer_flags": 67589,
+    "observer_slot_buffers": [
+      1,
+      1
+    ],
+    "pack": 2,
+    "ok": true,
+    "selector_slot": 1,
+    "running": 0,
+    "slot": 1,
+    "level": 100
+  },
+  "cold_directory": [
+    true,
+    {
+      "0": "00_Probe.ncs",
+      "1": "01_R1ABAACPIQGMXRENCWPA.ncs",
+      "2": "02_R1ABAAENGM6UDIOZKDEE.ncs"
+    }
+  ],
+  "A_matches_original": false,
+  "A_step7": 1,
+  "A_sha256": "7296dda024a93d6adc1dfb6c334bde8a75de920aace7e4ee23301b47a12588f4",
+  "B_source_exact": true,
+  "B_backup_exact": true,
+  "PCM_exact": true,
+  "seed_unchanged": true
+}

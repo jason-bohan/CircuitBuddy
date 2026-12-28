@@ -1,0 +1,217 @@
+{
+  "scope": "real stock 7474 exact preseeded prepared A/B/B layout; independent prior real copy proof, separate fresh edit boots; native files only",
+  "state": "rolling-native-cancel-and-complete-verified",
+  "cold_prepared": {
+    "source_sha256": "50d6e68bca613914e33f98434d44c42dce4eebd6a8cee2ddd6b6decfa4de1737",
+    "step6": 1,
+    "step7": 0,
+    "level": 83,
+    "A_exact": true,
+    "B_exact": true,
+    "PCM_exact": true,
+    "directory": {
+      "0": "00_Probe.ncs",
+      "1": "01_R1ABAACPIQGMXRENCWPA.ncs",
+      "2": "02_R1ABAAENGM6UDIOZKDEE.ncs"
+    }
+  },
+  "cancel_branch_live": {
+    "before": {
+      "observer_flags": 2053,
+      "pack": 2,
+      "step7": 0,
+      "level": 83,
+      "selector_slot": 0,
+      "ok": true,
+      "phase": 0,
+      "slot": 0,
+      "step6": 1,
+      "running": 0,
+      "observer_slot_buffers": [
+        0,
+        0
+      ]
+    },
+    "edited": {
+      "observer_flags": 2053,
+      "pack": 2,
+      "step7": 1,
+      "level": 83,
+      "selector_slot": 0,
+      "ok": true,
+      "phase": 0,
+      "slot": 0,
+      "step6": 1,
+      "running": 0,
+      "observer_slot_buffers": [
+        0,
+        0
+      ]
+    }
+  },
+  "cold_canceled": {
+    "source_sha256": "50d6e68bca613914e33f98434d44c42dce4eebd6a8cee2ddd6b6decfa4de1737",
+    "step6": 1,
+    "step7": 0,
+    "level": 83,
+    "A_exact": true,
+    "B_exact": true,
+    "PCM_exact": true,
+    "directory": {
+      "0": "00_Probe.ncs",
+      "1": "01_R1ABAACPIQGMXRENCWPA.ncs",
+      "2": "02_R1ABAAENGM6UDIOZKDEE.ncs"
+    }
+  },
+  "complete_branch_live": {
+    "before": {
+      "step7": 0,
+      "observer_slot_buffers": [
+        0,
+        0
+      ],
+      "level": 83,
+      "pack": 2,
+      "phase": 0,
+      "running": 0,
+      "observer_flags": 2053,
+      "selector_slot": 0,
+      "slot": 0,
+      "ok": true,
+      "step6": 1
+    },
+    "edited": {
+      "step7": 1,
+      "observer_slot_buffers": [
+        0,
+        0
+      ],
+      "level": 83,
+      "pack": 2,
+      "phase": 0,
+      "running": 0,
+      "observer_flags": 2053,
+      "selector_slot": 0,
+      "slot": 0,
+      "ok": true,
+      "step6": 1
+    }
+  },
+  "arm": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 14820,
+        "end_ms": 14820,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 14820,
+        "end_ms": 15050,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 15050,
+        "end_ms": 15280,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 15280,
+        "end_ms": 15510,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 15510,
+        "end_ms": 16010,
+        "usb": []
+      }
+    ]
+  },
+  "confirm": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 16010,
+        "end_ms": 16010,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 16010,
+        "end_ms": 16240,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 16240,
+        "end_ms": 16470,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 16470,
+        "end_ms": 16700,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 16700,
+        "end_ms": 18700,
+        "usb": []
+      }
+    ]
+  },
+  "after_confirm": {
+    "step7": 1,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "level": 65,
+    "pack": 2,
+    "phase": 0,
+    "running": 0,
+    "observer_flags": 65541,
+    "selector_slot": 0,
+    "slot": 0,
+    "ok": true,
+    "step6": 1
+  },
+  "cold_C": {
+    "source_sha256": "056ce244b7b9a3af0aaf7d345f5875bb8060b36da7fe3d4fc57cd296c64b0f8b",
+    "step6": 1,
+    "step7": 1,
+    "level": 65,
+    "A_exact": true,
+    "B_exact": true,
+    "PCM_exact": true,
+    "directory": {
+      "0": "00_Probe.ncs",
+      "1": "01_R1ABAACPIQGMXRENCWPA.ncs",
+      "2": "02_R1ABAAENGM6UDIOZKDEE.ncs"
+    }
+  },
+  "input_images_unchanged": true
+}
