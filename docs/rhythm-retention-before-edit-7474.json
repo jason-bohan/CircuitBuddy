@@ -1,0 +1,183 @@
+{
+  "scope": "real stock 7474 Renode, own disposable synthetic SD only, retain A before edit then panel native SAVE B",
+  "copy": {
+    "state": "warm-copy-verified",
+    "steps": {
+      "begin": "ack",
+      "header": "ack",
+      "block1": "ack",
+      "block2": "ack",
+      "block3": "ack",
+      "block4": "ack",
+      "block5": "ack",
+      "block6": "ack",
+      "block7": "ack",
+      "block8": "ack",
+      "block9": "ack",
+      "block10": "ack",
+      "block11": "ack",
+      "block12": "ack",
+      "block13": "ack",
+      "block14": "ack",
+      "block15": "ack",
+      "block16": "ack",
+      "block17": "ack",
+      "block18": "ack",
+      "block19": "ack",
+      "block20": "ack",
+      "block21": "ack",
+      "crc": "ack",
+      "name": "ack"
+    },
+    "project_sha256": "99175cfe86b83ea3b669e8325c2a1c5b19e5f63720fa4e715c128ba8136ceb8f",
+    "copied_sha256": "99175cfe86b83ea3b669e8325c2a1c5b19e5f63720fa4e715c128ba8136ceb8f"
+  },
+  "seed_unchanged_after_copy": true,
+  "cold_prior_verified": true,
+  "before_edit": {
+    "step6": 0,
+    "level": 100,
+    "pack": 2,
+    "slot": 0,
+    "running": 0,
+    "ok": true
+  },
+  "edited_live": {
+    "step6": 1,
+    "level": 100,
+    "pack": 2,
+    "slot": 0,
+    "running": 0,
+    "ok": true
+  },
+  "before_native_save": {
+    "step6": 1,
+    "level": 100,
+    "pack": 2,
+    "slot": 0,
+    "running": 0,
+    "ok": true
+  },
+  "arm": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 18630,
+        "end_ms": 18630,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 18630,
+        "end_ms": 18860,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 18860,
+        "end_ms": 19090,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 19090,
+        "end_ms": 19320,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 19320,
+        "end_ms": 19820,
+        "usb": []
+      }
+    ]
+  },
+  "confirm": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 19820,
+        "end_ms": 19820,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 19820,
+        "end_ms": 20050,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 20050,
+        "end_ms": 20280,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 20280,
+        "end_ms": 20510,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 20510,
+        "end_ms": 22510,
+        "usb": []
+      }
+    ]
+  },
+  "after_save_live": {
+    "step6": 1,
+    "level": 83,
+    "pack": 2,
+    "slot": 0,
+    "running": 0,
+    "ok": true
+  },
+  "backup_seed_unchanged": true,
+  "cold_live": {
+    "step6": 0,
+    "ok": true,
+    "pack": 2,
+    "level": 100,
+    "running": 0,
+    "slot": 0
+  },
+  "cold_projects": [
+    true,
+    {
+      "0": "00_Probe.ncs",
+      "1": "01_Retained.ncs"
+    }
+  ],
+  "cold_new": {
+    "status": "ack",
+    "size": 169092,
+    "sha256": "1673bebe5472175457ae02f645a5cac9d635efa7bbb3dc293b1440455d86447d",
+    "step6": 1,
+    "level": 83
+  },
+  "cold_backup_exact": true,
+  "cold_pcm_exact": true,
+  "edited_seed_unchanged": true,
+  "original_seed_unchanged": true,
+  "state": "safe-order-cold-verified"
+}
