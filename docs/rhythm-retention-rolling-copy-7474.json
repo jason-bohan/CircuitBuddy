@@ -1,0 +1,58 @@
+{
+  "scope": "real stock 7474 synthetic rolling native files only; prior Buddy title CRC fields are dummy locator data, not whole-song proof",
+  "state": "unverified",
+  "copy": {
+    "begin": "ack",
+    "header": "ack",
+    "block1": "ack",
+    "block2": "ack",
+    "block3": "ack",
+    "block4": "ack",
+    "block5": "ack",
+    "block6": "ack",
+    "block7": "ack",
+    "block8": "ack",
+    "block9": "ack",
+    "block10": "ack",
+    "block11": "ack",
+    "block12": "ack",
+    "block13": "ack",
+    "block14": "ack",
+    "block15": "ack",
+    "block16": "ack",
+    "block17": "ack",
+    "block18": "ack",
+    "block19": "ack",
+    "block20": "ack",
+    "block21": "ack",
+    "crc": "ack",
+    "name": "ack"
+  },
+  "warm": {
+    "source_sha256": "50d6e68bca613914e33f98434d44c42dce4eebd6a8cee2ddd6b6decfa4de1737",
+    "step6": 1,
+    "level": 83,
+    "A_exact": true,
+    "B_exact": true,
+    "PCM_exact": true,
+    "directory": {
+      "0": "00_Probe.ncs",
+      "1": "01_R1ABAACPIQGMXRENCWPA.ncs",
+      "2": "02_R1ABAAENGM6UDIOZKDEE.ncs"
+    }
+  },
+  "cold_prepared": {
+    "source_sha256": "50d6e68bca613914e33f98434d44c42dce4eebd6a8cee2ddd6b6decfa4de1737",
+    "step6": 1,
+    "level": 83,
+    "A_exact": true,
+    "B_exact": true,
+    "PCM_exact": true,
+    "directory": {
+      "0": "00_Probe.ncs",
+      "1": "01_R1ABAACPIQGMXRENCWPA.ncs",
+      "2": "02_R1ABAAENGM6UDIOZKDEE.ncs"
+    }
+  },
+  "error": "Unexpected live guest state: {'pack': 2, 'slot': 0, 'ok': True, 'running': 0, 'step6': 0, 'level': 83}"
+}

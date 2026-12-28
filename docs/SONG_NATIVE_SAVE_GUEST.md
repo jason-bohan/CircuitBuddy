@@ -882,3 +882,55 @@ Those constraints and the supported daily native SAVE completion
 capability must be resolved before enabling the integrated workflow
 on hardware. A separate third-revision test must protect both current
 and previous data during preparation and publication.
+
+## Third revision: append rather than retire the previous revision early
+
+A two-revision SAVE is not sufficient. The previous A must remain
+recoverable while preparing the next B backup for a third changed
+revision C, including when the player cancels or loses power. The
+ordinary Parts and Knobs writers normally rotate their two files.
+In the isolated C successor, a strict inventory must have both prior
+generations in every archive family; the current B title, Parts, Knobs
+and native bytes are independently verified. A new vacant native
+project receives B's canonical generation-2 locator while A's
+retention slot and existing archives remain untouched. Only three
+fresh unreferenced PCM addresses may receive C, never either older
+Parts/Knobs slot. The existing writer publishes generation 3 with its
+matching native CRC and unchanged song name using those fresh addresses.
+
+Actual compiled host runs start from actual A/B writer media and a
+new, distinct C draft. Before C's native request, a fresh compiled
+locator verifier can still verify A and newly retained B. The same
+prior cohorts verify in both actual interrupted C archive images
+(after Parts and after Knobs) and the completed C image; A and B stay
+byte-for-byte unchanged, and the new Parts, frozen knobs and title
+match C. Cancellation with READY withheld leaves both prior archives
+and retained native locations intact and sends no native SAVE request.
+No vacant native project, or only two fresh PCM slots, refuses without
+reclaiming or overwriting either prior version. These are separate
+fresh compiled hosts per revision, not yet a continuous warm-session
+three-SAVE rehearsal. The third-generation Current reader and explicit
+Previous B plus later safe reclamation are separate work; never reclaim
+A merely because a C draft or new B locator exists.
+
+### Real stock 7474 rolling copy and live-state boundary
+
+Two independent disposable guest copies retained B beside A: all 21
+paced blocks and canonical name succeeded, and cold file audit matched
+B at source 0, A at retained slot 1 and B at new retained slot 2, plus
+PCM. However, the first audit's file service left live step 6 off even
+though saved B retained that step (Level 83); the strict pre-edit guard
+stopped before C editing or SAVE. [Rolling copy and live-state receipt](rhythm-retention-rolling-copy-7474.json).
+The second run explicitly selected A and then B after the audit using
+the selector-aware passive observer: B's actual loaded slot 0, step 6
+on and Level 83 were verified. Its subsequent pad edit did not change
+that step from the newly selected view, so again the strict guard
+stopped before any claimed C edit, cancel, or native SAVE.
+[Rolling reload control](rhythm-retention-rolling-reload-7474.json).
+These are real rolling retention and reload proofs, not yet real
+stock C Save/cancel proof. A backup/file check alone does not prove
+the player can now edit the intended live project, and no session
+should be opened after those edits before native commit. The sole
+historical native backup also cannot be considered protected when it
+is the selected stock project; restart/reconnect and native panel Save
+on that view require separate release acceptance and enforcement.
