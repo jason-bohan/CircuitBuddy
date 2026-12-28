@@ -154,7 +154,7 @@ class ManagedSecondRevision(intent.ManagedPartsIntent):
             self.assertEqual(c.fm1_value("ns_editor"), 0)
         return c
 
-    def execute_b(self, c, post_change=None, late_fill=False, probe=True):
+    def execute_b(self, c, post_change=None, late_fill=False, probe=True, allow_retention=False):
         requests = self.b_requests = []
         answer = c.card.answer
         self.cut_b_parts = self.cut_b_knobs = None
@@ -188,14 +188,14 @@ class ManagedSecondRevision(intent.ManagedPartsIntent):
             c.pump(100)
         c.fm1_tap("SAVE")
         c.pump(100)
-        for _ in range(300):
+        for _ in range(1200 if allow_retention else 300):
             c.pump(100)
             if c.fm1_value("ns_refused") or any(m[8] == 2 for m in requests):
                 break
         dispatch = [m for m in requests if m[8] == 2]
         if dispatch:
             self.assertEqual(c.fm1_value("ns_prior_pre"), 1)
-            self.assertFalse(c.card.writes)
+            self.assertFalse(c.card.written if allow_retention else c.card.writes)
             for slot in (2, 3, 4):
                 self.assertIn((5, 7, slot), c.card.reads)
             if post_change:

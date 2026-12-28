@@ -1,0 +1,89 @@
+{
+  "scope": "Two independent real pinned 7474 Renode synthetic seeds, read-only operations only",
+  "directory_session": {
+    "scope": "read-only continuity of real 7474 guest on disposable seed, no native save",
+    "boot": {
+      "ok": true,
+      "level": 100,
+      "pack": 2,
+      "slot": 0,
+      "running": 0,
+      "step6": 0
+    },
+    "edited": {
+      "ok": true,
+      "level": 100,
+      "pack": 2,
+      "slot": 0,
+      "running": 0,
+      "step6": 1
+    },
+    "checks": [
+      {
+        "phase": "pack-directory",
+        "result": [
+          true,
+          {
+            "2": "01_CB Probe"
+          }
+        ],
+        "live": {
+          "ok": true,
+          "level": 100,
+          "pack": 2,
+          "slot": 0,
+          "running": 0,
+          "step6": 0
+        }
+      }
+    ],
+    "state": "live-state-changed",
+    "seed_unchanged": true
+  },
+  "open_isolation": {
+    "scope": "real stock 7474 synthetic guest: no native save, no file write",
+    "boot": {
+      "ok": true,
+      "step6": 0,
+      "running": 0,
+      "pack": 2,
+      "level": 100,
+      "slot": 0
+    },
+    "edited": {
+      "ok": true,
+      "step6": 1,
+      "running": 0,
+      "pack": 2,
+      "level": 100,
+      "slot": 0
+    },
+    "wait_control": {
+      "ok": true,
+      "step6": 1,
+      "running": 0,
+      "pack": 2,
+      "level": 100,
+      "slot": 0
+    },
+    "open_result": "ack",
+    "after_open": {
+      "ok": true,
+      "step6": 0,
+      "running": 0,
+      "pack": 2,
+      "level": 100,
+      "slot": 0
+    },
+    "after_close": {
+      "ok": true,
+      "step6": 0,
+      "running": 0,
+      "pack": 2,
+      "level": 100,
+      "slot": 0
+    },
+    "state": "characterized",
+    "seed_unchanged": true
+  }
+}
