@@ -1009,3 +1009,39 @@ contract, not a claim that the sole retained project pad is protected
 from native stock SAVE. The authoritative historical protection,
 nondisturbing native completion, safe reclamation and physical testing
 remain separate release conditions.
+
+### Real stock 7474 authoritative source protection
+
+A disposable stock 7474 guest accepted an unused type-5 PCM slot containing
+a canonical silent mono WAV with a separate `cbnt` chunk holding all
+169,092 native A bytes plus pack/source/generation, native CRC and prior
+title core CRC. The 173,964-byte candidate was transferred in 22 paced
+blocks, with header, block, CRC and name acknowledgments, then storage was
+exported cleanly. A new guest read back the exact container, editable A
+project, current B and ordinary PCM. A further fresh guest selected the
+editable A copy, added step 7 and executed the two stock SAVE presses.
+On a separate cold boot, the editable native file had changed, while the
+authoritative container, B and ordinary PCM were all byte-exact. The input
+synthetic media was unchanged. See
+[protected native source receipt](rhythm-protected-native-container-7474.json).
+
+This is not a production archive format, supported native save command or
+physical powered-dock result. In particular, a PCM slot is itself mutable
+through the sampler and file service; its ownership, absence from all
+native sample references, capacity, independently checked content and
+failure-safe restore lifecycle need to be enforced before release.
+
+### Isolated compiled FM-1 writer gate
+
+The protected source is written using the real compiled file-transfer
+path in a temporary host extension, before the simulated native SAVE
+request, with a fourth fresh PCM slot reserved alongside the three
+normal Buddy files. A repeated directory scan rejects a newly occupied
+target. The writer verifies the exact container and name before native
+dispatch, and rereads it after the native result and before the new
+Buddy commit. The older Parts, Knobs and title remain unchanged. See
+[test host gate](../tests/linked/test_managed_protected_native_container.py).
+The test peer is synthetic; the actual stock transfer and cold
+protection proof above is separate. No change to the shipped firmware,
+production handshake, or module binaries is made here. A cold resolver
+and safe restore to an independently editable pad still need proof.
