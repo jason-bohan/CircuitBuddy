@@ -739,3 +739,53 @@ be stale or observe a different native field; this is not evidence that
 stock hardware fails to load slot 0. [Independent selection control](rhythm-retention-guest-select-control-7474.json).
 Do not weaken the identity assertion or infer native SAVE authority
 from either the request or the observed pattern data.
+
+The independent passive observer follow-up isolated the identity mismatch.
+The existing fixture reads a static word through `P+0x44`; the native
+SAVE experiment already uses the index-11 selector of that observer.
+In a private copy of only the passive fixture, compare both checked
+buffer entries and the flag bit that selects one. With PC1 the entries
+are `[1,0]`, flags `5` (bit 11 clear), selected slot 1. With PC0 the
+entries remain `[1,0]`, flags `2053` (bit 11 set), selected slot 0.
+All four 1→0→1→0 transitions and three observations per request match
+selected slot, actual step/level data, stopped transport and idle native
+operation phase; the input synthetic SD remains unchanged. The previous
+slot-1 observation at PC0 was the stale half of the observer, **not** a
+failure of the stock native project load. [Selector-aware passive receipt](rhythm-retention-guest-observer-selector-7474.json).
+The shared fixture was not changed while its native SAVE owner is
+working; the correction is a read-only diagnostic, not an unsolicited
+completion beacon or an authorization to trust an arbitrary PC request.
+
+## Changed native result: verify retention before Buddy publication
+
+The isolated host of the retention gate deliberately refused an actual
+changed native result even when it had retained A. A new opt-in successor
+exercises the real existing archive writers but a deterministic synthetic
+native peer. Once the transaction-specific native response and independent
+B readback have both matched, it still does **not** start writing B's
+Buddy archives. It re-lists the project directory, requires the exact
+prior inventory plus its same reserved A locator, reads A byte for byte
+against the frozen source buffer, then independently re-reads B against
+the reported native CRC. It closes the reads before the existing post-SAVE
+reference scan. The prior Parts, Knobs, and title are still reread, and
+A's title is checked against the original A native CRC, not the new B
+CRC. Final allocation requires the verified post-result retention gate.
+
+The actual archive writers on the isolated host now publish three fresh
+B files, with generation 2, distinct Parts, captured knobs, and the same
+song title bound to the new B CRC. The existing A archives and A native
+copy are untouched. Modified A, wrong retention locator, a substituted B
+during the source re-read, or altered old Buddy archives refuse all new
+Buddy writes (the native result may already have persisted, so the overall
+SAVE is not complete). The old gate's unchanged-native behavior and
+refusal controls remain unchanged. These checks use the actual compiled
+FM-1 writers against the synthetic peer, not production firmware.
+
+This does **not** publish a persistent retained-native locator binding for
+historical Open, establish exclusive ownership against an editor after
+the final read, preserve old ordinary PCM after independent replacement,
+or make the pre-native file service nondisturbing on a player's live
+edits. A native-completion capability on supported daily firmware remains
+necessary. Retention for a third changed revision must preserve A and B
+until C's publication actually completes; preparation alone cannot retire
+Previous. The existing physical verification remains separate.

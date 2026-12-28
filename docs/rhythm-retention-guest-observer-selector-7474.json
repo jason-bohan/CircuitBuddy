@@ -1,0 +1,264 @@
+{
+  "scope": "read-only passive candidate dynamic observer; 7474 synthetic two-project fixture",
+  "boot": {
+    "selector_slot": 0,
+    "pack": 2,
+    "ok": true,
+    "phase": 0,
+    "observer_flags": 2053,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "slot": 0,
+    "step6": 1,
+    "running": 0,
+    "level": 83
+  },
+  "dir": [
+    true,
+    {
+      "0": "00_Probe.ncs",
+      "1": "01_Retained.ncs"
+    }
+  ],
+  "selection": [
+    {
+      "requested": 1,
+      "states": [
+        [
+          1000,
+          {
+            "selector_slot": 1,
+            "pack": 2,
+            "ok": true,
+            "phase": 0,
+            "observer_flags": 5,
+            "observer_slot_buffers": [
+              1,
+              0
+            ],
+            "slot": 1,
+            "step6": 0,
+            "running": 0,
+            "level": 100
+          }
+        ],
+        [
+          2000,
+          {
+            "selector_slot": 1,
+            "pack": 2,
+            "ok": true,
+            "phase": 0,
+            "observer_flags": 5,
+            "observer_slot_buffers": [
+              1,
+              0
+            ],
+            "slot": 1,
+            "step6": 0,
+            "running": 0,
+            "level": 100
+          }
+        ],
+        [
+          3000,
+          {
+            "selector_slot": 1,
+            "pack": 2,
+            "ok": true,
+            "phase": 0,
+            "observer_flags": 5,
+            "observer_slot_buffers": [
+              1,
+              0
+            ],
+            "slot": 1,
+            "step6": 0,
+            "running": 0,
+            "level": 100
+          }
+        ]
+      ]
+    },
+    {
+      "requested": 0,
+      "states": [
+        [
+          1000,
+          {
+            "selector_slot": 0,
+            "pack": 2,
+            "ok": true,
+            "phase": 0,
+            "observer_flags": 2053,
+            "observer_slot_buffers": [
+              1,
+              0
+            ],
+            "slot": 1,
+            "step6": 1,
+            "running": 0,
+            "level": 83
+          }
+        ],
+        [
+          2000,
+          {
+            "selector_slot": 0,
+            "pack": 2,
+            "ok": true,
+            "phase": 0,
+            "observer_flags": 2053,
+            "observer_slot_buffers": [
+              1,
+              0
+            ],
+            "slot": 1,
+            "step6": 1,
+            "running": 0,
+            "level": 83
+          }
+        ],
+        [
+          3000,
+          {
+            "selector_slot": 0,
+            "pack": 2,
+            "ok": true,
+            "phase": 0,
+            "observer_flags": 2053,
+            "observer_slot_buffers": [
+              1,
+              0
+            ],
+            "slot": 1,
+            "step6": 1,
+            "running": 0,
+            "level": 83
+          }
+        ]
+      ]
+    },
+    {
+      "requested": 1,
+      "states": [
+        [
+          1000,
+          {
+            "selector_slot": 1,
+            "pack": 2,
+            "ok": true,
+            "phase": 0,
+            "observer_flags": 5,
+            "observer_slot_buffers": [
+              1,
+              0
+            ],
+            "slot": 1,
+            "step6": 0,
+            "running": 0,
+            "level": 100
+          }
+        ],
+        [
+          2000,
+          {
+            "selector_slot": 1,
+            "pack": 2,
+            "ok": true,
+            "phase": 0,
+            "observer_flags": 5,
+            "observer_slot_buffers": [
+              1,
+              0
+            ],
+            "slot": 1,
+            "step6": 0,
+            "running": 0,
+            "level": 100
+          }
+        ],
+        [
+          3000,
+          {
+            "selector_slot": 1,
+            "pack": 2,
+            "ok": true,
+            "phase": 0,
+            "observer_flags": 5,
+            "observer_slot_buffers": [
+              1,
+              0
+            ],
+            "slot": 1,
+            "step6": 0,
+            "running": 0,
+            "level": 100
+          }
+        ]
+      ]
+    },
+    {
+      "requested": 0,
+      "states": [
+        [
+          1000,
+          {
+            "selector_slot": 0,
+            "pack": 2,
+            "ok": true,
+            "phase": 0,
+            "observer_flags": 2053,
+            "observer_slot_buffers": [
+              1,
+              0
+            ],
+            "slot": 1,
+            "step6": 1,
+            "running": 0,
+            "level": 83
+          }
+        ],
+        [
+          2000,
+          {
+            "selector_slot": 0,
+            "pack": 2,
+            "ok": true,
+            "phase": 0,
+            "observer_flags": 2053,
+            "observer_slot_buffers": [
+              1,
+              0
+            ],
+            "slot": 1,
+            "step6": 1,
+            "running": 0,
+            "level": 83
+          }
+        ],
+        [
+          3000,
+          {
+            "selector_slot": 0,
+            "pack": 2,
+            "ok": true,
+            "phase": 0,
+            "observer_flags": 2053,
+            "observer_slot_buffers": [
+              1,
+              0
+            ],
+            "slot": 1,
+            "step6": 1,
+            "running": 0,
+            "level": 83
+          }
+        ]
+      ]
+    }
+  ],
+  "seed_unchanged": true
+}
