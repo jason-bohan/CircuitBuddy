@@ -837,3 +837,48 @@ Previous Version confirmation, applied-project validation, full parsers
 and non-disturbing safety guarantees. The controlled writer still is not
 safe to deploy on daily firmware when the player has unsaved native
 edits; exact filename transport does not change that blocker.
+
+## Explicit Previous on a distinct retained native slot
+
+The next opt-in reader exercises the existing Songs Previous gesture
+on actual changed-native B writer media, with the retained A record
+in a different physical project slot. Before that gesture, B is the
+current inspected song, and the saved A archives refer to the original
+logical song location, not the retention slot. The two confirmations
+first verify the exact prior Parts, Knobs, title and uniquely matching
+canonical retention locator, plus complete old native bytes. The
+initial narrow fixture requires identical native sample reference sets
+and no assigned takes. It does not establish historical PCM identity.
+
+Instead of silently applying A's Buddy data to B, the temporary host
+then gives a manual guide to the retained native project (physical
+slot 1 in the test; logical song slot 5). No automatic Program Change
+is emitted. A wrong reported slot cannot confirm. Once the owner
+selects the retained project and confirms, the existing guide reads
+fresh settings for the expected pack, and the independent native file
+read must match every previously verified retained byte while stopped
+and bound to the selected physical slot. Only then does the existing
+cold-managed replay apply the exact older Parts/Knobs using a separate
+logical archive namespace for this one read. The full replay guards,
+part generation/CRC, knob version and old native CRC remain in force.
+The compiled synthetic peer drives the manual selection; this is not
+an observation of physical hardware or an automatic native load proof.
+
+The actual test reopens A's two notes and cutoff at generation 1 after
+this selection, verifies the `Previous version opened` receipt, then
+reopens B's generation 2 on a fresh host using unchanged native and
+archive files. No card write or outgoing PC occurs. A Save gesture on
+the retained historical view makes no Buddy archive write, and the
+prototype guards Buddy SAVE entrypoints while this view is active.
+Cancellation, a missing or duplicate locator, a wrong slot and a later
+replacement of the retained bytes all refuse historical application.
+The old same-native Previous regression remains unchanged.
+
+This is a temporary reader, not a release-ready read-only native mode.
+It cannot prevent someone pressing the stock Rhythm's Save on a backup
+slot, preserve the historical sound if an ordinary referenced sample
+was replaced, or safely retain native edits across a new file session.
+Those constraints and the supported daily native SAVE completion
+capability must be resolved before enabling the integrated workflow
+on hardware. A separate third-revision test must protect both current
+and previous data during preparation and publication.
