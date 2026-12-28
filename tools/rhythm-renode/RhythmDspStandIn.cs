@@ -102,6 +102,12 @@ namespace Antmicro.Renode.Peripherals.SPI
                 }
                 splitRead = false;
             }
+            if(!command && scratchWrite >= 0 && scratchWrite < scratch.Length)
+            {
+                scratch[scratchWrite++] = value;
+                BulkBytes++;
+                return 0;
+            }
             if(index < 3)
             {
                 frame = (frame << 8) | value;
@@ -125,7 +131,19 @@ namespace Antmicro.Renode.Peripherals.SPI
             {
                 return Reply(index - 3);
             }
+            // END holds select low across both command words and the data.
+            if(command && index == 5 && (shiftRegister & 0xffffff) == BulkMode &&
+               frame >= ScratchBase && frame < ScratchLimit)
+            {
+                scratchRead = (int)(frame - ScratchBase) << 9;
+            }
             BulkBytes++;
+            // The first two halfwords (40 00 40 00) are dummy clocks.
+            // Each following DMA clock returns one byte.
+            if(scratchRead >= 0 && index >= 10 && scratchRead < scratch.Length)
+            {
+                return scratch[scratchRead++];
+            }
             return 0;
         }
 
@@ -145,6 +163,9 @@ namespace Antmicro.Renode.Peripherals.SPI
         public void Reset()
         {
             memory.Clear();
+            Array.Clear(scratch, 0, scratch.Length);
+            scratchWrite = scratchRead = -1;
+            scratchArmed = false;
             BytesTransferred = Reads = Writes = BulkBytes = RingEntries = StatusQueryMatches = Downloads = SampleRequests = 0;
             sampleRequests = 0;
             shiftRegister = 0;
@@ -266,11 +287,17 @@ namespace Antmicro.Renode.Peripherals.SPI
         private void BeginTransfer()
         {
             transferBytes = 0;
+            scratchRead = -1;
             frame = 0;
         }
 
         private void EndTransfer()
         {
+            if(command)
+            {
+                scratchWrite = scratchArmed && transferBytes == 3 && frame == BulkMode ? 0 : -1;
+                scratchArmed = transferBytes == 3 && frame == ScratchBase;
+            }
             if(ReadyAfterEveryDownload && !command && transferBytes == BootPreambleBytes)
             {
                 // Core 0's bootstrap preamble starts every download: one uncommanded transfer of 30 bytes (count, address and
@@ -397,6 +424,14 @@ namespace Antmicro.Renode.Peripherals.SPI
             SampleBusy = 0x0b71d3;
         private const long SampleBase = 0x300000, SampleStride = 0x1000, SampleCountBase = 0x036748, SampleFreeBase = 0xa87;
         private long sampleRequests;
+
+        // Stock lends the first 0x25800 bytes of project RAM to the file
+        // service. BEGIN saves them to DSP word address E80000 in wire order.
+        // The 10:xxxx command omits the low eight bits of the word address.
+        private const int ScratchBase = 0x10e800, ScratchLimit = 0x10e930, BulkMode = 0x200100;
+        private readonly byte[] scratch = new byte[(ScratchLimit - ScratchBase) << 9];
+        private bool scratchArmed;
+        private int scratchWrite, scratchRead;
 
         private readonly IMachine machine;
         private readonly Dictionary<long, long> memory = new Dictionary<long, long>();

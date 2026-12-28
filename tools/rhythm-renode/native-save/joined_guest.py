@@ -106,6 +106,8 @@ def tap(g, hub):
     check(ops == [0, 2] and not hub.fm1_value("ns_held") and not hub.fm1_value("direct_job"),
           "incomplete operation")
     check(hub.fm1_value("ns_result") == 1, "title not verified")
+    info = active(g, 5)
+    check(info["step6"] == 1 and info["level"] == 83, "lost live edit after Buddy writes")
 
 
 def extract(image, path):
