@@ -257,10 +257,13 @@ static int direct_send(const uint8_t *body,unsigned len,int settings){
     unsigned n=settings?6:7;
     memcpy(msg,direct_prefix,n);
     memcpy(msg+n,body,len);n+=len;msg[n++]=247;
-    return direct_usb_frame(msg,n);
+    int ok=direct_usb_frame(msg,n);
+    if(len)dock_diag_event(DD_FILE_TX,body[0],ok!=0,settings!=0);
+    return ok;
 }
 static int direct_command(uint8_t op){return direct_send(&op,1,0);}
 static void direct_end(void){
+    if(direct.job!=DR_IDLE || direct.file_open)dock_diag_event(DD_END,direct.job,direct.file_open,direct.close_pending);
     if(direct.job==DR_WAVE && direct_timing.phase==1)direct_wave_incomplete();
     if(direct.file_open && direct.connected && !direct_command(65))direct.close_pending=1;
     direct.file_open=direct.ack=direct.started=0;direct.job=DR_IDLE;
@@ -310,6 +313,12 @@ static void direct_leave_preview(void){
 }
 static void direct_fail(const char *s){
     enum direct_job job=direct.job;
+    if(dock_diag.enabled){
+        unsigned why=cb_str_eq(s,"SD timeout - tap again")?1:cb_str_eq(s,"Rhythm refused SD read")?2:
+                     cb_str_eq(s,"Read failed checksum")?3:cb_str_eq(s,"USB busy - tap again")?4:
+                     cb_str_eq(s,"Packet lost - tap again")?5:0;
+        dock_diag_event(DD_FAIL,job,why,0);
+    }
     if(direct.kit_loading)direct_kit_clear();
     if(direct.job==DR_NAMES || direct.job==DR_WAVE)direct_cache_drop(direct.row);
     direct_end();direct_status(s);cb_dirty=1;
@@ -331,6 +340,7 @@ static int direct_sample_unknown(unsigned row){
     return (direct.live_mask&(1u<<row)) && direct.live_slot[row]==255;
 }
 static void direct_begin(enum direct_job job){
+    dock_diag_event(DD_BEGIN,job,0,0);
     direct_end();
     if(direct.close_pending){
         /* Parts owns a leased SAVE snapshot even before the next job opens. */
@@ -751,6 +761,12 @@ static void direct_swap_poll(void){
 }
 static void direct_finish_frame(unsigned n){
     const uint8_t *h=direct.header;
+    if(dock_diag.enabled && n>=7 && !memcmp(h,direct_prefix,6)){
+        if(h[6]==9)dock_diag_event(DD_FILE_RX,9,0,1);
+        else if(n>=8 && h[6]==3 && (h[7]==1 || h[7]==3 || h[7]==5 || h[7]==11 ||
+                                    (h[7]==4 && !direct.ack)))
+            dock_diag_event(DD_FILE_RX,h[7],h[7]==5 && n>19?h[19]:0,0);
+    }
     if(cb_module_view && n<=sizeof direct.header)modules_reply(h,n);
     if(hub_formant_frame(n))return;
     if(hub_layout_frame(n))return;
@@ -967,7 +983,7 @@ static void direct_poll_link(unsigned lost){
         unsigned was=direct.host;
         /* The old endpoint is already gone. Release local routes and park retained
            project RAM before forgetting its focus; do not send to another endpoint. */
-        direct.connected=0;
+        direct.connected=0;dock_diag.host=0;
         if(was_rhythm){
             sb_context_changed();cb_song_context_changed();
             direct_retire_wave();
@@ -996,6 +1012,7 @@ static void direct_poll_link(unsigned lost){
     }
     if(host==USBH_LOOKING && (event==USBH_MSG_NOMIDI || event==USBH_MSG_LOW))
         direct_status(event==USBH_MSG_LOW?"USB low speed":"No USB MIDI interface");
+    dock_diag.host=direct.connected;
     hub_transport_poll();
     if(!direct.connected)return;
     direct_swap_poll();
@@ -1296,6 +1313,7 @@ static int direct_next(uint32_t *pkt,uint32_t *from,unsigned *budget){
     if(plat_midi_in(pkt,0)){*from=plat_midi_in_from();return 1;}
     if(direct.raw)while(*budget && plat_usb_host_rx(pkt)){
         --*budget;
+        dock_diag_midi(*pkt,DD_RX);
         if(!direct_event(*pkt)){*from=TO_USB;return 1;}
     }
     return 0;
