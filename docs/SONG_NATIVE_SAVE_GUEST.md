@@ -1159,3 +1159,46 @@ page allocator. Sparse capacity is conditional. The earlier stock
 file-session disturbance still blocks production use of pre-native
 read/snapshot on a live edit; no new native command or device deployment
 is proved by this route.
+
+### Protected source ownership and raw-copy portability (candidate)
+
+An otherwise exact protected PCM must remain absent from **all** saved
+native projects' base sample slots and active sample flips. The
+[test-only SAVE owner](../tests/linked/test_managed_protected_native_ownership.py)
+resumes a complete sealed pack-reference scan after the authoritative
+container and old native source verify, before negotiating fresh native
+READY. It checks again after the native result and at the final Buddy
+allocation. A different native project referencing that slot during
+preparation refuses native dispatch; if the new native file, or another
+project, references it after native commit, the new Buddy publication
+refuses rather than claiming a complete song. In-place changes to another
+project are detected by scanning its actual file, not by filenames alone.
+
+The [bounded historical restore owner](../tests/linked/test_managed_protected_restore_ownership.py)
+similarly checks all native references before offering an empty pad,
+after explicit confirmation, and again after exact target readback
+and protected-source verification. Late conflicting reference after
+a native copy can leave that new disposable native file, but no older
+Buddy performance is applied. These are scans, not a native or
+concurrent-editor lock. A real extension must enforce the lease.
+
+The [opt-in playable-name filter](../tests/linked/test_protected_native_playable_filter.py)
+reserves canonical Candidate Native PCM names for projects 01–64,
+generations 0001–0127, even when the file's private chunk has been
+stripped. Ordinary lookalikes remain playable, and the raw inventory
+still owns the hidden slots. This is a copied test firmware classifier,
+not a reserved namespace in the shipped FM-1 or bridge.
+
+A raw synthetic pack-folder copy preserves the protected source along
+with every PCM and native project byte, and the independent resolver
+can read the copy after the original source is removed. A same-name
+normal silent WAV without the private chunk cannot recover Previous.
+This is raw-copy evidence, not verification that Components or Kiln
+preserves or restores the candidate private chunk. Existing production
+backup formats do not promise this experimental native archive.
+
+The ownership checks do not yet certify the **historical sample audio**:
+a saved sample's bytes may be replaced in place while its native slot
+and name remain the same. A full previous-version contract must bind
+the exact sample/flip/take identities at the original revision's
+publication and keep those bytes or explicitly report them missing.
