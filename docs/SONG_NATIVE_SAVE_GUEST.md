@@ -1349,3 +1349,35 @@ omitting OPEN preserved this live step but did not provide a usable file
 read for these requests. This is a bounded observation, not proof that no
 other firmware interface exists. Do not bypass the required file-service
 session or infer native SAVE success from silence.
+
+### Original PCM identity across protected SAVE and Previous
+
+The isolated [successor writer](../tests/linked/test_protected_prior_pcm_identity.py)
+uses the actual original v5 receipt from the first compiled writer. It checks
+the deduplicated reference set from the retained native spool and streams
+each original PCM file through its stored size/CRC before any protected
+copy or native dispatch, then again after the native result. A same-slot,
+same-name replacement before dispatch refuses without writes; replacement
+after the result permits no new Buddy publication (the protected native
+container may already exist). The intact case publishes B and preserves A.
+The bounded native spool pages are returned on refusal.
+
+The [cold Previous candidate](../tests/linked/test_protected_previous_pcm_identity.py)
+then boots from those actual writer outputs. It checks A's receipt and
+referenced audio before offering a recovery target, again after confirmation,
+after copying the exact protected native project, and after the explicit
+target selection before applying Buddy notes/knobs. An intact A restores
+its original notes and settings and releases all leased pages; a same-slot
+replacement before recovery writes nothing, and one after selecting the
+verified recovery copy refuses Buddy application. The recovered native
+copy remains independently available.
+
+Six focused compiled test-hub cases passed. B still uses the earlier v4
+candidate in this experimental combination. This is a guard against
+silent wrong-audio recovery, **not** historical PCM archival, proof of
+all-v5 successive saves, assigned-take recovery, or physical one-gesture
+SAVE. The stock guest's native completion and safe file-service lease
+remain unproven. A third attempted cold-audit repeat with a bounded
+.NET GC heap also encountered a closed Renode socket during writer
+preflight; its unclean output was discarded. The first clean stock
+handoff remains the only complete actual-guest receipt run.
