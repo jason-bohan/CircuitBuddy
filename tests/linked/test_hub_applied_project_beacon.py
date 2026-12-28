@@ -13,12 +13,13 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chain import Chain, build_serve_host  # noqa: E402
-from test_kit_chain import CARD, title_hash  # noqa: E402
-from tools.rhythm_card import project  # noqa: E402
+from chain import Chain, build_serve_host
+from test_kit_chain import CARD, title_hash
+
+from tools.rhythm_card import project
 
 try:
-    import unicorn  # noqa: F401
+    import unicorn
 except ImportError:
     unicorn = None
 
@@ -106,7 +107,7 @@ class HubAppliedProjectBeacon(unittest.TestCase):
                 state = selection["states"][-1][1]
                 slot = selection["requested"]
                 self.assertEqual(state["selector_slot"], slot)
-                self.replug(lambda: self.observed_project(state))
+                self.replug(lambda state=state: self.observed_project(state))
                 mark = len(c.hub_log)
                 before = len(c.card.reads)
                 c.pump(1200)

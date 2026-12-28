@@ -25,6 +25,18 @@ With Buddy Grid open, the module sends `AF 67` about once a second: the slot the
 
 [`tests/linked/test_hub_applied_project_proof.py`](../tests/linked/test_hub_applied_project_proof.py) checks the cases above on the compiled hub (including a pack switch the load count doesn't see, which stays unknown) with the shipped Grid module, plus a load replaced within one sample pair (never named), a queued request replaced by another (only the loaded one is named) and a Program Change that stock RAM doesn't back (the beacon wins once two samples agree). The stand-in lays out stock RAM; none of it shows what a physical 7474 does. For the bench, row 1.56 should also record whether switching packs alone, with no project chosen, changes the beacon.
 
+### Actual 7474 module control (#1269)
+
+The [guest receipt](rhythm-grid-applied-selector-7474.json) comes from the unmodified published 7474 application on Renode with a disposable two-project card, independent of the stand-in. The guest's native selection and step/level agree (slot 1: step 6 off, level 100; slot 0: step 6 on, level 83). The card carried the old module on picker pad 2 and the candidate on pad 6 (zero-based indices 1 and 5). Loader CRC check passed and a read-only SDK ITCM header read matched each respective 32-byte header. Old and candidate each emitted `AF 43 01` for slot 1, then old emitted `AF 43 41` for slot 0 (wrong slot 1, parity 1) while candidate emitted `AF 43 40` (correct slot 0, parity 1). Here the wire bytes are hex, protocol key 67 decimal. No outgoing native Program Change occurred in any beacon observation window; the Tx setting itself was not changed. The guest's observed state was identical before and after each trial, and the original synthetic card image was unchanged.
+
+Run the [guest control](../tools/emulation_dashboard/grid_applied_selector_guest.py) on Linux with Renode, staged pinned 7474 app/NOR and mtools/dosfstools (pass the exact old module with `--old-module` if its pinned Git blob is not available):
+
+```sh
+python tools/emulation_dashboard/grid_applied_selector_guest.py --stage <stage> --renode <renode> --out build/grid-selector-guest.json
+```
+
+This confirms the emitted module beacon on actual guest firmware, not an attached FM-1 or a physical powered dock. The linked hub test separately verifies the FM-1's read-only kit selection; the physical acceptance row 1.56 remains open.
+
 ## What the test proves
 
 Run:
