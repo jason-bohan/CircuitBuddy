@@ -93,13 +93,18 @@ static uint32_t stock_start(uint32_t pack, uint32_t slot)
     if (error) return error;
     volatile uint32_t *q = region()->stock_save;
     if (q[SS_PHASE] != SS_IDLE) return 3;
-    uint32_t ctx = link(BTN_CELL, 4);
+    uint32_t ctx = link(BTN_CELL, 4), store = ss_store(pack, slot);
+    if (!store) return 6;
     ss_tap(ctx);
     error = ss_check(pack, slot, 1);
-    if (error || link(BTN_CELL, 4) != ctx) return error ? error : 6;
+    if (error || link(BTN_CELL, 4) != ctx || ss_store(pack, slot) != store) {
+        /* The first tap may have armed SAVE. Never tap again to clean up. */
+        q[SS_PHASE] = SS_EXPIRED;
+        return error ? error : 6;
+    }
     q[SS_PACK] = pack;
     q[SS_SLOT] = slot;
-    q[SS_STORE] = ss_store(pack, slot);
+    q[SS_STORE] = store;
     q[SS_CRC] = q[SS_ERROR] = 0;
     q[SS_TIME] = NS_TICK();
     q[SS_PHASE] = SS_AWAIT;
@@ -141,6 +146,10 @@ uint32_t hook_save_write(uint32_t fil, uint32_t buf, uint32_t n, uint32_t *writt
     struct state *s = region();
     volatile uint32_t *q = s ? s->stock_save : 0;
     int match = q && q[SS_PHASE] == SS_AWAIT && buf == q[SS_STORE] && n == SS_BYTES;
+    /* A second write invalidates the observed CRC even if a later sync
+     * succeeds. Forward all stock I/O but withhold completion authority. */
+    if (q && q[SS_PHASE] >= SS_WRITING && q[SS_PHASE] <= SS_SYNCED &&
+        fil == q[SS_FIL]) q[SS_ERROR] = 6;
     if (match) {
         q[SS_PHASE] = SS_WRITING;
         q[SS_FIL] = fil;
@@ -167,7 +176,7 @@ uint32_t hook_save_sync(uint32_t fil)
     uint32_t result = ((f_obj_fn)0x080222bdu)(fil);
     struct state *s = region();
     volatile uint32_t *q = s ? s->stock_save : 0;
-    if (q && q[SS_PHASE] == SS_WROTE && fil == q[SS_FIL]) {
+    if (q && (q[SS_PHASE] == SS_WROTE || q[SS_PHASE] == SS_SYNCED) && fil == q[SS_FIL]) {
         if (result) q[SS_ERROR] = 5;
         else if (!ss_target(fil, q[SS_SLOT]) || !ss_current(q)) q[SS_ERROR] = 6;
         q[SS_PHASE] = q[SS_ERROR] ? SS_FAILED : SS_SYNCED;
@@ -189,7 +198,8 @@ static uint32_t stock_poll(void)
         return 5;
     }
     if (s->tok || (phase != SS_SYNCED && phase != SS_FAILED)) return 255;
-    q[SS_PHASE] = SS_IDLE;
+    /* A failed write can leave outstanding stock work just like a timeout. */
+    q[SS_PHASE] = q[SS_ERROR] ? SS_EXPIRED : SS_IDLE;
     return q[SS_ERROR];
 }
 

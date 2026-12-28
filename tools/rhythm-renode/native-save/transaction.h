@@ -1,9 +1,17 @@
 /* Private Arrhythmia devkit-abi3 experiment, only in the synthetic guest.
  * Called after the devkit prefix and F7 checks in hook_sysex. The MIDI
  * callback never does file I/O. Main owns all stock calls and replies. */
-enum { NS_IDLE, NS_PROBE, NS_READY, NS_START, NS_WAIT };
+enum { NS_IDLE, NS_PROBE, NS_READY, NS_START, NS_WAIT, NS_REVOKED, NS_CANCEL };
+#ifndef NS_HOST_TEST
 #define NS_TICK() (((uint32_t (*)(void))0x08024069u)())
 #include "stock_save.h"
+
+static void ns_send(uint8_t *frame, uint32_t len)
+{
+    uint32_t msg[2] = {(uint32_t)frame, len};
+    TX_SYSEX(*(volatile uint32_t *)TX_PORT_PTR, 1, msg);
+}
+#endif
 
 static void ns_request(struct state *s, const uint8_t *m, uint32_t len)
 {
@@ -15,14 +23,15 @@ static void ns_request(struct state *s, const uint8_t *m, uint32_t len)
         tx = (tx << 7) | m[i];
     }
     SUSPEND_ALL();
-    if (m[8] == 0 && tx > s->ns_tx && (s->ns_phase == NS_IDLE || s->ns_phase == NS_READY)) {
+    unsigned pending = s->ns_phase == NS_READY || s->ns_phase == NS_REVOKED;
+    if (m[8] == 0 && tx > s->ns_tx && (s->ns_phase == NS_IDLE || pending)) {
         s->ns_tx = tx;
         s->ns_pack = m[14];
         s->ns_slot = m[15];
         s->ns_phase = NS_PROBE;
-    } else if (m[8] == 2 && s->ns_phase == NS_READY && tx == s->ns_tx &&
+    } else if (m[8] == 2 && pending && tx == s->ns_tx &&
                m[14] == s->ns_pack && m[15] == s->ns_slot) {
-        s->ns_phase = NS_START;
+        s->ns_phase = s->ns_phase == NS_READY ? NS_START : NS_CANCEL;
     }
     RESUME_ALL();
 }
@@ -40,21 +49,30 @@ static void ns_reply(struct state *s, uint32_t ready, uint32_t status, uint32_t 
     put7(r + 17, status ? 0 : crc, 5);
     uint32_t len = ready ? 17 : 23;
     r[len - 1] = 0xf7;
-    uint32_t msg[2] = {(uint32_t)r, len};
     s->ns_at = NS_TICK();
     s->ns_phase = ready ? NS_READY : NS_IDLE;
-    TX_SYSEX(*(volatile uint32_t *)TX_PORT_PTR, 1, msg);
+    ns_send(r, len);
 }
 
 static void ns_main(struct state *s)
 {
     unsigned phase = s->ns_phase;
     if (phase == NS_IDLE) return;
-    if (phase == NS_READY) {
+    if (phase == NS_READY || phase == NS_REVOKED) {
+        /* A transient project/transport change observed by Main consumes
+         * READY even if the original destination returns before SAVE.
+         * MIDI can replace the probe or confirm it during validation. */
+        unsigned invalid = phase == NS_READY && stock_validate(s->ns_pack, s->ns_slot);
         SUSPEND_ALL();
-        if (s->ns_phase == NS_READY && NS_TICK() - s->ns_at >= 2000)
+        if (invalid && s->ns_phase == NS_START) s->ns_phase = NS_CANCEL;
+        if (invalid && s->ns_phase == NS_READY) s->ns_phase = NS_REVOKED;
+        if ((s->ns_phase == NS_READY || s->ns_phase == NS_REVOKED) && NS_TICK() - s->ns_at >= 2000)
             s->ns_phase = NS_IDLE;
         RESUME_ALL();
+        return;
+    }
+    if (phase == NS_CANCEL) {
+        ns_reply(s, 0, 4, 0);
         return;
     }
     if (phase == NS_WAIT) {
