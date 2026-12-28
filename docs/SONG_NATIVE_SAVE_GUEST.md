@@ -1269,3 +1269,83 @@ an atomic native filesystem lock, or yet connect this v5 reader to
 the protected Previous restore/second-revision writer. The cold peer's
 fixture reads are bounded, while the compiled reader streams direct PCM.
 No production version assignment or hardware SAVE route is implied.
+
+### Real stock 7474 post-native receipt handoff
+
+The [stock receipt handoff](../tools/emulation_dashboard/managed_receipt_guest.py)
+runs the actual compiled candidate v5 writer against the **unmodified
+published 7474 guest's real file service**. It generates a fresh synthetic
+FAT card, selects pack 7 slot 5, adds a native step and changes the level
+to 83, explicitly presses the two stock SAVE panel events, and reads the
+exact native result (CRC `8912a391`). No owner's card or physical device is
+involved.
+
+This is deliberately **not** a stock native SAVE command: the manual
+native SAVE is completed *before* starting the compiled host transaction.
+An external lab observer injects the candidate READY and terminal result
+only for this already-saved exact project; the stock guest receives none
+of the experimental command-13 frames. All file-service messages during
+the candidate host operation (135 frames, including opens/closes) went to
+the real guest; the performance and settings traffic stayed with the
+stand-in. Host reported complete with all five receipt pages released.
+
+| Actual archived file | Bytes | Whole-file CRC-32 |
+| --- | ---: | --- |
+| 02_CB Parts 06-0001.wav | 4998 | 27f4717e |
+| 03_CB Knobs 06-0001.wav | 5948 | 28ead054 |
+| 04_CB Title 06-0001.wav | 4932 | 623dbf06 |
+
+All three files were independently read through the real file service and
+matched the cleanly exported SD byte for byte. The control project and all
+three original PCM files also matched; the seed and exported images were
+not mutated by subsequent inspection. The independent receipt verifier
+passed on the exported bytes, then a fresh compiled FM-1 Current Open
+applied the saved two Buddy notes and cutoff, using those same actual guest
+files, without writing. [Recorded stock guest receipt](rhythm-managed-receipt-handoff-7474.json).
+
+**Remaining native blocker:** the passive observer measured step 6 on
+immediately after manual SAVE, but off after the subsequent stock file
+read, even though the saved file still contained the step. This repeats
+the live-store disturbance on the actual 7474 guest; do not present this
+as uninterrupted live playback or repair it by blindly reloading a live
+owner's song. A real native completion/lease and safe live-store policy
+are required before enabling one-gesture SAVE on the instrument.
+Neither the actual dock nor Previous v5, assigned takes or full preserved
+historical audio are verified by this experiment.
+
+To repeat, use the previously described exact stock stage and the linked
+host dependencies. The default builds a private copy of the passive
+selector-aware fixture from the checkout without changing the shared
+server, or provide an existing passive server using
+`--observer-server` (not the private command-13 build).
+```sh
+python3 -B tools/emulation_dashboard/managed_receipt_guest.py \
+  --stage "$stage" --renode "$renode" --output "$new_receipt"
+```
+
+A separate repeat through the repository CLI (same-session audit route)
+reached the same successful
+managed writer state (no refusal, zero receipt pages), then the Renode
+USB bridge socket closed during the additional independent file-read
+audit. Shutdown was not clean; that second output was discarded and
+does **not** count as another cold pass. The first complete independent
+read/export/cold-open receipt above remains the recorded positive run.
+An optional `--cold-audit` route instead closes immediately after the
+verified writer and performs the independent audit in a fresh stock
+guest. The first trial of that route also encountered a closed Renode
+USB socket during the preceding write-session scans, before export,
+and discarded its SD image. Neither failed retry counts as a cold pass;
+the emulator resource/connection failure remains an open investigation.
+
+### Stock file requests without session OPEN
+
+A separate read-only control sent the regular PCM read, native project
+read, and project directory request directly to an **idle** stock 7474
+guest, with no OPEN or CLOSE command. Each request received zero file
+service responses during 3020 ms of guest time. The edited unsaved step
+remained on throughout all three windows and the input synthetic SD hash
+was unchanged. [No-OPEN control](rhythm-file-no-open-7474.json). Thus
+omitting OPEN preserved this live step but did not provide a usable file
+read for these requests. This is a bounded observation, not proof that no
+other firmware interface exists. Do not bypass the required file-service
+session or infer native SAVE success from silence.

@@ -1,0 +1,723 @@
+{
+  "scope": "Real stock 7474 file service after a manual native panel SAVE.\nExternal bench observer supplies candidate response; NOT native protocol proof.\nSynthetic SD only. No hardware or user data.\n",
+  "firmware_sha256": "726cec727bbb2c7e10b24886b8d6661d01ad82f8f55639e5d378dd6d7d2fad43",
+  "nor_sha256": "e708366c81067fd364a8fa299b9662fe65da5eefa5b4be604e4564126240481c",
+  "observer_response_is_not_native": true,
+  "file_service_actual": true,
+  "state": "stock-manual-save-observed-real-receipt-writes-cold-open",
+  "before_edit": {
+    "slot": 5,
+    "running": 0,
+    "level": 100,
+    "step7": 0,
+    "step6": 0,
+    "phase": 0,
+    "ok": true,
+    "observer_slot_buffers": [
+      5,
+      0
+    ],
+    "selector_slot": 5,
+    "observer_flags": 5,
+    "pack": 7
+  },
+  "before_save": {
+    "slot": 5,
+    "running": 0,
+    "level": 100,
+    "step7": 0,
+    "step6": 1,
+    "phase": 0,
+    "ok": true,
+    "observer_slot_buffers": [
+      5,
+      0
+    ],
+    "selector_slot": 5,
+    "observer_flags": 5,
+    "pack": 7
+  },
+  "arm": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 19070,
+        "end_ms": 19070,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 19070,
+        "end_ms": 19300,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 19300,
+        "end_ms": 19530,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 19530,
+        "end_ms": 19760,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 19760,
+        "end_ms": 20260,
+        "usb": []
+      }
+    ]
+  },
+  "confirm": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 20260,
+        "end_ms": 20260,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 20260,
+        "end_ms": 20490,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 20490,
+        "end_ms": 20720,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 20720,
+        "end_ms": 20950,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 20950,
+        "end_ms": 22950,
+        "usb": []
+      }
+    ]
+  },
+  "after_save": {
+    "slot": 5,
+    "running": 0,
+    "level": 83,
+    "step7": 0,
+    "step6": 1,
+    "phase": 0,
+    "ok": true,
+    "observer_slot_buffers": [
+      5,
+      5
+    ],
+    "selector_slot": 5,
+    "observer_flags": 133125,
+    "pack": 7
+  },
+  "already_saved_native_crc32": "8912a391",
+  "after_verified_read": {
+    "slot": 5,
+    "running": 0,
+    "level": 83,
+    "step7": 0,
+    "step6": 0,
+    "phase": 0,
+    "ok": true,
+    "observer_slot_buffers": [
+      5,
+      5
+    ],
+    "selector_slot": 5,
+    "observer_flags": 133125,
+    "pack": 7
+  },
+  "observer_ops": [
+    0,
+    0,
+    2
+  ],
+  "actual_file_messages": [
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      29
+    ],
+    [
+      2,
+      5732
+    ],
+    [
+      3,
+      28
+    ],
+    [
+      7,
+      35
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      29
+    ],
+    [
+      2,
+      6818
+    ],
+    [
+      3,
+      28
+    ],
+    [
+      7,
+      35
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      29
+    ],
+    [
+      2,
+      5657
+    ],
+    [
+      3,
+      28
+    ],
+    [
+      7,
+      35
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      11,
+      12
+    ],
+    [
+      65,
+      9
+    ],
+    [
+      64,
+      9
+    ],
+    [
+      1,
+      21
+    ],
+    [
+      65,
+      9
+    ]
+  ],
+  "host_managed": 2,
+  "host_refused": 0,
+  "host_pages": 0,
+  "host_verified": 1,
+  "warm_actual_archive_sizes": {
+    "2": 4998,
+    "3": 5948,
+    "4": 4932
+  },
+  "warm_actual_archive_crc": {
+    "2": "27f4717e",
+    "3": "28ead054",
+    "4": "623dbf06"
+  },
+  "cold_export_exact": true,
+  "cold_independent_receipt": true,
+  "cold_compiled_open": true
+}
