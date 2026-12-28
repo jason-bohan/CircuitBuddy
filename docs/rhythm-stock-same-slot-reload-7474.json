@@ -1,0 +1,197 @@
+{
+  "scope": "Characterize same-slot reselect after a stock 7474 file-service OPEN.\n\nSynthetic card only. Manual panel SAVE on the synthetic guest, no file-service\nwrites, no automatic native completion, no owner media or production changes.\n",
+  "firmware_sha256": "726cec727bbb2c7e10b24886b8d6661d01ad82f8f55639e5d378dd6d7d2fad43",
+  "nor_sha256": "e708366c81067fd364a8fa299b9662fe65da5eefa5b4be604e4564126240481c",
+  "state": "characterized",
+  "boot": {
+    "slot": 0,
+    "running": 0,
+    "step6": 0,
+    "observer_flags": 2053,
+    "phase": 0,
+    "ok": true,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "step7": 0,
+    "pack": 2,
+    "level": 100,
+    "selector_slot": 0
+  },
+  "edited": {
+    "slot": 0,
+    "running": 0,
+    "step6": 1,
+    "observer_flags": 2053,
+    "phase": 0,
+    "ok": true,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "step7": 0,
+    "pack": 2,
+    "level": 100,
+    "selector_slot": 0
+  },
+  "arm": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 14820,
+        "end_ms": 14820,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 14820,
+        "end_ms": 15050,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 15050,
+        "end_ms": 15280,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 15280,
+        "end_ms": 15510,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 15510,
+        "end_ms": 16010,
+        "usb": []
+      }
+    ]
+  },
+  "confirm": {
+    "scope": "guest USB observations only",
+    "readback": null,
+    "native_save": "unverified",
+    "timebase": "guest poll time in ms, not event or commit time",
+    "poll_ms": 10,
+    "panel_key": [
+      21,
+      2
+    ],
+    "phases": [
+      {
+        "name": "pre-drain",
+        "start_ms": 16010,
+        "end_ms": 16010,
+        "usb": []
+      },
+      {
+        "name": "baseline",
+        "start_ms": 16010,
+        "end_ms": 16240,
+        "usb": []
+      },
+      {
+        "name": "arm-hold",
+        "start_ms": 16240,
+        "end_ms": 16470,
+        "usb": []
+      },
+      {
+        "name": "arm-release",
+        "start_ms": 16470,
+        "end_ms": 16700,
+        "usb": []
+      },
+      {
+        "name": "post",
+        "start_ms": 16700,
+        "end_ms": 18700,
+        "usb": []
+      }
+    ]
+  },
+  "after_save": {
+    "slot": 0,
+    "running": 0,
+    "step6": 1,
+    "observer_flags": 65541,
+    "phase": 0,
+    "ok": true,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "step7": 0,
+    "pack": 2,
+    "level": 83,
+    "selector_slot": 0
+  },
+  "after_open": {
+    "slot": 0,
+    "running": 0,
+    "step6": 0,
+    "observer_flags": 65541,
+    "phase": 0,
+    "ok": true,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "step7": 0,
+    "pack": 2,
+    "level": 83,
+    "selector_slot": 0
+  },
+  "after_close": {
+    "slot": 0,
+    "running": 0,
+    "step6": 0,
+    "observer_flags": 65541,
+    "phase": 0,
+    "ok": true,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "step7": 0,
+    "pack": 2,
+    "level": 83,
+    "selector_slot": 0
+  },
+  "same_pc_after_close": {
+    "slot": 0,
+    "running": 0,
+    "step6": 1,
+    "observer_flags": 67589,
+    "phase": 0,
+    "ok": true,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "step7": 0,
+    "pack": 2,
+    "level": 83,
+    "selector_slot": 0
+  },
+  "native_export": {
+    "sha256": "0beecd25bca01cd9ed723097493f7e8498ee37e625900dc43ec8d980d9509b3a",
+    "step6": 1,
+    "step7": 0,
+    "level": 83,
+    "seed_unchanged": true,
+    "control_exact": true,
+    "pcm_exact": true
+  }
+}

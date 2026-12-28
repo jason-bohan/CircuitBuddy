@@ -1381,3 +1381,43 @@ remain unproven. A third attempted cold-audit repeat with a bounded
 .NET GC heap also encountered a closed Renode socket during writer
 preflight; its unclean output was discarded. The first clean stock
 handoff remains the only complete actual-guest receipt run.
+
+### Same-slot reload is not a live-state lease
+
+Two independent complete stock 7474 guest controls use the
+[diagnostic runner](../tools/emulation_dashboard/stock_same_slot_reload.py)
+on generated synthetic FAT media, never the owner's project. The default
+route manually saves pack 2 slot 0 with step 6 lit and level 83. A file-service
+OPEN alone clears step 6; CLOSE leaves it off. A MIDI Program Change to the
+**same** slot 0 restores step 6 and level 83. The clean exported FAT contains
+the saved native step and level (SHA-256
+`0beecd25bca01cd9ed723097493f7e8498ee37e625900dc43ec8d980d9509b3a`);
+the unrelated native project, sample and input seed remain byte-exact.
+[Positive manual SAVE and reload receipt](rhythm-stock-same-slot-reload-7474.json).
+
+The independent `--edit-control` starts with that same saved step and level
+preseeded. Without any file-service transaction or native SAVE, a real pad
+7 press makes a new unsaved step active. The identical same-slot Program
+Change removes that step, leaving the saved step 6 intact. Input image
+unchanged. [Later-edit negative control](rhythm-stock-same-slot-edit-7474.json).
+Same-slot PC therefore is a destructive project load, not an innocuous echo.
+The first longer manual-SAVE trial also observed the same reload and explicit
+alternate/return, but stopped at a missing private pad-7 handler; a second
+trial lost its executor after the positive observation. A short negative
+attempt using pad 6 as a deletion failed to establish the edited state.
+None of those incomplete runs counts as a verified result.
+
+```sh
+python3 -B tools/emulation_dashboard/stock_same_slot_reload.py \
+  --stage "$stage" --renode "$renode" --output "$reload_receipt"
+python3 -B tools/emulation_dashboard/stock_same_slot_reload.py \
+  --stage "$stage" --renode "$renode" --output "$edit_receipt" --edit-control
+```
+
+This rules out blindly reselecting the current project at the end of a
+Buddy SAVE. A safe candidate would need an actual native-completion
+authority and a proven edit-exclusion lease through the final restore,
+or a non-disturbing file route. Exact pack/slot and stopped transport alone
+do not establish that no later edit exists. Neither control proves an
+automatic completion message, full live-state preservation, or physical
+dock behavior. Do not enable an automatic reload on owner media.
