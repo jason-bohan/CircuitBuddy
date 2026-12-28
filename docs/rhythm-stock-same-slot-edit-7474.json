@@ -1,0 +1,55 @@
+{
+  "scope": "Read-only synthetic stock 7474 seeded saved step. No native SAVE or file service.",
+  "firmware_sha256": "726cec727bbb2c7e10b24886b8d6661d01ad82f8f55639e5d378dd6d7d2fad43",
+  "nor_sha256": "e708366c81067fd364a8fa299b9662fe65da5eefa5b4be604e4564126240481c",
+  "state": "characterized",
+  "boot_saved": {
+    "observer_flags": 2053,
+    "slot": 0,
+    "running": 0,
+    "phase": 0,
+    "ok": true,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "step6": 1,
+    "step7": 0,
+    "level": 83,
+    "pack": 2,
+    "selector_slot": 0
+  },
+  "later_unsaved_add": {
+    "observer_flags": 2053,
+    "slot": 0,
+    "running": 0,
+    "phase": 0,
+    "ok": true,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "step6": 1,
+    "step7": 1,
+    "level": 83,
+    "pack": 2,
+    "selector_slot": 0
+  },
+  "same_pc_after_edit": {
+    "observer_flags": 5,
+    "slot": 0,
+    "running": 0,
+    "phase": 0,
+    "ok": true,
+    "observer_slot_buffers": [
+      0,
+      0
+    ],
+    "step6": 1,
+    "step7": 0,
+    "level": 83,
+    "pack": 2,
+    "selector_slot": 0
+  },
+  "seed_unchanged": true
+}
