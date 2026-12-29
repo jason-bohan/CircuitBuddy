@@ -150,6 +150,11 @@ jobs:
         env:
           CB_BROWSER_RHYTHM_MODULE_MAP_TEST: "1"
         run: PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest discover -s tests/browser -p test_rhythm_module_map_browser.py -v
+      - name: Verify dock diagnostics viewer in Chromium
+        if: matrix.part == 'pages'
+        env:
+          CB_BROWSER_DOCK_DIAGNOSTICS_TEST: "1"
+        run: PYTHONPATH=tests:tests/bench:tests/browser:tests/firmware:tests/rhythm:tests/store python -m unittest discover -s tests/browser -p test_dock_diagnostics_browser.py -v
       - name: Render the simulator's Buddy Play voice for the hardware comparison
         if: matrix.part == 'pages'
         env:
