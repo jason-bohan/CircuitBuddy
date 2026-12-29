@@ -34,7 +34,8 @@ def patched_base(dest):
         shutil.rmtree(dest)
     shutil.copytree(BASE, dest, ignore=SKIP, symlinks=True)
     # A Windows checkout may have CRLF sources, which neither the patches nor sh accept.
-    for path in [*dest.rglob("*.sh"), *(dest / "bsp").rglob("*.c"), *(dest / "bsp").rglob("*.h")]:
+    for path in [*dest.rglob("*.sh"), dest / "host/plat_host.c",
+                 *(dest / "bsp").rglob("*.c"), *(dest / "bsp").rglob("*.h")]:
         data = path.read_bytes()
         if b"\r\n" in data:
             path.write_bytes(data.replace(b"\r\n", b"\n"))
