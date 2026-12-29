@@ -25,8 +25,8 @@
      cleared notes back (hp_wipe)
    - held-step edits from the Note grid: AA holds a step's note, AC lets it go, and while it
      is held A6 moves its pitch, A7 its velocity, A8 its gate and A9 sets a tied gate
-   - parts up to 16 bars (over the bridge a part has no limit): a pass that records notes past
-     the part's end grows it a bar at a time; the Note grid edits the bar playing, or the bar
+   - parts up to 16 bars (over the bridge a part has no limit): in Growing take, notes past
+     the part's end extend it a bar at a time. Fixed loop wraps instead; the Note grid edits the bar playing, or the bar
      pinned with AD 107, and the FM-1 roll shows that bar. A part holds up to 384 notes.
    - the section cue: Buddy Grid's Patterns + pad (AF 120: 1 Verse, 2 Fill, 0 cancel) swaps
      every part to its other section at the next bar line, unless REC is active (like the bridge).
@@ -46,7 +46,7 @@ struct hp_voice { uint8_t pitch, left; };
 struct hp_part {
     uint16_t pages[HP_PAGES], count;
     uint16_t pos;                     /* clock ticks into the part's loop of bars*96 */
-    uint8_t bars, shown;
+    uint8_t bars, clocked; /* pos is the current tick, including the last tick of a bar */
     struct hp_voice voices[HP_VOICES];
 };
 /* Source + 1 in six low bits; exact note index in the upper bits.
@@ -81,6 +81,8 @@ static void hp_give(uint16_t page){if(page<TRACK_POOL && track_used[page]==HP_LE
    cleared (5 bytes: step, pitch, velocity, gate, Scan) on a leased page, so holding REC puts them
    back. A pass that clears more than a page holds can't be undone. */
 enum { HP_KEPT = TRACK_BLOCK * 2 / 5, HP_PASS_REPLACE = 1, HP_PASS_LOST = 2 };
+static uint8_t hp_clock_phase; /* F8s in the current bar, even before the first part exists */
+static uint8_t hp_fixed; /* same per-engine bits as hp_replace; default to the existing growing take */
 static uint8_t hp_replace, hp_written[HP_MAX_BARS * 16 / 8], hp_kept, hp_pass, hp_pass_step;
 static uint16_t hp_kept_page = HP_NONE;
 static uint8_t hp_undo_at;   /* a slot whose undo waits for the next bar line (the Rhythm playing) */
@@ -92,7 +94,14 @@ static struct hp_dir *hp_table(int make){
         struct hp_dir *d=(struct hp_dir *)track_pcm[hp_dir_page];
         for(unsigned p=0;p<HP_PARTS;p++){for(unsigned k=0;k<HP_PAGES;k++)d->parts[p].pages[k]=HP_NONE;d->parts[p].bars=1;}
         d->base=60;d->rec_state=HP_IDLE;d->undo_count=HP_NONE;d->other_page=d->scan_root=d->bass_page=HP_NONE;
-        d->running=(uint8_t)!!cb_led_transport;   /* made while the Rhythm plays: play along from now */
+        d->running=(uint8_t)!!cb_led_transport;
+        if(d->running && hp_clock_phase){
+            d->pulse=hp_clock_phase;
+            for(unsigned i=0;i<HP_PARTS;i++){
+                d->parts[i].pos=(uint16_t)(hp_clock_phase-1);
+                d->parts[i].clocked=1;
+            }
+        }
     }
     return (struct hp_dir *)track_pcm[hp_dir_page];
 }
@@ -102,7 +111,8 @@ static struct hp_part *hp_bass(struct hp_dir *d,int make){
     if(d->bass_page==HP_NONE){
         if(!make || (d->bass_page=hp_lease())==HP_NONE)return 0;
         struct hp_part *p=(struct hp_part *)track_pcm[d->bass_page];
-        memset(p,0,sizeof *p);p->bars=1;p->pos=(uint16_t)(d->pulse%96u);
+        memset(p,0,sizeof *p);p->bars=1;
+        p->clocked=d->parts[0].clocked;p->pos=d->parts[0].pos%96u;
         for(unsigned k=0;k<HP_PAGES;k++)p->pages[k]=HP_NONE;
     }
     return (struct hp_part *)track_pcm[d->bass_page];
@@ -183,6 +193,7 @@ static void hp_clear(void){
         hp_give(d->other_page);
     }
     if(d->rec_slot)hp_lamp(d->rec_slot,HP_IDLE,0);
+    cb_poly_ready=0;cb_segment_count=0;
     hp_pass_end();hp_undo_at=0;
     uint8_t running=d->running;uint16_t pulse=d->pulse;
     hp_give(hp_dir_page);hp_dir_page=HP_NONE;
@@ -199,25 +210,38 @@ static unsigned hp_bar(struct hp_dir *d,struct hp_part *p){
     if(d->view_bar>=p->bars)d->view_bar=(uint8_t)(p->bars-1);
     return d->view_bar;
 }
-/* The FM-1's roll page for the part in front: one note per step of the bar shown, as SysEx 57
-   carries it. */
+/* Keep the legacy first note per step and fill the same polyphonic display buffer
+   as the bridge. A chord member outside the pad window still gets its own hint. */
+static unsigned hp_roll_slot(void){
+    return direct.connected && !direct.parts_parked && !direct.bp_mask && hub_focus>=1 &&
+           hub_focus<=7 && hp_plays(hub_focus) && !(hub_focus==1 && track_two_bass_armed)?hub_focus:0;
+}
 static void hp_show(unsigned slot,unsigned cursor){
     if(slot==1 && track_two_bass_armed)return; /* native WTS grid is not the Bass take */
     struct hp_dir *d=hpf_recall_reading()?0:hp_table(0);
     uint8_t m[45]={0x7d,0x43,0x42,57,HP_IDLE,0,0,0,0,(uint8_t)cursor,0,0,1};
+    unsigned count=0;
+    m[5]=!!(hp_replace&hp_modebit(slot));
     if(d){
         struct hp_part *p=&d->parts[slot-1];
         unsigned bar=hp_bar(d,p);
+        if(d->running && bar==p->pos/96u)m[9]=(uint8_t)(p->pos/6u%16);
+        else m[9]=127;
         if(d->rec_slot==slot)m[4]=d->rec_state;
-        m[5]=(uint8_t)((hp_replace>>slot)&1);
         m[6]=(uint8_t)bar;
         for(unsigned i=0;i<p->count;i++){
             struct hp_note n=*hp_at(p,i);
             unsigned st=n.step-bar*16u;
+            if(st<16 && count<sizeof cb_segments/sizeof *cb_segments){
+                struct roll_segment seg={n.pitch,(uint8_t)(st*6),n.gate,1};
+                if(memcmp(&cb_segments[count],&seg,sizeof seg))cb_phone_notes_dirty=1;
+                cb_segments[count++]=seg;
+            }
             if(st<16 && !m[13+2*st]){m[13+2*st]=n.pitch;m[14+2*st]=n.gate>96?96:n.gate;}
         }
-        p->shown=1;
     }
+    if(cb_segment_count!=count || !cb_poly_ready)cb_phone_notes_dirty=1;
+    cb_poly_ready=1;cb_segment_count=count;
     cb_live_roll(m,sizeof m);
 }
 static void hp_toggle(unsigned slot,unsigned pitch,unsigned step){
@@ -415,6 +439,19 @@ static int hp_sample_rec_busy(unsigned slot){
     struct hp_dir *d=hp_table(0);
     return d && d->rec_slot==slot && d->rec_state!=HP_IDLE;
 }
+static void hp_band(int live,const char *a,const char *b,const char *c);
+static int hp_settings_locked(unsigned slot){
+    if(hpf_recall_reading())return 1;
+    struct hp_dir *d=hp_table(0);
+    if(!d || d->rec_slot!=slot || d->rec_state!=HP_RECORDING)return 0;
+    if(!d->cue)hp_band(1,"End REC to change settings",0,0);
+    return 1;
+}
+static void hp_length(unsigned slot,int delta){
+    if(hp_settings_locked(slot))return;
+    if(delta<0)hp_fixed|=(uint8_t)hp_modebit(slot);else hp_fixed&=(uint8_t)~hp_modebit(slot);
+    cb_roll_dirty=1;
+}
 static int hp_rec(unsigned slot,unsigned v);
 static int hp_gesture(unsigned v){return hp_rec(cb_slot_number,v);}
 static int hp_hub_connected(void){return direct.connected;}
@@ -424,8 +461,9 @@ static int hp_rec(unsigned slot,unsigned v){
     if(direct.connected && direct.parts_parked){direct_status("Project unknown - parts parked");return 1;}
     if(!direct.connected || slot<1 || slot>7 || !hp_plays(slot) || (v!=1 && v!=3 && v!=4 && v!=5 && v!=6))return 0;
     if(v==4 || v==5){   /* K3 on the roll, or Rhythm REC held + 7/8: Overdub or Replace for this track */
+        if(hp_settings_locked(slot))return 1;
         if(v==5)hp_replace|=(uint8_t)hp_modebit(slot);else hp_replace&=(uint8_t)~hp_modebit(slot);
-        direct_status(v==5?"Replace":"Overdub");
+        if(cb_page!=CB_ROLL)direct_status(v==5?"Replace":"Overdub");
         if(cb_page==CB_ROLL && hub_focus==slot && !(slot==1 && track_two_bass_armed))hp_show(slot,127);
         return 1;
     }
@@ -452,7 +490,7 @@ static void hp_key(unsigned slot,unsigned pitch,unsigned velocity,unsigned sourc
            with the FM-1 leading its clock, and the part's loop begins at this key. */
         if(!d->running)hub_transport_play();
         if(!d->running)return;
-        hp_active(d,d->rec_slot)->pos=0;
+        hp_active(d,d->rec_slot)->pos=0;hp_active(d,d->rec_slot)->clocked=0;
         hp_rec_state(d,d->rec_slot,HP_RECORDING);
     }
     if(!d || d->rec_state!=HP_RECORDING || !d->rec_slot || !d->running || (velocity && d->rec_slot!=slot))return;
@@ -463,7 +501,7 @@ static void hp_key(unsigned slot,unsigned pitch,unsigned velocity,unsigned sourc
         for(unsigned h=0;h<HP_HELD;h++)if((d->held[h].token&HP_HELD_SOURCE)==source+1u)return;
         unsigned t=(p->pos+3u)/6u;
         if(t>=p->bars*16u){
-            if(t<HP_MAX_BARS*16u)p->bars=(uint8_t)(t/16u+1);  /* a growing pass: the part takes a bar more */
+            if(!(hp_fixed&hp_modebit(slot)) && t<HP_MAX_BARS*16u)p->bars=(uint8_t)(t/16u+1);  /* a growing pass: the part takes a bar more */
             else t%=p->bars*16u;
         }
         if(hp_pass&HP_PASS_REPLACE){
@@ -620,7 +658,7 @@ static int hp_event(unsigned status,unsigned key,unsigned v){
         // The dock owns the part. The guest's native WTS mailbox snapshot
         // can be blank after a saved CB Parts load; it must not overwrite
         // the roll we just hydrated with hp_show(). Keep its window fields.
-        if(key<32 || key==100)return 1;
+        if(key<32 || key==100 || key==102)return 1;   /* the dock supplies its own playhead */
         /* Buddy Grid's extra-slot Note entry emits AD 104 (base) and
            107 (pin), not necessarily a completed native WTS snapshot. */
         if((key==104 || (key==101 && v==1)) && hub_focus>=2 && track_kind[hub_focus-2]==3 && cb_page==CB_RESAMPLE && !cb_track_fx){
@@ -695,7 +733,7 @@ static void hp_launch(struct hp_dir *d){
     for(unsigned i=0;i<HP_PARTS;i++){
         if(i || !track_two_bass_armed)hp_off(i+1,&d->parts[i],1);
         struct hp_part t=d->parts[i];d->parts[i]=o[i];o[i]=t;
-        d->parts[i].pos=0;memset(d->parts[i].voices,0,sizeof d->parts[i].voices);
+        d->parts[i].pos=0;d->parts[i].clocked=0;memset(d->parts[i].voices,0,sizeof d->parts[i].voices);
     }
     d->live=(uint8_t)(d->cue-1);d->cue=0;
     if(!(d->undo_slot==1 && track_two_bass_armed))d->undo_count=HP_NONE;
@@ -704,8 +742,18 @@ static void hp_launch(struct hp_dir *d){
     hp_band(1,"Live: ",hp_section_names[d->live],0);
     if(hp_plays(hub_focus) && cb_page==CB_ROLL)hp_show(hub_focus,0);
 }
+/* Tick zero belongs to the first F8. Do not append a silent bar at tick 95
+   or advance the edit window before the next downbeat actually arrives. */
+static void hp_tick(struct hp_part *p,int grow){
+    if(!p->clocked){p->clocked=1;return;}
+    if(++p->pos<p->bars*96u)return;
+    if(grow && p->bars<HP_MAX_BARS)p->bars++;
+    else p->pos=0;
+}
 /* The Rhythm's clock (from app.c's input loop): Start, each pulse, Stop. */
 static void hp_clock(unsigned status){
+    if(status==250)hp_clock_phase=0;
+    if(status==248 && direct.connected && cb_led_transport)hp_clock_phase=hp_clock_phase%96u+1u;
     unsigned had=hp_table(0)!=0;
     hpf_clock_gate();
     if(direct.parts_parked==PARTS_QUEUED){
@@ -725,7 +773,11 @@ static void hp_clock(unsigned status){
        new empty table still needs that Start for subsequent real edits. */
     if(!d && had && direct.connected && (status==250 || status==251))d=hp_table(1);
     if(!d || !direct.connected)return;
-    if(status==250){hp_finish_held(d);d->cue=0;d->pulse=0;d->running=1;for(unsigned s=0;s<HP_PARTS;s++)d->parts[s].pos=0;struct hp_part *b=hp_bass(d,0);if(b)b->pos=0;}
+    if(status==250){
+        hp_finish_held(d);d->cue=0;d->pulse=0;d->running=1;
+        for(unsigned s=0;s<HP_PARTS;s++){d->parts[s].pos=0;d->parts[s].clocked=0;}
+        struct hp_part *b=hp_bass(d,0);if(b){b->pos=0;b->clocked=0;}
+    }
     if(status==251)d->running=1;
     if((status==250 || status==251) && d->rec_state==HP_ARMED && d->rec_slot>=1)hp_rec_state(d,d->rec_slot,HP_RECORDING);
     if(status==252){
@@ -733,6 +785,7 @@ static void hp_clock(unsigned status){
         d->running=0;d->cue=0;              /* a cue never survives Stop */
         for(unsigned s=1;s<8;s++)hp_off(s,hp_active(d,s),1);
         if(d->rec_state==HP_RECORDING)hp_rec_state(d,d->rec_slot,HP_IDLE);   /* Stop ends the pass, as the bridge does */
+        if(cb_page==CB_ROLL && hp_roll_slot())hp_show(hub_focus,127);
         if(hp_undo_at){const unsigned u=hp_undo_at;hp_undo_at=0;hp_undo_now(d,u);}   /* stopped: a queued undo lands */
         return;
     }
@@ -751,18 +804,19 @@ static void hp_clock(unsigned status){
     /* The hidden Track 2 phrase follows the shared clock silently, so a
        WTS/Bass switch mid-song does not restart its bar. */
     struct hp_part *hidden=track_two_bass_armed?&d->parts[0]:hp_bass(d,0);
-    if(hidden && ++hidden->pos>=hidden->bars*96u)hidden->pos=0;
+    if(hidden)hp_tick(hidden,0);
     for(unsigned s=1;s<8;s++){
         struct hp_part *p=hp_active(d,s);
         if(!p)continue;
+        hp_tick(p,d->rec_state==HP_RECORDING && d->rec_slot==s && d->rec_notes && !(hp_fixed&hp_modebit(s)));
         unsigned t=p->pos;
-        if(++p->pos>=p->bars*96u){          /* the loop's end: a growing pass takes a bar more */
-            if(d->rec_state==HP_RECORDING && d->rec_slot==s && d->rec_notes && p->bars<HP_MAX_BARS)p->bars++;
-            else p->pos=0;
-        }
         hp_off(s,p,0);
         if((hp_pass&HP_PASS_REPLACE) && d->rec_state==HP_RECORDING && d->rec_slot==s && d->rec_notes && !(t%6))hp_wipe(p,t/6);
-        if(!p->count || !hp_plays(s) || t%6)continue;
+        if(t%6 || !hp_plays(s))continue;
+        if(t%96==0 && cb_page!=CB_ROLL && s==hub_focus && d->rec_slot==s && d->rec_state==HP_RECORDING)
+            cb_dirty=1;
+        if(s==hub_focus && cb_page==CB_ROLL && !(s==1 && track_two_bass_armed))
+            hp_show(s,(t/6)%16);   /* keep moving through empty steps and bars too */
         for(unsigned i=0;i<p->count;i++){
             struct hp_note n=*hp_at(p,i);
             if(n.step*6u!=t)continue;
@@ -782,9 +836,6 @@ static void hp_clock(unsigned status){
                 break;
             }
         }
-        if(s==hub_focus && cb_page==CB_ROLL && p->shown && !(s==1 && track_two_bass_armed)){
-            uint16_t now=p->pos;p->pos=(uint16_t)t;hp_show(s,(t/6)%16);p->pos=now;
-        }
     }
 }
 /* Host test values (app_expect "hub_part_..."): notes, plays, rec, undo_at (a queued undo's slot), replace (the part in front), the part in front's bars and
@@ -796,6 +847,9 @@ static int hp_probe(const char *what){
     if(hp_is(what,"notes"))return (int)hp_total();
     if(hp_is(what,"file"))return hpf_phase();
     if(hp_is(what,"undo_at"))return hp_undo_at;
+    if(hp_is(what,"fixed"))return hub_focus>=1 && hub_focus<8?!!(hp_fixed&hp_modebit(hub_focus)):-1;
+    if(hp_is(what,"cursor"))return cb_roll_cursor;
+    if(hp_is(what,"segments"))return cb_poly_ready?(int)cb_segment_count:0;
     if(hp_is(what,"replace"))return hub_focus>=1 && hub_focus<8?!!(hp_replace&hp_modebit(hub_focus)):-1;
     if(hp_is(what,"bass_notes")){struct hp_part *b=d?hp_bass(d,0):0;return b?b->count:0;}
     if(hp_is(what,"wts_notes"))return d?d->parts[0].count:0;

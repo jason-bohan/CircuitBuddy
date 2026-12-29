@@ -1411,7 +1411,12 @@ static void cb_input(void){
     if(naming)naming_keys=keys;
     keys&=~naming_keys;
     for(unsigned k=0;k<27;k++)if(keys&(1u<<k))cb_velocity[k]=touch_vel(k);
-    bp_input(plat_enc(EN_PRESET),keys,!mixer_open && !vz_is_open() && !t2_pick_phase && !modal_input && !cb_track_fx && !cb_arp_is_open());
+    int preset=plat_enc(EN_PRESET);
+    unsigned panel_input=!mixer_open && !vz_is_open() && !t2_pick_phase && !modal_input && !cb_track_fx && !cb_arp_is_open();
+    if(preset && panel_input && cb_page==CB_ROLL && hp_roll_slot()){
+        hp_length(hub_focus,preset);preset=0;
+    }
+    bp_input(preset,keys,panel_input);
     cb_panel_synth_keys(keys);
     static uint8_t bass_key_slot[27],bass_key_pitch[27];
     const unsigned queued_panel=direct.connected && direct.parts_parked==PARTS_QUEUED &&
@@ -2047,6 +2052,7 @@ static void cb_draw(void){
     case CB_FX: if(cb_unison_view())panel_wts_unison();else panel_chorus(0);break;
     default: panel_sample_view();break;
     }
+    panel_record_header();
     panel_paints++;
 }
 void app_init(void){bp_session_init();for(unsigned f=0;f<FM_SLOTS;f++)fm_lane[f].patch=(struct fm_patch){1,64,0,48};for(unsigned i=0;i<ORGAN_LANES;i++)organ_reset(i);for(unsigned c=0;c<CHORD_SLOTS;c++)chord_lane[c].patch=(struct chord_patch){0,0,0,90};for(unsigned i=0;i<7;i++)track_wts_patch[i]=(struct track_wts_patch){32,1,70};for(unsigned s=0;s<BASS_SLOTS;s++)bass_load(s,(const uint8_t[]){62,38,0,0},4);for(unsigned i=0;i<75;i++)cb_inc[i]=128.0f*440.0f/44100.0f*fm_exp2f(((int)i+29-69)/12.0f);}

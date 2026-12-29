@@ -19,15 +19,16 @@ static void panel_kit(unsigned force){
     static const uint8_t dock_positions[8]={20,21,22,23,28,29,30,31};
     unsigned dock=cb_direct_kit;
     const uint8_t *kit_positions=dock?dock_positions:cb_kit_positions;
-    unsigned kit_flags=dock?0:cb_kit_flags,kit_edit=dock?0:cb_layout_edit;
+    unsigned kit_flags=cb_kit_flags,kit_edit=dock?0:cb_layout_edit;
     unsigned kit_held=dock?direct.kit_held:cb_kit_held;
     unsigned kit_hit=dock?direct.kit_hit:cb_kit_hit;
     unsigned layout=force || shape!=cb_layout_shape || edit!=kit_edit || memcmp(positions,kit_positions,8);
     unsigned select=kit_edit?kit_edit-1:kit_hit;
     if(layout || flags!=kit_flags){
         char track[20];panel_value(track,"TRACK ",cb_slot_kind==1 && cb_slot_number>=2?cb_slot_number+1:1,"");
-        panel_header("RHYTHM","KIT",P_MINT,dock?"DOCK":track);
-        panel_title(kit_edit?"Kit layout":"Finger drum kit",dock?"DIRECT USB":kit_flags&8?"RECORDING":kit_flags&1?"ARMED":kit_flags&4?"REPLACE":"OVERDUB");
+        const char *phase=kit_flags&2?"WAIT PAD":kit_flags&1?(kit_flags&8?"REC":"ARMED"):kit_flags&8?"PLAY":dock?"DOCK":track;
+        panel_header("RHYTHM","KIT",(kit_flags&1)?P_REC:P_MINT,phase);
+        panel_title(kit_edit?"Kit layout":"Finger drum kit",kit_flags&4?"REPLACE":"OVERDUB");
     }
     if(layout){lcd_fill(8,50,224,101,C_BLACK);memcpy(positions,kit_positions,8);}
     int left=7,right=0,top=3,bottom=0;
@@ -79,7 +80,7 @@ static void panel_kit(unsigned force){
             cv_begin(224,26,C_BLACK);panel_wave(sample->peaks,224,26,0,223,panel_pad[select]);cv_blit(8,176);
         }
         if(kit_edit)panel_keys(PK("PAD","Position",0),PK("PATTERN","Done",P_MINT),PN);
-        else if(dock)panel_keys(PK("RHYTHM","Play pads",P_MINT),PK("HOME","Back",0),PN);
+        else if(dock)panel_keys(PK("K1","Mode",P_MINT),PK("REC",kit_flags&1?"End":"Arm",P_REC),PK("HOME","Back",0));
         else panel_keys(PK("SEL","Edit sound",0),PK("REC","Arm",P_REC),PK("PLAY","Transport",0));
     }
     shape=cb_layout_shape;edit=kit_edit;mask=kit_held;hit=select;flags=kit_flags;readout=cb_readout_rev;

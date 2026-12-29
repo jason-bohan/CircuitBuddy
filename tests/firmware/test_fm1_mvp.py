@@ -393,10 +393,19 @@ class NativePerformance(unittest.TestCase):
             follow,pin,overview=map(shot,("follow","pin","overview"))
             self.assertNotEqual(follow.crop((110,0,240,23)).tobytes(),pin.crop((110,0,240,23)).tobytes())
             self.assertEqual(follow.crop((8,50,232,146)).tobytes(),pin.crop((8,50,232,146)).tobytes())
-            for x,y in [(40,51),(68,135)]:
-                hint=pin.getpixel((x,y))
-                self.assertGreater(hint[0],150)
-                self.assertNotEqual(hint,overview.getpixel((x,y)))
+            # The attacks at ticks 6 and 12 point above and below the four
+            # visible pitches. Both zooms center the arrows in their columns.
+            for view,columns in ((pin,8),(overview,16)):
+                width=224//columns
+                for step,tip,direction in ((1,50,1),(2,136,-1)):
+                    x=8+step*width+width//2
+                    hint=view.getpixel((x,tip))
+                    self.assertGreater(hint[0],150)
+                    self.assertGreater(hint[2],hint[0])
+                    for row in range(3):
+                        y=tip+row*direction
+                        marked=[dx for dx in range(-3,4) if view.getpixel((x+dx,y))==hint]
+                        self.assertEqual(marked,list(range(-row,row+1)))
 
     def test_polyphonic_roll_and_note_off(self):
         from PIL import Image
