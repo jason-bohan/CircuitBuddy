@@ -4,6 +4,7 @@
 // Note turns the 32 pads into Buddy Grid's two-octave keyboard (docs/SYNTH_PADS.md):
 // the FM-1 plays those keys on the chosen tracks, two octaves below its own.
 #include <module_common.h>
+#include "../dock-log.h"
 
 /* On host 7474 (abi 4) the picker reads, never writes, the loaded patterns to light
  * the free tracks: the request block follows the image, the handshake is MAILBOX[0]. */
@@ -214,6 +215,8 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
      * Projects still exits with its zero-mask/lease safety net. */
     for (unsigned p = 0; p < 32; ++p) if (PICK->release_pending >> p & 1) piano(p, 0);
     if (PICK->send || (PICK->mask && !(frame_no % 8))) PICK->send = !announce();
+    /* dock-log.h: module 8, transport, Projects exit, the chosen tracks; the project byte is kept. */
+    dl_frame(frame_no, 8u | PICK->running << 8 | PICK->closing << 9 | (DL->last & 0xff0000u) | (uint32_t)PICK->mask << 24);
     leds[179] = PICK->running ? 185 : 16;   /* Play's green: bright while the beat runs */
     if (PICK->keyboard) {
         /* White keys dim, black keys dimmer, every C bright (the OXI's root); held keys white. */
