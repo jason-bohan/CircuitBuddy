@@ -436,7 +436,9 @@ In the FM-1 piano roll (**GRID**), you can zoom between overview and pad-level v
 
 ### Live recording and automation
 
-Select the current project in the laptop bridge and leave it connected. In WTS view, tap **Rec** while stopped to arm, then **Play** to begin. During playback, **Rec** punches in or out. Hold **Rec** and press **Play** to wait for the first key or input onset. The Rhythm host starts its own backing transport when its physical Play button is pressed. The FM-1 shows whether WTS is armed, waiting, recording or playing the phrase.
+**Direct USB or powered hub.** Hold **Sample** and tap the synth track number on the Rhythm, or press **Note** on the selected synth. The FM-1 shows two independent settings above the roll. With no note held, **K3** chooses Overdub (left) or Replace (right). **PRESETS** chooses Fixed loop (left) or Growing take (right). For a repeating part that keeps existing notes, pick **Overdub + Fixed loop**. Set both before the pass starts. Tap **REC** to end a pass before changing settings. **BAR 1/2** means the first bar of a two-bar part, with two eight-step Rhythm pages per bar. See [direct recording and drum taps](SEQUENCER_GESTURES.md#recording-without-the-laptop) for track limits and shortcuts.
+
+**Laptop bridge.** Select the current project in the laptop bridge and leave it connected. In WTS view, tap **Rec** while stopped to arm, then **Play** to begin. During playback, **Rec** punches in or out. Hold **Rec** and press **Play** to wait for the first key or input onset. The Rhythm host starts its own backing transport when its physical Play button is pressed. The FM-1 shows whether WTS is armed, waiting, recording or playing the phrase.
 
 The FM-1 draws each attack while you play and extends the gate while you hold the key. Once you play a note, elapsed recording time adds bars to WTS until punch-out. Each other engine keeps its loop length. Two bars of drums repeat four times beneath eight bars of WTS.
 

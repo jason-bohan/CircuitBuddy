@@ -5,7 +5,7 @@ chooses the tracks, as in test_native_blunt.py."""
 import re
 import unittest
 
-from test_chord_engine import run, values
+from test_chord_engine import run, sample, values
 from test_native_blunt import announcement, open_blunt
 
 BEACON = "usbh pkt 0aab7e56"          # 08blunt.mod: track 6 chosen (channel 10 in open_blunt)
@@ -64,6 +64,45 @@ class BuddyPlayHubParts(unittest.TestCase):
                   ["expect hub_part_rec 0", "expect hub_part_buddy_notes 0"])
         out, _, _ = run(script)
         self.assertEqual(out.returncode, 0, out.stdout[-3000:] + out.stderr)
+
+    def clocked_pass(self, pulses):
+        """A one-bar REC pass with an early note, Stop after exactly `pulses` F8s, then two
+        bars of playback: (stdout, MIDI log)."""
+        script = (ready() + REC_TAP + ["usbh midi FA", "wait 20"] + clocks(3) + ["key 7 down"] +
+                  clocks(5) + ["key 7 up"] + clocks(pulses - 8) + STOP +
+                  ["expect hub_part_buddy_notes 1", sample("hub_part_buddy_bars")] +
+                  clocks(192, start=True) + STOP)
+        out, _, midi = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout[-3000:] + out.stderr)
+        return out.stdout, midi
+
+    def test_exactly_one_bar_of_clock_records_a_one_bar_part(self):
+        # Pacdot's check with #1283 (hp_tick): Stop after exactly 96 F8s, the last one tick 95,
+        # must not leave a silent second bar; the part replays once a bar on the same pulse.
+        stdout, midi = self.clocked_pass(96)
+        self.assertEqual(values(stdout, "hub_part_buddy_bars"), [1])
+        times = [int(t) for t in re.findall(r"(\d+) MS: 9A 3C [0-7][0-9A-F]", midi.upper())]
+        self.assertEqual(len(times), 3, midi)          # by hand, then once in each played bar
+        gap = times[2] - times[1]                      # one bar of 20 ms F8s plus beacons, not two
+        self.assertTrue(96 * 20 <= gap < 96 * 20 * 1.5, (gap, midi))
+
+    def test_a_97th_clock_grows_the_part(self):
+        # The control: one clock into the next bar while recording takes a bar more, and the
+        # two-bar part then plays its note once in the two bars played back.
+        stdout, midi = self.clocked_pass(97)
+        self.assertEqual(values(stdout, "hub_part_buddy_bars"), [2])
+        self.assertEqual(len(note_ons(midi)), 2, midi)
+
+    def test_a_part_made_while_playing_takes_the_shared_bar_phase(self):
+        # REC on a running Rhythm makes the part (and the part table) mid-bar: its position
+        # follows the bar the clock is in, so a key 40 pulses in lands on step 7, not step 1.
+        script = (ready() + ["usbh midi FA", "wait 20"] + clocks(40) + REC_TAP +
+                  ["expect hub_part_rec 3"] + clocks(2) + ["key 7 down"] + clocks(4) +
+                  ["key 7 up"] + clocks(20) + STOP + ["expect hub_part_buddy_notes 1", sample("hub_part_buddy_step")])
+        out, _, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout[-3000:] + out.stderr)
+        step = values(out.stdout, "hub_part_buddy_step")[0]
+        self.assertIn(step, (7, 8), out.stdout[-1500:])
 
 
 if __name__ == "__main__":

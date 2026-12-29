@@ -82,6 +82,7 @@ class BuddyPlayHubPartsSave(unittest.TestCase):
         c.pump(200)
         self.assertEqual(c.fm1_value("hub_part_buddy_notes"), 1)
         pitch = c.fm1_value("hub_part_buddy_pitch")
+        bars = c.fm1_value("hub_part_buddy_bars")
 
         c.fm1_tap("SAVE")
         for _ in range(1500):
@@ -103,6 +104,7 @@ class BuddyPlayHubPartsSave(unittest.TestCase):
         restored.pump(3000)
         self.assertEqual(restored.fm1_value("hub_part_buddy_notes"), 1, restored.hub_log_text(30))
         self.assertEqual(restored.fm1_value("hub_part_buddy_pitch"), pitch)
+        self.assertEqual(restored.fm1_value("hub_part_buddy_bars"), bars)   # the cold reopen keeps the length
         self.assertIn(restored.fm1_value("hub_part_rec"), (0, 4))   # not armed: that REC only read the parts
         self.assertFalse(restored.card.writes)
 
