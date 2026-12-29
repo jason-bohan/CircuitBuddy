@@ -33,6 +33,10 @@
      The first Fill cue starts each
      track's Fill as a copy of its Verse. The Fill table is a second leased page.
    - saving to the Rhythm card and loading with the project: hub-parts-file.h
+   - Buddy Play (08blunt.mod's native sample tracks, buddy-play-direct.h) keeps one part too,
+     HP_BUDDY, outside Verse/Fill like Track 2's Bass: FM-1 REC on the Buddy Play page records
+     the FM-1 keys and the Rhythm's pads, always Overdub, and the clock plays it back through
+     Buddy Play's own voices while Buddy Play is open with its tracks chosen (#1280)
    Not yet: chords beyond four notes a step. */
 enum { HP_PARTS = 7, HP_PAGES = 6, HP_NOTES_PAGE = TRACK_BLOCK * 2 / 4, HP_VOICES = 6,
        HP_LEASED = 2, HP_NONE = 0xffff, HP_GATE = 5, HP_VELOCITY = 96, HP_STEP_NOTES = 4,
@@ -69,6 +73,12 @@ struct hp_dir {                       /* the directory page: must fit 256 bytes 
 _Static_assert(sizeof(struct hp_dir) <= TRACK_BLOCK * 2, "the part table fits one pool page");
 _Static_assert(sizeof(struct hp_part) * HP_PARTS <= TRACK_BLOCK * 2, "the other section's parts fit one pool page");
 static uint16_t hp_dir_page = HP_NONE;
+/* Buddy Play's part: slot 8 in the hp_* calls. Its hp_part lives on its own leased page, as
+   Track 2's Bass does; the directory page is full, so the page index is static. */
+enum { HP_BUDDY = 8 };
+static uint16_t hp_buddy_page = HP_NONE;
+static int bp_part_route(void);                        /* buddy-play-direct.h: Buddy Play can sound */
+static void bp_part_note(unsigned pitch,unsigned velocity);   /* a part note through Buddy Play */
 
 static uint16_t hp_lease(void){
     for(unsigned i=0;i<TRACK_POOL;i++)if(!track_used[i]){track_used[i]=HP_LEASED;return (uint16_t)i;}
@@ -117,10 +127,23 @@ static struct hp_part *hp_bass(struct hp_dir *d,int make){
     }
     return (struct hp_part *)track_pcm[d->bass_page];
 }
+static struct hp_part *hp_buddy(int make){
+    if(hp_buddy_page==HP_NONE){
+        if(!make || (hp_buddy_page=hp_lease())==HP_NONE)return 0;
+        struct hp_part *p=(struct hp_part *)track_pcm[hp_buddy_page];
+        struct hp_dir *d=hp_table(0);
+        memset(p,0,sizeof *p);p->bars=1;
+        if(d){p->clocked=d->parts[0].clocked;p->pos=(uint16_t)(d->parts[0].pos%96u);}   /* the shared phase, as Bass takes it */
+        for(unsigned k=0;k<HP_PAGES;k++)p->pages[k]=HP_NONE;
+    }
+    return (struct hp_part *)track_pcm[hp_buddy_page];
+}
 static struct hp_part *hp_active(struct hp_dir *d,unsigned slot){
+    if(slot==HP_BUDDY)return hp_buddy(0);
     return slot==1 && track_two_bass_armed?hp_bass(d,0):&d->parts[slot-1];
 }
-static unsigned hp_modebit(unsigned slot){return 1u<<((slot==1 && track_two_bass_armed)?0:slot);}
+/* Buddy Play records Overdub only: it has no Replace bit. */
+static unsigned hp_modebit(unsigned slot){return slot==HP_BUDDY?0u:1u<<((slot==1 && track_two_bass_armed)?0:slot);}
 static struct hp_note *hp_at(struct hp_part *p,unsigned i){
     return (struct hp_note *)track_pcm[p->pages[i/HP_NOTES_PAGE]] + i%HP_NOTES_PAGE;
 }
@@ -129,12 +152,14 @@ static struct hp_note *hp_at(struct hp_part *p,unsigned i){
    from cb_live_state (as the bridge's WTS take sets it), Tracks 3-8's from cb_record_tracks. */
 static void hp_lamp(unsigned slot,unsigned state,int reported){
     unsigned on=state==HP_IDLE?0:state;
-    if(slot==1)cb_live_state=(uint8_t)on;
+    if(slot==HP_BUDDY)cb_buddy_rec=(uint8_t)on;
+    else if(slot==1)cb_live_state=(uint8_t)on;
     else if(slot>=2 && slot<8){cb_record_tracks[slot-2].state=(uint8_t)on;cb_record_tracks[slot-2].reported=(uint8_t)reported;}
 }
 /* The part's slot 1 (Track 2, the FM-1's own WTS) or 2..7 has an engine that plays notes. */
 static int hp_plays(unsigned slot){
     if(direct.parts_parked)return 0;
+    if(slot==HP_BUDDY)return bp_part_route();
     if(slot==1)return 1;
     if(slot<2 || slot>7)return 0;
     unsigned kind=track_kind[slot-2];
@@ -172,6 +197,7 @@ static int hp_remove(struct hp_part *p,unsigned i){
 static unsigned hp_total(void){
     struct hp_dir *d=hp_table(0);unsigned n=0;
     if(d){for(unsigned p=0;p<HP_PARTS;p++)n+=d->parts[p].count;struct hp_part *b=hp_bass(d,0);if(b)n+=b->count;}
+    struct hp_part *bp=hp_buddy(0);if(bp)n+=bp->count;
     return n;
 }
 /* Forget every part (both sections) and give their pages back: a new project, or a load. */
@@ -187,6 +213,8 @@ static void hp_clear(void){
     }
     struct hp_part *bass=hp_bass(d,0);
     if(bass){if(track_two_bass_armed)hp_off(1,bass,1);for(unsigned k=0;k<HP_PAGES;k++)hp_give(bass->pages[k]);hp_give(d->bass_page);}
+    struct hp_part *buddy=hp_buddy(0);
+    if(buddy){hp_off(HP_BUDDY,buddy,1);for(unsigned k=0;k<HP_PAGES;k++)hp_give(buddy->pages[k]);hp_give(hp_buddy_page);hp_buddy_page=HP_NONE;}
     if(d->other_page!=HP_NONE){
         struct hp_part *o=(struct hp_part *)track_pcm[d->other_page];
         for(unsigned i=0;i<HP_PARTS;i++)for(unsigned k=0;k<HP_PAGES;k++)hp_give(o[i].pages[k]);
@@ -204,6 +232,7 @@ static int hpf_phase(void);
 static int hpf_recall_reading(void);
 static void hpf_clock_gate(void);
 static void hpf_cancel_deferred_recall(void);
+static int hpf_buddy_recall_first(void);
 /* The bar the Note grid edits and the roll shows: the pinned bar, else the bar playing. */
 static unsigned hp_bar(struct hp_dir *d,struct hp_part *p){
     if(!d->pinned)d->view_bar=(uint8_t)(p->pos/96u);
@@ -277,7 +306,8 @@ static void hp_off(unsigned slot,struct hp_part *p,int all){
             for(unsigned i=0;i<HP_VOICES;i++)if(p->voices[i].pitch==pitch)held=1;
             if(held)continue;
         }
-        hub_note(slot,pitch&127u,0,HF_SRC_PART+v);
+        if(slot==HP_BUDDY)bp_part_note(pitch&127u,0);
+        else hub_note(slot,pitch&127u,0,HF_SRC_PART+v);
     }
 }
 /* A local engine change retires its old sequencer gates before changing
@@ -334,6 +364,9 @@ static void hp_rec_state(struct hp_dir *d,unsigned slot,unsigned state){
     if(state!=HP_RECORDING)memset(d->held,0,sizeof d->held);
     d->rec_slot=(uint8_t)slot;d->rec_state=(uint8_t)state;
     hp_lamp(slot,state,1);
+    if(slot==HP_BUDDY)   /* the Buddy Play page has no roll: its status line says where the pass is */
+        direct_status(state==HP_ARMED?"REC armed - press Play":state==HP_INPUT?"REC - first key starts":
+                      state==HP_RECORDING?"Recording Buddy Play":"Buddy Play part kept");
     if(cb_page==CB_ROLL && hub_focus==slot && !(slot==1 && track_two_bass_armed))hp_show(slot,127);
     cb_dirty=1;
 }
@@ -376,7 +409,7 @@ static void hp_pack_park(void){
     struct hp_dir *d=hp_table(0);
     hub_release();
     if(d){
-        for(unsigned s=1;s<8;s++)hp_off(s,hp_active(d,s),1);
+        for(unsigned s=1;s<=HP_BUDDY;s++)hp_off(s,hp_active(d,s),1);
         /* Do not use hp_rec_state here: ending Track 2 REC can commit WTS to the Rhythm. */
         if(d->rec_slot)hp_lamp(d->rec_slot,HP_IDLE,0);
         d->rec_state=HP_IDLE;d->rec_slot=0;d->running=0;d->cue=0;
@@ -453,13 +486,19 @@ static void hp_length(unsigned slot,int delta){
     cb_roll_dirty=1;
 }
 static int hp_rec(unsigned slot,unsigned v);
-static int hp_gesture(unsigned v){return hp_rec(cb_slot_number,v);}
+/* On the Buddy Play page REC records its part; nothing else there takes REC, so a refusal stays here. */
+static int hp_gesture(unsigned v){
+    if(cb_page!=CB_BUDDY_PLAY)return hp_rec(cb_slot_number,v);
+    if(v!=2 && !hp_rec(HP_BUDDY,v))direct_status(direct.bp_ready==2?"REC needs the hub":"Choose Rhythm tracks first");
+    return 1;
+}
 static int hp_hub_connected(void){return direct.connected;}
 /* The same for the slot in front: FM-1 REC (AF 117) or the Rhythm's REC on a synth slot (AF 109,
    1 tap, 3 arm), as web/engine-slots.js record() does over the bridge. */
 static int hp_rec(unsigned slot,unsigned v){
     if(direct.connected && direct.parts_parked){direct_status("Project unknown - parts parked");return 1;}
-    if(!direct.connected || slot<1 || slot>7 || !hp_plays(slot) || (v!=1 && v!=3 && v!=4 && v!=5 && v!=6))return 0;
+    if(!direct.connected || slot<1 || slot>HP_BUDDY || !hp_plays(slot) || (v!=1 && v!=3 && v!=4 && v!=5 && v!=6))return 0;
+    if(slot==HP_BUDDY && (v==4 || v==5)){direct_status("Buddy Play records Overdub");return 1;}
     if(v==4 || v==5){   /* K3 on the roll, or Rhythm REC held + 7/8: Overdub or Replace for this track */
         if(hp_settings_locked(slot))return 1;
         if(v==5)hp_replace|=(uint8_t)hp_modebit(slot);else hp_replace&=(uint8_t)~hp_modebit(slot);
@@ -467,12 +506,15 @@ static int hp_rec(unsigned slot,unsigned v){
         if(cb_page==CB_ROLL && hub_focus==slot && !(slot==1 && track_two_bass_armed))hp_show(slot,127);
         return 1;
     }
-    if(slot>=2 && track_kind[slot-2]==3 && track_capture && track_focus==slot-2){direct_status("Finish sampling first");return 1;}
+    if(slot>=2 && slot<=7 && track_kind[slot-2]==3 && track_capture && track_focus==slot-2){direct_status("Finish sampling first");return 1;}
     if(hpf_busy()){direct_status("Saving parts");return 1;}
     if(hpf_recall_reading()){direct_status("Loading parts - try again");return 1;}
+    if(slot==HP_BUDDY && v!=6 && hpf_buddy_recall_first())return 1;
     if(v!=6)hpf_cancel_deferred_recall();
     struct hp_dir *d=hp_table(1);
-    if(!d || (slot==1 && track_two_bass_armed && !hp_bass(d,v!=6) && v!=6)){direct_status("Track RAM full");return 1;}
+    if(!d || (slot==1 && track_two_bass_armed && !hp_bass(d,v!=6) && v!=6) ||
+       (slot==HP_BUDDY && !hp_buddy(v!=6) && v!=6)){direct_status("Track RAM full");return 1;}
+    if(slot==HP_BUDDY && v==6 && !hp_buddy(0)){direct_status("Nothing to undo");return 1;}
     unsigned state=d->rec_slot==slot?d->rec_state:HP_IDLE;
     if(state!=HP_IDLE)hp_rec_state(d,slot,HP_IDLE);           /* a tap or a hold ends the pass */
     else if(v==6)hp_undo(d,slot);
@@ -759,7 +801,7 @@ static void hp_clock(unsigned status){
     if(direct.parts_parked==PARTS_QUEUED){
         if(status==248){
             struct hp_dir *d=hp_table(0);
-            if(d)for(unsigned s=1;s<8;s++)hp_off(s,hp_active(d,s),0);
+            if(d)for(unsigned s=1;s<=HP_BUDDY;s++)hp_off(s,hp_active(d,s),0);
         }else if(status==250 || status==251 || status==252){
             /* A transport boundary ends the old performance, not the ambiguity.
                In particular Stop must not commit the old Track 2 record pass. */
@@ -777,13 +819,14 @@ static void hp_clock(unsigned status){
         hp_finish_held(d);d->cue=0;d->pulse=0;d->running=1;
         for(unsigned s=0;s<HP_PARTS;s++){d->parts[s].pos=0;d->parts[s].clocked=0;}
         struct hp_part *b=hp_bass(d,0);if(b){b->pos=0;b->clocked=0;}
+        b=hp_buddy(0);if(b){b->pos=0;b->clocked=0;}
     }
     if(status==251)d->running=1;
     if((status==250 || status==251) && d->rec_state==HP_ARMED && d->rec_slot>=1)hp_rec_state(d,d->rec_slot,HP_RECORDING);
     if(status==252){
         if(d->cue)hp_cancel_band(d);
         d->running=0;d->cue=0;              /* a cue never survives Stop */
-        for(unsigned s=1;s<8;s++)hp_off(s,hp_active(d,s),1);
+        for(unsigned s=1;s<=HP_BUDDY;s++)hp_off(s,hp_active(d,s),1);
         if(d->rec_state==HP_RECORDING)hp_rec_state(d,d->rec_slot,HP_IDLE);   /* Stop ends the pass, as the bridge does */
         if(cb_page==CB_ROLL && hp_roll_slot())hp_show(hub_focus,127);
         if(hp_undo_at){const unsigned u=hp_undo_at;hp_undo_at=0;hp_undo_now(d,u);}   /* stopped: a queued undo lands */
@@ -805,7 +848,7 @@ static void hp_clock(unsigned status){
        WTS/Bass switch mid-song does not restart its bar. */
     struct hp_part *hidden=track_two_bass_armed?&d->parts[0]:hp_bass(d,0);
     if(hidden)hp_tick(hidden,0);
-    for(unsigned s=1;s<8;s++){
+    for(unsigned s=1;s<=HP_BUDDY;s++){
         struct hp_part *p=hp_active(d,s);
         if(!p)continue;
         hp_tick(p,d->rec_state==HP_RECORDING && d->rec_slot==s && d->rec_notes && !(hp_fixed&hp_modebit(s)));
@@ -822,7 +865,16 @@ static void hp_clock(unsigned status){
             if(n.step*6u!=t)continue;
             /* Resample is one-shot: the next hit retriggers the PCM, regardless of
                previous note gate lengths. Never exhaust the synth voice slots. */
-            if(s>=2 && track_kind[s-2]==3){
+            if(s==HP_BUDDY){   /* Buddy Play's own voices take the note; a gate releases its key */
+                for(unsigned v=0;v<HP_VOICES;v++)if(!p->voices[v].pitch){
+                    p->voices[v]=(struct hp_voice){(uint8_t)(n.pitch|HP_LOCAL_GATE),n.gate?n.gate:1};
+                    bp_part_note(n.pitch,n.velocity);
+                    if(!++d->plays_lo)d->plays_hi++;
+                    break;
+                }
+                continue;
+            }
+            if(s>=2 && s<=7 && track_kind[s-2]==3){
                 if(track_clips[s-2].frames && !(track_capture && track_focus==s-2)){
                     hub_note_scan(s,n.pitch,n.velocity,0,HF_SRC_PART);
                     if(!++d->plays_lo)d->plays_hi++;
@@ -853,6 +905,11 @@ static int hp_probe(const char *what){
     if(hp_is(what,"replace"))return hub_focus>=1 && hub_focus<8?!!(hp_replace&hp_modebit(hub_focus)):-1;
     if(hp_is(what,"bass_notes")){struct hp_part *b=d?hp_bass(d,0):0;return b?b->count:0;}
     if(hp_is(what,"wts_notes"))return d?d->parts[0].count:0;
+    if(hp_is(what,"buddy_notes")){struct hp_part *b=hp_buddy(0);return b?b->count:0;}
+    if(hp_is(what,"buddy_bars")){struct hp_part *b=hp_buddy(0);return b?b->bars:0;}
+    if(hp_is(what,"buddy_pitch")){struct hp_part *b=hp_buddy(0);return b && b->count?hp_at(b,0)->pitch:-1;}
+    if(hp_is(what,"buddy_step")){struct hp_part *b=hp_buddy(0);return b && b->count?hp_at(b,0)->step:-1;}
+    if(hp_is(what,"buddy_gate")){struct hp_part *b=hp_buddy(0);return b && b->count?hp_at(b,0)->gate:-1;}
     if(!d)return hp_is(what,"plays") || hp_is(what,"rec")?0:-1;
     if(hp_is(what,"plays"))return d->plays_lo+256*d->plays_hi;
     if(hp_is(what,"rec"))return d->rec_state;

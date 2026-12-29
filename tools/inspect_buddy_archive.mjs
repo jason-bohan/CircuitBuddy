@@ -70,6 +70,7 @@ function inspectStandalone(saved,bytes){
   if(saved.fill)for(const part of saved.fill)lines.push("Fill Track "+part.track+": "+partSummary(part));
   else lines.push("Fill: not stored");
   lines.push(saved.bass?"Track 2 Bass part: "+partSummary(saved.bass):"Track 2 Bass part: not stored");
+  if(saved.buddy)lines.push("Buddy Play part: "+partSummary(saved.buddy));
   lines.push(saved.layout?`Kit layout: pads ${saved.layout.pads.join(", ")}, shape ${saved.layout.shape}`:"Kit layout: not stored");
   for(const ref of saved.refs??[])if(ref)
     lines.push(`Track ${ref.track}: saved take reference · slot ${ref.slot}, ${ref.size} bytes, CRC32 ${ref.crc32.toString(16).padStart(8,"0")}`);
@@ -144,6 +145,7 @@ function compareStandalone(first,second){
       edits.push(section[0].toUpperCase()+section.slice(1)+" Track "+track+": part changed.");
   }
   if(!same(first.bass,second.bass))edits.push("Track 2 Bass part changed.");
+  if(!same(first.buddy??null,second.buddy??null))edits.push("Buddy Play part changed.");
   for(let i=0;i<6;i++)if(!same(first.refs?.[i],second.refs?.[i]))edits.push("Track "+(i+3)+": take reference changed.");
   return {status:edits.length?3:0,report:[edits.length?"Different decoded contents.":"Same decoded contents.",
     `Generation: ${first.generation} → ${second.generation} (not project content).`,...edits,limits].join("\n")};

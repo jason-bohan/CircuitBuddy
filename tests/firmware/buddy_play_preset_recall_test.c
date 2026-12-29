@@ -62,6 +62,9 @@ static void plat_midi_send(uint32_t packet,unsigned port){
 static void direct_status(const char *msg){(void)msg;}
 static void direct_begin(unsigned job){direct.job=job;}
 static void cb_enter(unsigned page){cb_page=page;}
+/* The hub's Buddy Play part (hub-parts.h): REC is never armed here, so keys record nothing. */
+enum { HF_SRC_PANEL=0, HF_SRC_PAD=27, HP_BUDDY=8 };
+static void hp_key(unsigned slot,unsigned pitch,unsigned velocity,unsigned source){(void)slot;(void)pitch;(void)velocity;(void)source;}
 #include "../../firmware/buddy-play-direct.h"
 
 

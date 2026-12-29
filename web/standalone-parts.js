@@ -27,7 +27,8 @@ export function decodeStandaloneParts(wav){
   const raw=n=>Array.from({length:n},byte);
   const version=byte(),flags=byte(),generation=u16();
   if(version!==1 && version!==2)fail("unsupported parts version.");
-  if(flags&~63 || (version===1 && (flags&(4|16|32))) || ((flags&32) && !(flags&8)))fail("unsupported flags.");
+  // Bit 6 (#1280): the Buddy Play part, after the Bass record when there is one.
+  if(flags&~127 || (version===1 && (flags&(4|16|32|64))) || ((flags&32) && !(flags&8)))fail("unsupported flags.");
   if(generation<1 || generation>9999)fail("invalid generation.");
   const readPart=(track,section)=>{
     const bars=byte(),count=u16();
@@ -36,8 +37,9 @@ export function decodeStandaloneParts(wav){
     const notes=[];
     for(let i=0;i<count;i++){
       const step=byte(),pitch=byte(),velocity=byte(),gate=byte(),scan=(flags&4)?byte():0;
-      if(step>=bars*16 || pitch<29 || pitch>103 || velocity<1 || velocity>127 || scan>128 ||
-         (section==="Bass" && scan))fail("invalid note or Scan lock.");
+      // Buddy Play's keyboard reaches two octaves below the synth table's lowest pitch.
+      if(step>=bars*16 || pitch<(section==="Buddy Play"?5:29) || pitch>103 || velocity<1 || velocity>127 || scan>128 ||
+         ((section==="Bass" || section==="Buddy Play") && scan))fail("invalid note or Scan lock.");
       notes.push({step,pitch,velocity,gate,scan});
     }
     return {track,bars,notes};
@@ -46,6 +48,7 @@ export function decodeStandaloneParts(wav){
   for(let track=version===1?3:2;track<=8;track++)verse.push(readPart(track,"Verse"));
   for(let track=version===1?3:2;track<=8;track++)fill.push(readPart(track,"Fill"));
   const bass=(flags&16)?readPart(2,"Bass"):null;
+  const buddy=(flags&64)?readPart(null,"Buddy Play"):null;
   let layout=null,rack=null,refs=null;
   if(flags&2){
     const pads=raw(8),shape=byte();
@@ -82,5 +85,5 @@ export function decodeStandaloneParts(wav){
     });
   }
   if(at!==end)fail("unexpected trailing parts data.");
-  return {format:"cbpt",version,flags,generation,verse,fill:(flags&1)?fill:null,bass,layout,rack,refs};
+  return {format:"cbpt",version,flags,generation,verse,fill:(flags&1)?fill:null,bass,buddy,layout,rack,refs};
 }
