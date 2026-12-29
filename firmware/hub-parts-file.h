@@ -1157,7 +1157,7 @@ static void hpf_poll(void){
        This is only the deferred live recall path, not a confirmed SAVE. */
     if(!f->load_pending && (f->phase<HPF_LOAD_SETTINGS || f->phase>HPF_READING))hpf_buddy_recall=0;
     if(!f->load_pending || sb_guide_active() || direct.job!=DR_IDLE || direct.quiet || direct.kit_pending || direct.wanted || !direct.known_project ||
-       (!so_open_wants_recall() && !hpf_buddy_recall && (hub_focus<1 || hub_focus>7) &&
+       (!so_open_wants_recall() && (hub_focus<1 || hub_focus>7) && !hpf_buddy_recall &&
         !(hub_layout_in_front() && (cb_page==CB_KIT || direct.have_map))))return;
     if(lib_playing()){
         if(!f->defer_notice){f->defer_notice=1;direct_status("Stop the Rhythm to load parts");}
