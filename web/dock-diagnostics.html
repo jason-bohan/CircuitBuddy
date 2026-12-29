@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CircuitBuddy · Dock diagnostics</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#091015;color:#e5f4f7}
+body{max-width:960px;margin:auto;padding:20px}
+h1{color:#86d5fb}p{line-height:1.5;color:#b7c9d2}button,a{font:inherit;border:1px solid #405563;border-radius:6px;padding:9px 12px;background:#14212a;color:#e5f4f7}
+button:disabled{opacity:.5}nav{display:flex;gap:8px;flex-wrap:wrap}pre{white-space:pre-wrap;overflow:auto;max-height:60vh;border:1px solid #405563;padding:12px;background:#000;font-size:13px}
+#status{color:#86e3c1}#loss{color:#efc684}a{display:inline-block;margin-bottom:12px}
+</style>
+</head>
+<body>
+<a href="./second-screen.html">Second screen</a>
+<h1>Dock diagnostics</h1>
+<p>Leave the Rhythm connected to the FM-1 USB host. Enable Wireless Display on the FM-1, then choose its Bluetooth MIDI device. Capture is local, read-only, and opt-in. Do not use two Bluetooth display connections simultaneously.</p>
+<nav>
+<button id="connect">Connect FM-1 over Bluetooth</button>
+<button id="start" disabled>Start trace</button>
+<button id="stop" disabled>Stop trace</button>
+<button id="disconnect" disabled>Disconnect</button>
+<button id="download" disabled>Download trace JSON</button>
+</nav>
+<p id="status" role="status">Not connected</p>
+<p id="loss">No trace</p>
+<pre id="events" aria-label="Recent dock trace events"></pre>
+<script type="module" src="./dock-diagnostics-page.js"></script>
+</body>
+</html>

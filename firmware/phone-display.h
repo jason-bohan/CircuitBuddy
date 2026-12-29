@@ -6,6 +6,7 @@ static uint32_t phone_heard, phone_notice_until, phone_header_since;
 static unsigned phone_listening, phone_header, phone_full;
 static unsigned phone_logical, usb_logical, usb_header;
 static uint32_t usb_heard;
+static void dock_diag_snapshot(void);
 static int phone_request(uint32_t packet,unsigned port){
     if(port!=TO_USB && port!=TO_BLE_HOST)return 0;
     unsigned *header=port==TO_USB?&usb_header:&phone_header;
@@ -22,7 +23,12 @@ static int phone_request(uint32_t packet,unsigned port){
         if(bytes!=0xf70253u)return 0;
         phone_subscribe_usb();return 1;
     }
-    if(bytes==0xf70253u){
+    if(bytes==0xf70353u){
+        /* Explicit BLE diagnostic subscription; no USB-host commands. */
+        dock_diag_start();phone_logical=1;
+    }else if(bytes==0xf70453u){
+        dock_diag_stop();return 1;
+    }else if(bytes==0xf70253u){
         phone_logical=1;
     }else if(bytes==0xf70053u || bytes==0xf70153u){
         phone_full|=!phone_listening || bytes==0xf70153u;
@@ -99,6 +105,7 @@ static void phone_roll_row(int y){
 static const char *cb_notice;
 static void phone_toggle(void){
     phone_enabled=!phone_enabled;
+    if(!phone_enabled)dock_diag_stop();
     plat_ble_enable(phone_enabled);
     cb_notice=phone_enabled?"Phone display on":"Phone display off";
     phone_connected=0;
@@ -219,7 +226,7 @@ static void phone_playhead_step(void){
    Each message is F0 7D 46 53 cmd payload F7 and fits one 58-byte fragment. Nothing is
    queued: every message is the current value, resent until the BLE queue takes it. */
 enum { PL_HELLO=0x10, PL_PAGE, PL_TITLE, PL_KNOBS, PL_TRANSPORT, PL_STATUS, PL_ENGINE,
-       PL_MARKERS=0x20, PL_PEAKS, PL_CURSOR, PL_DESTINATION, PL_VIEW, PL_PHRASE=0x30, PL_RACK, PL_KIT, PL_PADPEAKS, PL_PADNAME, PL_BUDDY };
+       PL_MARKERS=0x20, PL_PEAKS, PL_CURSOR, PL_DESTINATION, PL_VIEW, PL_PHRASE=0x30, PL_RACK, PL_KIT, PL_PADPEAKS, PL_PADNAME, PL_BUDDY, PL_DIAG };
 enum { PL_K_LOOP_IN=1, PL_K_LOOP_OUT, PL_K_CUTOFF, PL_K_RESONANCE, PL_K_START, PL_K_LENGTH, PL_K_IN, PL_K_OUT, PL_K_SCAN };
 static struct logical_view {
     unsigned hello, drum_revision, view_revision, bank;
@@ -512,6 +519,19 @@ static void phone_logical_step(struct logical_view *pl,unsigned port){
     if(!(controls && pl_bulk(pl,port,track,bank,page)) && sent)pl->bulk_turn=1;
 }
 
+/* The ordinary display gets first use of each frame. Leave room for
+   its next control burst; the trace must not make it wait. */
+static void phone_diagnostic_step(void){
+    if(!dock_diag.enabled)return;
+    uint32_t now=plat_ms();
+    if(now-dock_diag.heard>DD_TTL){dock_diag_stop();return;}
+    dock_diag_snapshot();
+    if(now-dock_diag.last_send<(dock_diag.count?100u:1000u) ||
+       plat_midi_out_room(TO_BLE_HOST)<32u)return;
+    uint8_t p[47];
+    unsigned n=dock_diag_payload(p,DD_BATCH);
+    if(pl_send(TO_BLE_HOST,PL_DIAG,p,n))dock_diag_sent(p[6],now);
+}
 static void phone_step(void){
     static unsigned previous_revision;
     if(usb_logical){
@@ -523,10 +543,10 @@ static void phone_step(void){
         // A reconnect hello spans two MIDI packets. Keep the fresh first
         // fragment across the render tick even if the old session expired.
         if(!linked || plat_ms()-phone_header_since>250u)phone_header=0;
-        phone_listening=phone_connected=0;phone_logical=ble_view.hello=0;return;
+        phone_listening=phone_connected=0;phone_logical=ble_view.hello=0;dock_diag_stop();return;
     }
     if(!phone_listening)return;
-    if(phone_logical){phone_connected=1;phone_logical_step(&ble_view,TO_BLE_HOST);return;}
+    if(phone_logical){phone_connected=1;phone_logical_step(&ble_view,TO_BLE_HOST);phone_diagnostic_step();return;}
     if(!phone_connected || (phone_row==240 && phone_full)){
         phone_connected=1;phone_full=0;phone_row=phone_col=0;
         memset(phone_known,0,sizeof phone_known);
