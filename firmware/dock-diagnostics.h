@@ -6,7 +6,9 @@
  * acknowledgement from the Rhythm. The newest events win when full. */
 enum { DD_RX=1, DD_TX, DD_LINK, DD_PROJECT, DD_BUDDY, DD_FILE, DD_BEGIN,
        DD_END, DD_FAIL, DD_FILE_TX, DD_FILE_RX };
-enum { DD_CAP=32, DD_BATCH=4, DD_TTL=4500 };
+/* Three Blunt lane changes 30 ms apart can queue over 40 events during
+ * preset lookup. Absorb that burst without increasing BLE send frequency. */
+enum { DD_CAP=64, DD_BATCH=4, DD_TTL=4500 };
 struct dock_diag_event { uint32_t ms; uint8_t kind,a,b,c; };
 static struct {
     struct dock_diag_event ring[DD_CAP];
