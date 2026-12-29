@@ -151,6 +151,19 @@ The knob values start at the simulator's defaults at power-on and are sent again
 
 The Rhythm's file service allows rewriting an occupied slot: [the bench check on #662](https://github.com/jason-bohan/CircuitBuddy/issues/662) wrote, rewrote and lengthened one file in an empty pack (`web/rhythm-file-replace.html`, tests in `tests/rhythm/file-replace-check.mjs`). The emulated 7474 Rhythm doesn't answer the file service (`tools/emulation_dashboard/rhythm_file_replace_probe.py`). The FM-1 side is tested on the host in `tests/firmware/test_buddy_play_knob_file.py`; bench row 1.32 in [BENCH_SESSION.md](BENCH_SESSION.md) checks it on hardware.
 
+### Record a Buddy Play part on the hub
+
+On the powered hub (no laptop), FM-1 **REC** on the Buddy Play page records what you play into a part the FM-1 keeps, and the Rhythm's clock plays it back through Buddy Play (#1280). It works the way REC does on the synth tracks (Tracks 2–8):
+
+- Choose tracks in `08blunt.mod` and wait for **Play FM-1 keys**. Tap **REC**: it arms ("REC armed - press Play"), and recording starts when the Rhythm starts. **REC** + **PLAY** waits for your first key, which starts the Rhythm. The FM-1 keys and the Rhythm's pads both record, on the nearest sixteenth, with the velocity and the length you held them. Tap **REC** again, or Stop, to end the pass.
+- Buddy Play parts are always Overdub: each pass adds to the part. Hold **REC** to undo the last pass (at the next bar line while playing, at once when stopped). A part grows a bar at a time up to 16 bars, as the synth parts do.
+- The part plays on the Rhythm's clock while the FM-1 shows the Buddy Play page with tracks chosen in `08blunt.mod`. It uses the same voices as your keys, so the preset, the envelope knobs, mono or poly and Stereo Pairs all apply, and you can play along on top. On another FM-1 page, or after Buddy Grid comes back, the part keeps its place silently and plays again once Buddy Play is open.
+- **SAVE** on the Buddy Play page with a recorded part saves the parts and the knobs together, as Songs SAVE does ("Buddy parts + knobs saved"). With no part it saves the knobs alone, as before. The part goes in the project's `CB Parts` file with the synth parts (flag bit 6 in `firmware/hub-parts-file.h`), so Songs Open and the normal parts recall bring it back.
+- `08blunt.mod` never brings a Tracks 2–8 slot forward, which is what starts reading a project's saved parts on the hub. So the first **REC** after a project loads reads them instead of arming ("Loading saved parts - REC again"); tap **REC** again once the read is done. That keeps a new recording from cancelling the read and a later SAVE from dropping the saved synth parts. Stop the Rhythm first: the read waits for Stop.
+- Limits: the part keeps the pitch you played. If you change the FM-1 octave so far that a part note falls off Buddy Play's keyboard, it plays an octave inside it. A step holds up to four notes and a part up to six notes sounding at once. There's no roll or Note grid for this part yet.
+
+The host tests are `tests/firmware/test_buddy_play_hub_parts.py` (record, play back, undo) and `tests/linked/test_buddy_play_hub_parts_save.py` (record on the test hub, SAVE, read it back from the card). Bench row 1.58 in [BENCH_SESSION.md](BENCH_SESSION.md) checks it on hardware.
+
 ## Compare the hardware with the simulator
 
 `tools/buddy_compare.py` makes "as big as the simulator" something you can measure (#640). It records the same held chord, C-E-G-B around middle C for 8 seconds and then released, from both sides and reports how far apart they are. Run it on the laptop that has Play installed. Rendering needs Playwright (`pip install playwright`, then `python -m playwright install chromium`), and recording needs `pip install sounddevice`.

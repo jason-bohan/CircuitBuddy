@@ -923,6 +923,7 @@ static void cb_roll_jump_cr(void){
     cb_say("CR grid -> note");
 }
 static int hp_gesture(unsigned v);   /* hub-parts.h: REC on Tracks 2-8 without the bridge */
+static uint8_t cb_buddy_rec;         /* hub-parts.h: the Buddy Play part's record state (0, 1 armed, 2 waiting for a key, 3 recording) */
 static void hp_key(unsigned slot,unsigned pitch,unsigned velocity,unsigned source);
 static int hub_layout_gesture(unsigned v);   /* hub-layout.h: the kit's record modes without the bridge */
 static int hub_transport_start(void);  /* deferred kit start, never a toggle */
@@ -1114,6 +1115,8 @@ static void cb_led_realtime(unsigned status){
 static enum cb_panel_record cb_record_lamp(void){
     if(cb_track_two_bass_panel() && !hp_hub_connected())return CB_REC_OFF;
     if(cb_record)return CB_REC_ACTIVE;
+    if(cb_page==CB_BUDDY_PLAY)
+        return cb_buddy_rec==3 && cb_led_transport?CB_REC_ACTIVE:cb_buddy_rec?CB_REC_ARMED:CB_REC_OFF;
     if(cb_slot_number>=2 && cb_slot_number<8 && cb_record_tracks[cb_slot_number-2].reported){
         unsigned state=cb_record_tracks[cb_slot_number-2].state;
         return state==3?CB_REC_ACTIVE:state?CB_REC_ARMED:CB_REC_OFF;
@@ -1378,9 +1381,12 @@ static void cb_input(void){
         unsigned page=cb_knob_page<BP_PAGES?cb_knob_page:0;
         if(sel){page=cb_knob_page=(unsigned)cb_bound((int)page+sel,BP_PAGES-1);bp_focus=bp_page_knobs[page][0];cb_dirty=1;}
         for(unsigned i=0;i<4;i++)if(turn[i]){bp_knob_turn(bp_page_knobs[page][i],turn[i]);cb_dirty=1;}
-        /* SAVE keeps this project's knobs on the Rhythm card (firmware/buddy-play-knob-file.h). */
+        /* SAVE keeps this project's knobs on the Rhythm card (firmware/buddy-play-knob-file.h);
+           with a recorded Buddy Play part, the parts too, as one Buddy SAVE (hub-parts-file.h). */
         if(push&(1u<<B_SAVE)){
+            struct hp_part *part=hp_buddy(0);
             if(bp_sounding() || bp_tails())direct_status("Release keys to save");
+            else if(part && part->count)hpf_join_save(direct.pack,direct.project);
             else bp_store_save();
             cb_dirty=1;
         }
@@ -1442,14 +1448,14 @@ static void cb_input(void){
     unsigned assigned_sample=cb_assigned_resample();
     unsigned scope=mixer_open==CB_OVERLAY_MIXER || cb_page==CB_ORGAN || cb_page==CB_BASS ||
         cb_page==CB_SYNTH || cb_page==CB_ROLL || cb_page==CB_KIT || cb_page==CB_DRUM ||
-        cb_page==CB_CHORD || cb_page==CB_FM || cb_page==CB_FORMANT || assigned_sample;
+        cb_page==CB_CHORD || cb_page==CB_FM || cb_page==CB_FORMANT || cb_page==CB_BUDDY_PLAY || assigned_sample;
     if(cb_page==CB_DRUM && !mixer_open && (buttons&pair)==play && (k1 || k2))
         transport_used=1; /* PLAY is the trim editor's fine-adjust modifier. */
     if(scope && rec && (buttons&pair)==pair && !transport_used){cb_gesture(3);transport_used=1;}
     /* Hold REC alone 0.6 s on a synth track (WTS 2 or an assigned lane): undo its last take (gesture 6, docs/FM1_PANEL_CONTROLS.md). */
     static uint32_t rec_since;
     unsigned lane=cb_page==CB_BASS || cb_page==CB_ORGAN || cb_page==CB_CHORD || cb_page==CB_FM ||
-        cb_page==CB_FORMANT || assigned_sample ||
+        cb_page==CB_FORMANT || cb_page==CB_BUDDY_PLAY || assigned_sample ||
         (mixer_open==CB_OVERLAY_MIXER && cb_slot_number>=2 && cb_slot_kind!=1) ||
         (cb_page==CB_ROLL && cb_slot_number>=1 && cb_slot_kind!=1) || (cb_page==CB_SYNTH && cb_slot_number>=1 && cb_slot_kind==2);
     if(lane && rec && buttons==rec && !transport_used){

@@ -16,6 +16,10 @@
  *   Optional flag bit 4 adds a separate Track 2 Bass record after the 14
  *   Verse/Fill records, before layout/rack. Older v2 readers reject the
  *   unknown flag instead of mistaking the Bass take for WTS.
+ *   Optional flag bit 6 adds the Buddy Play part (hub-parts.h HP_BUDDY, #1280) as one more
+ *   record after the Bass record when there is one, else after the 14: the same bars, count
+ *   and notes, whose pitches are Buddy Play's (5..103, never a Scan lock). Older readers
+ *   reject the unknown flag.
  *   With flags bit 1, Buddy Grid's saved kit layout follows: 8 pad positions and the shape
  *   (hub-layout.h). SAVE on the Finger Drums page writes the file too, to keep the layout.
  *   With flags bit 3, the rack follows (after the layout when bit 1 is set too): 8 entries of
@@ -67,8 +71,9 @@
 #define HPF_SCAN 4u
 #define HPF_BASS 16u
 #define HPF_TAKES 32u
+#define HPF_BUDDY 64u
 #define HPF_REFS (6u*TAKE_REF_BYTES)
-#define HPF_FLAGS 0x3fu          /* bit 0 Fill, bit 1 kit layout, bit 2 Scan, bit 3 rack, bit 4 Bass, bit 5 takes */
+#define HPF_FLAGS 0x7fu          /* bit 0 Fill, bit 1 kit layout, bit 2 Scan, bit 3 rack, bit 4 Bass, bit 5 takes, bit 6 Buddy Play */
 enum { HPF_IDLE, HPF_LOAD_SETTINGS, HPF_LOAD_LIST, HPF_READING, HPF_SAVE_SETTINGS, HPF_SAVE_LIST,
        HPF_VERIFY, HPF_PAIR_CHECK, HPF_REF_SCAN, HPF_TAKE_CHECK, HPF_WRITE_SETTINGS, HPF_ALLOC_LIST, HPF_ROTATE_LIST, HPF_BEGIN, HPF_HEADER, HPF_STREAM, HPF_BLOCK_ACK, HPF_CRC, HPF_NAME,
        HPF_CONFIRM_SETTINGS, HPF_CONFIRM_LIST, HPF_CONFIRM_READ, HPF_FINAL_SETTINGS };
@@ -274,8 +279,15 @@ static int hpf_same_project(struct hpf_state *f){
 static void hpf_digits(uint8_t *o,uint32_t v){cb_encode_u32_nibbles(o,v);}
 static int hpf_newer(unsigned a,unsigned b){unsigned d=(a+9999u-b)%9999u;return d && d<5000u;}
 
-/* r 0..6 Verse Tracks 2-8, 7..13 Fill, 14 optional Track 2 Bass. */
+/* r 0..6 Verse Tracks 2-8, 7..13 Fill, 14 optional Track 2 Bass, 15 optional Buddy Play. */
+#define HPF_BUDDY_REC (HPF_RECORDS+1u)
+static uint8_t hpf_buddy_recall;   /* REC on the Buddy Play page asked for this project's parts to be read */
+/* Records in a file with these flags, and the r of the i-th one (Buddy Play's follows the Bass
+   record, or the 14 when there is none). */
+static unsigned hpf_records(unsigned flags){return HPF_RECORDS+!!(flags&HPF_BASS)+!!(flags&HPF_BUDDY);}
+static unsigned hpf_rec_id(unsigned flags,unsigned i){return i<HPF_RECORDS || (flags&HPF_BASS)?i:i+1u;}
 static struct hp_part *hpf_part(struct hp_dir *d,unsigned r){
+    if(r==HPF_BUDDY_REC)return hp_buddy(0);
     if(r==HPF_RECORDS)return hp_bass(d,0);
     unsigned fill=r>=HP_PARTS,i=r%HP_PARTS;
     if(fill==d->live)return &d->parts[i];
@@ -432,8 +444,21 @@ static void hpf_cancel_deferred_recall(void){
     f->load_pending=0;f->phase=HPF_IDLE;hpf_release();
     direct_status("Parts recall cancelled - keeping edit");
 }
+/* FM-1 REC on the Buddy Play page before this project's parts were read (08blunt.mod never
+   brings a Tracks 2-8 slot to the front, which is what starts the read): recording now would
+   cancel the read and a later SAVE would drop the saved synth parts. Read them first; 1 when
+   REC must wait for that. */
+static int hpf_buddy_recall_first(void){
+    struct hpf_state *f=hpf(0);
+    if(!f || !direct.known_project || (!f->load_pending && (f->phase<HPF_LOAD_SETTINGS || f->phase>HPF_READING)))return 0;
+    if(f->phase>=HPF_SAVE_SETTINGS)return 0;
+    hpf_buddy_recall=1;
+    direct_status(lib_playing()?"Stop the Rhythm to load parts":"Loading saved parts - REC again");
+    return 1;
+}
 /* The Rhythm loaded a project: the parts in RAM were the old project's. */
 static void hpf_project(void){
+    hpf_buddy_recall=0;
     if(prg_owner()==PRG_PARTS){
         if(prg_job() || (direct.job>=DR_PART_SETTINGS && direct.job<=DR_PART_WRITE))direct_end();
         direct.quiet=plat_ms()+250;
@@ -469,10 +494,10 @@ static void hpf_parse_byte(struct hpf_state *f,unsigned pos,uint8_t b){
     unsigned p=pos-44;
     if(p<4){if(b!=(uint8_t)"CBP1"[p])f->rd_bad=1;return;}
     if(p==4){if(b!=1 && b!=2)f->rd_bad=1;f->rd_parts=(uint8_t)(b==1?HP_PARTS-1:HP_PARTS);return;}
-    if(p==5){f->rd_flags=b;if(b&~HPF_FLAGS || ((b&(HPF_SCAN|HPF_BASS|HPF_TAKES)) && f->rd_parts!=HP_PARTS))f->rd_bad=1;return;}   /* bit 1: kit layout, bit 3: rack */
+    if(p==5){f->rd_flags=b;if(b&~HPF_FLAGS || ((b&(HPF_SCAN|HPF_BASS|HPF_TAKES|HPF_BUDDY)) && f->rd_parts!=HP_PARTS))f->rd_bad=1;return;}   /* bit 1: kit layout, bit 3: rack */
     if(p==6){f->readgen=b;return;}
     if(p==7){f->readgen|=(uint16_t)(b<<8);return;}
-    unsigned records=2u*f->rd_parts+!!(f->rd_flags&HPF_BASS);
+    unsigned records=2u*f->rd_parts+!!(f->rd_flags&HPF_BASS)+!!(f->rd_flags&HPF_BUDDY);
     if(f->rd_rec>=records && (f->rd_flags&2u) && f->rd_hdr<9){f->rd_layout[f->rd_hdr++]=b;return;}
     if(f->rd_rec>=records && (f->rd_flags&8u) && f->rd_rk<HPF_RACK){f->rd_rack[f->rd_rk++]=b;return;}
     if(f->rd_rec>=records && (f->rd_flags&HPF_TAKES) && f->rd_ref_n<HPF_REFS){f->rd_refs[f->rd_ref_n++]=b;return;}
@@ -481,7 +506,7 @@ static void hpf_parse_byte(struct hpf_state *f,unsigned pos,uint8_t b){
     struct hp_dir *d=verify?0:hp_table(1);
     if(!verify && !d){f->rd_bad=1;return;}
     /* The record as this build numbers it: v1 omits Track 2 in both sections. */
-    unsigned r=f->rd_parts==HP_PARTS?f->rd_rec:f->rd_rec/f->rd_parts*HP_PARTS+f->rd_rec%f->rd_parts+1u;
+    unsigned r=f->rd_parts==HP_PARTS?hpf_rec_id(f->rd_flags,f->rd_rec):f->rd_rec/f->rd_parts*HP_PARTS+f->rd_rec%f->rd_parts+1u;
     if(!verify && r>=HP_PARTS && r<HPF_RECORDS && (f->rd_flags&1u) && d->other_page==HP_NONE){
         /* the Fill exists: an empty table, filled by the records that follow */
         uint16_t page=hp_lease();
@@ -491,8 +516,8 @@ static void hpf_parse_byte(struct hpf_state *f,unsigned pos,uint8_t b){
         memset(o,0,sizeof(struct hp_part)*HP_PARTS);
         for(unsigned i=0;i<HP_PARTS;i++){for(unsigned k=0;k<HP_PAGES;k++)o[i].pages[k]=HP_NONE;o[i].bars=1;}
     }
-    struct hp_part *part=verify?0:r==HPF_RECORDS?hp_bass(d,1):r<HP_PARTS?&d->parts[r]:(f->rd_flags&1u) && d->other_page!=HP_NONE?(struct hp_part *)track_pcm[d->other_page]+(r-HP_PARTS):0;
-    if(!verify && r==HPF_RECORDS && !part){f->rd_bad=1;return;}
+    struct hp_part *part=verify?0:r==HPF_BUDDY_REC?hp_buddy(1):r==HPF_RECORDS?hp_bass(d,1):r<HP_PARTS?&d->parts[r]:(f->rd_flags&1u) && d->other_page!=HP_NONE?(struct hp_part *)track_pcm[d->other_page]+(r-HP_PARTS):0;
+    if(!verify && r>=HPF_RECORDS && !part){f->rd_bad=1;return;}
     if(f->rd_hdr<3){
         if(f->rd_hdr==0){
             if(b<1 || b>HP_MAX_BARS){f->rd_bad=1;return;}
@@ -513,7 +538,8 @@ static void hpf_parse_byte(struct hpf_state *f,unsigned pos,uint8_t b){
     f->rd_nb=0;
     struct hp_note n={f->rd_note[0],f->rd_note[1],f->rd_note[2],f->rd_note[3]};
     unsigned scan=(f->rd_flags&HPF_SCAN)?f->rd_note[4]:0;
-    if(n.step>=f->rd_bars*16u || n.pitch<29 || n.pitch>103 || !n.velocity || scan>128 || (r==HPF_RECORDS && scan) ||
+    const unsigned low=r==HPF_BUDDY_REC?5u:29u;   /* Buddy Play's keyboard reaches two octaves lower */
+    if(n.step>=f->rd_bars*16u || n.pitch<low || n.pitch>103 || !n.velocity || scan>128 || (r>=HPF_RECORDS && scan) ||
        (part && (!hp_add(part,n) || !hp_scan_put(part,part->count-1,scan))))f->rd_bad=1;
     if(!--f->rd_left){f->rd_rec++;f->rd_hdr=0;}
 }
@@ -553,12 +579,12 @@ static void hpf_read_byte(unsigned pos,uint8_t b){
     else hpf_parse_byte(f,pos,b);
 }
 static int hpf_archive_valid(const struct hpf_state *f,unsigned size,unsigned generation){
-    return !f->rd_bad && f->rd_parts && f->rd_rec==2u*f->rd_parts+!!(f->rd_flags&HPF_BASS) &&
+    return !f->rd_bad && f->rd_parts && f->rd_rec==2u*f->rd_parts+!!(f->rd_flags&HPF_BASS)+!!(f->rd_flags&HPF_BUDDY) &&
         f->readgen==generation && (!(f->rd_flags&2u) || f->rd_hdr==9) &&
         (!(f->rd_flags&8u) || (f->rd_rk==HPF_RACK && hpf_rack_valid(f->rd_rack))) &&
         hpf_refs_valid(f) && 44u+f->rd_size<=size;
 }
-static unsigned hpf_payload_of(unsigned notes,unsigned flags){return 8u+3u*(HPF_RECORDS+!!(flags&HPF_BASS))+((flags&HPF_SCAN)?5u:4u)*notes;}
+static unsigned hpf_payload_of(unsigned notes,unsigned flags){return 8u+3u*hpf_records(flags)+((flags&HPF_SCAN)?5u:4u)*notes;}
 static void hpf_start_write(struct hpf_state *f,unsigned target);
 /* Before the first write header a SAVE can be abandoned without changing
    any card sample. Do not fall back to another backup or retry automatically. */
@@ -663,7 +689,7 @@ static unsigned hpf_file_size(struct hpf_state *f){unsigned p=hpf_payload(f);ret
 static uint8_t hpf_le(uint32_t v,unsigned i){return (uint8_t)(v>>(8*i));}
 /* The next payload byte past the 8-byte head, walking the records in order. */
 static uint8_t hpf_record_byte(struct hpf_state *f,struct hp_dir *d){
-    struct hp_part *part=d && f->cur_rec<HPF_RECORDS+!!(f->flags&HPF_BASS)?hpf_part(d,f->cur_rec):0;
+    struct hp_part *part=d && f->cur_rec<hpf_records(f->flags)?hpf_part(d,hpf_rec_id(f->flags,f->cur_rec)):0;
     unsigned count=part?part->count:0,bars=part?part->bars:1;
     uint8_t v;
     if(f->cur_sub<3){
@@ -789,6 +815,7 @@ static int hpf_capture_snapshot(struct hpf_state *f){
     f->flags=(uint8_t)((d && d->other_page!=HP_NONE?1:0)|(hub_layout_have()?2:0)|8);
     if(d && d->scan_root!=HP_NONE)f->flags|=HPF_SCAN;
     if(d && hp_bass(d,0) && hp_bass(d,0)->count)f->flags|=HPF_BASS;
+    if(hp_buddy(0) && hp_buddy(0)->count)f->flags|=HPF_BUDDY;
     for(unsigned i=0;i<HPF_RACK;i++)snap->rack[i]=(uint8_t)hpf_rack_byte(i);
     for(unsigned i=0;i<9;i++)snap->layout[i]=(uint8_t)hub_layout_byte(i);
     memset(snap->refs,0,sizeof snap->refs);
@@ -798,8 +825,8 @@ static int hpf_capture_snapshot(struct hpf_state *f){
         f->flags|=HPF_TAKES;
     }
     f->notes=0;
-    if(d)for(unsigned r=0;r<HPF_RECORDS+!!(f->flags&HPF_BASS);r++){
-        struct hp_part *p=hpf_part(d,r);if(p)f->notes=(uint16_t)(f->notes+p->count);
+    if(d)for(unsigned i=0;i<hpf_records(f->flags);i++){
+        struct hp_part *p=hpf_part(d,hpf_rec_id(f->flags,i));if(p)f->notes=(uint16_t)(f->notes+p->count);
     }
     return 1;
 }
@@ -1128,8 +1155,9 @@ static void hpf_poll(void){
     /* A guide may see several applied notices before the owner confirms.
        Keep recall pending rather than restore repeatedly behind the guide.
        This is only the deferred live recall path, not a confirmed SAVE. */
+    if(!f->load_pending && (f->phase<HPF_LOAD_SETTINGS || f->phase>HPF_READING))hpf_buddy_recall=0;
     if(!f->load_pending || sb_guide_active() || direct.job!=DR_IDLE || direct.quiet || direct.kit_pending || direct.wanted || !direct.known_project ||
-       (!so_open_wants_recall() && (hub_focus<1 || hub_focus>7) &&
+       (!so_open_wants_recall() && !hpf_buddy_recall && (hub_focus<1 || hub_focus>7) &&
         !(hub_layout_in_front() && (cb_page==CB_KIT || direct.have_map))))return;
     if(lib_playing()){
         if(!f->defer_notice){f->defer_notice=1;direct_status("Stop the Rhythm to load parts");}

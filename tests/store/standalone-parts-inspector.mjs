@@ -26,6 +26,7 @@ function fixture(version=2,generation=1,flags=version===2?63:1){
     part((s?"fill":"verse")+track,(!s&&track===3)||(s===1&&(flags&1)&&track===8),
       !s&&track===3?1:0);
   if(flags&16)part("bass",true);
+  if(flags&64)part("buddy",true);
   if(flags&2){
     offsets.layout=44+body.length;
     body.push(20,21,22,23,28,29,30,31,0);
@@ -300,5 +301,31 @@ test("verify-pack checks every present generation, including rollback and filena
     r=run("verify-pack",other);
     assert.equal(r.status,1,r.stdout+r.stderr);
     assert.match(r.stdout,/No named CB Parts/);
+  }finally{rmSync(folder,{recursive:true,force:true});}
+});
+
+test("Buddy Play part (#1280): flag bit 6 adds a record after the Bass record",()=>{
+  const {wav,offsets}=fixture(2,3,127);
+  const decoded=decodeStandaloneParts(new Uint8Array(wav));
+  assert.equal(decoded.buddy.notes.length,1);
+  assert.equal(decoded.buddy.notes[0].pitch,60);
+  assert.equal(decoded.bass.notes.length,1);
+  const low=Buffer.from(wav);low[offsets.buddy+4]=17;   // two octaves below the synth table: Buddy Play only
+  assert.equal(decodeStandaloneParts(new Uint8Array(low)).buddy.notes[0].pitch,17);
+  const lowBass=Buffer.from(wav);lowBass[offsets.bass+4]=17;
+  assert.throws(()=>decodeStandaloneParts(new Uint8Array(lowBass)),/invalid note/);
+  const locked=Buffer.from(wav);locked[offsets.buddy+7]=1;   // Buddy Play notes carry no Scan lock
+  assert.throws(()=>decodeStandaloneParts(new Uint8Array(locked)),/invalid note/);
+  const withoutBass=fixture(2,3,127&~16);
+  assert.equal(decodeStandaloneParts(new Uint8Array(withoutBass.wav)).buddy.notes.length,1);
+  const legacy=Buffer.from(fixture(1,3,1).wav);legacy[49]=65;
+  assert.throws(()=>decodeStandaloneParts(new Uint8Array(legacy)),/unsupported flags/);
+  const folder=mkdtempSync(join(tmpdir(),"standalone-parts-buddy-"));
+  try{
+    const file=join(folder,"02_CB Parts 06-0003.wav");
+    writeFileSync(file,wav);
+    const out=run(file);
+    assert.equal(out.status,0,out.stderr);
+    assert.match(out.stdout,/Buddy Play part: 1 bar, 1 note/);
   }finally{rmSync(folder,{recursive:true,force:true});}
 });

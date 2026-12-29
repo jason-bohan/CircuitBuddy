@@ -259,6 +259,54 @@ static int bp_step(int delta){
 static const char *bp_name(void){
     return direct.bp_choice<BP_NAMES?bp_names[direct.bp_choice]:"Preset";
 }
+/* The hub's Buddy Play part (hub-parts.h HP_BUDDY) plays through the same voices as the keys:
+   each sounding part note holds one more key in the shared keyboard, at the bit for its
+   pitch in the current octave (folded by octaves into the keyboard if the octave moved since).
+   bp_part_key remembers each pitch's bit so its release clears the bit it set. */
+static uint64_t bp_part_keys,bp_part_fresh;
+static uint8_t bp_part_vel[64],bp_part_key[128];   /* velocity per key bit; key bit + 1 per pitch */
+static void bp_part_forget(void){bp_part_keys=bp_part_fresh=0;memset(bp_part_key,0,sizeof bp_part_key);}
+static int bp_part_route(void){
+    return bp_live() && direct.bp_ready==2 && direct.bp_mask==bp_mask && cb_page==CB_BUDDY_PLAY;
+}
+static void bp_part_note(unsigned pitch,unsigned velocity){
+    pitch&=127u;
+    if(velocity){
+        int k=(int)pitch-5-12*(int)cb_octave;
+        while(k<0)k+=12;
+        while(k>50)k-=12;
+        bp_part_key[pitch]=(uint8_t)(k+1);
+        bp_part_keys|=BP_KEY(k);bp_part_fresh|=BP_KEY(k);   /* a repeat on a held key attacks again */
+        bp_part_vel[k]=(uint8_t)(velocity>127?127:velocity);
+        return;
+    }
+    if(!bp_part_key[pitch])return;
+    unsigned k=bp_part_key[pitch]-1u;
+    bp_part_key[pitch]=0;
+    for(unsigned q=0;q<128;q++)if(bp_part_key[q]==k+1u)return;   /* another part pitch folded onto it */
+    bp_part_keys&=~BP_KEY(k);bp_part_fresh&=~BP_KEY(k);
+}
+/* A key's velocity, as the attack below reads it: a pad's own, else the FM-1 key's. */
+static unsigned bp_hand_velocity(unsigned k){
+    return k<25 && (direct.bp_pads>>k&1)?direct.bp_pad_vel[k]:cb_velocity[k-24];
+}
+/* FM-1 REC on the Buddy Play page (hub-parts.h): the keys played by hand, never the part's own
+   notes, go to the part. Bit u < 25 is the pads' semitone u (source HF_SRC_PAD + u), bit 24 + k
+   FM-1 key k (HF_SRC_PANEL + k); the shared top C is one key. */
+static void bp_record_keys(uint64_t hand,int playing){
+    static uint64_t held;
+    uint64_t changed=hand^held;
+    held=hand;
+    while(changed){
+        unsigned k=(unsigned)__builtin_ctzll(changed);
+        changed&=changed-1u;
+        unsigned source=k>=24?HF_SRC_PANEL+(k-24u):HF_SRC_PAD+k,pitch=5+12*cb_octave+k;
+        if(!(hand&BP_KEY(k))){hp_key(HP_BUDDY,pitch,0,source);continue;}
+        if(!playing)continue;
+        unsigned vel=bp_hand_velocity(k);
+        hp_key(HP_BUDDY,pitch,vel?vel:96,source);
+    }
+}
 static void bp_input(int preset,uint32_t fm1_keys,int visible){
     unsigned live=bp_live();
     if(!live){direct.bp_pads=0;direct.bp_pad_octave=0;}
@@ -299,11 +347,16 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         cb_keyboard_octave((int)cb_octave+(direct.bp_pad_octave>0?1:-1));
         direct.bp_pad_octave=0;cb_dirty=1;
     }
-    uint64_t keys=((uint64_t)fm1_keys<<24)|direct.bp_pads;
-    uint64_t fresh=keys & ~bp_previous;
+    const uint64_t hand=((uint64_t)fm1_keys<<24)|direct.bp_pads;
+    bp_record_keys(hand,live && visible && direct.bp_ready==2 && cb_page==CB_BUDDY_PLAY);
+    uint64_t keys=hand|bp_part_keys;
+    /* A part note on a key already held by hand joins it rather than attacking it again
+       (the pass that records a key plays it on its step, while the key is still down). */
+    uint64_t fresh=(keys & ~bp_previous)|(bp_part_fresh & keys & ~hand);
+    bp_part_fresh=0;
     bp_previous=keys;
     if(!live || direct.bp_mask!=bp_mask || cb_page!=CB_BUDDY_PLAY){
-        bp_pending=0;
+        bp_pending=0;bp_part_forget();
         if(!bp_release(0))return;
         /* A long verified SD read can delay the selected-track heartbeat.
          * Do not lose the prepared route solely for that gap during our
@@ -317,7 +370,7 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         }
     }
     if(!visible || direct.bp_ready!=2){
-        bp_pending=0;
+        bp_pending=0;bp_part_forget();
         if(!bp_release(0))return;
     }
     /* Tracks just chosen in 08blunt.mod open the page and find the presets at once, as
@@ -388,7 +441,7 @@ static void bp_input(int preset,uint32_t fm1_keys,int visible){
         while(!(attacks&BP_KEY(k)))k++;
         if(!poly)while((bp_pending>>k)>1)k++; /* existing mono high-key priority */
         unsigned pitch=5+12*cb_octave+k,ch;
-        unsigned vel=k<25 && (direct.bp_pads>>k&1)?direct.bp_pad_vel[k]:cb_velocity[k-24];
+        unsigned vel=hand&BP_KEY(k)?bp_hand_velocity(k):bp_part_vel[k];   /* else a part note */
         /* Both old sides stop before either replacement side starts. */
         for(unsigned t=i;t<8;t=t==i?twin:8)
             if(bp_voice[t].key || bp_env[t].phase==BPV_TAIL)
