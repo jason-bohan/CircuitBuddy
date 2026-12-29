@@ -9,6 +9,7 @@
 #define MC_NOTE_REC (t==6u ? 0u : 1u)
 #include <module_common.h>
 #include "../firmware/slot-colours.h"
+#include "dock-log.h"
 MC_CAPABILITY(3, 0x3f4);
 /* Mutable musical parameters in the standard CRM2 image. The bridge uses the
  * SDK module loader and verifies the image checksum before restarting it. */
@@ -628,6 +629,7 @@ uint32_t frame(uint8_t *leds, uint32_t frame_no) {
     }
     unsigned kit_state=GRID->engine_slot<2 && !GRID->synth_selected && !GRID->edit ? 16+STATUS->capture+(GRID->playing<<3):0;
     if(kit_state!=GRID->kit_state_sent && midi(0x70afu | kit_state<<16))GRID->kit_state_sent=kit_state;
+    dl_frame(frame_no,2u|GRID->playing<<8|GRID->exit_requested<<9|GRID->project_seen<<16); /* dock-log.h: module 2 */
     if (GRID->exit_requested && !GRID->op && !GRID->count){
         /* Save hands the Buddy archive to the bridge after queued edits drain.
          * Projects remains an unconditional return to the native panel. */
