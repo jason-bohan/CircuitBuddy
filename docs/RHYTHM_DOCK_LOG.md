@@ -31,10 +31,12 @@ Each module calls `dl_frame()` once per LED frame (Main task, scheduler suspende
 | `TRANSPORT` | both | The Rhythm transport started or stopped, as the module's clock callback saw it. |
 | `PROJECT` | Buddy Grid | Applied project slot and load parity (the AF 67 beacon's sample, #1048), or unknown. Blunt keeps the last value. |
 | `BP_MASK` | Blunt | The Buddy Play tracks chosen in Blunt (what it announces on CC 124-126). Buddy Grid logs 0. |
-| `SAVE` | Buddy Grid | SAVE pressed: Buddy Grid is handing over to the native SAVE. |
-| `EXIT` | both | Projects pressed: the module is closing. |
+| `SAVE` | Buddy Grid | `exit request set`: SAVE was pressed and Buddy Grid will hand over once queued edits drain. `exit request cleared`: the request ended, which can also mean a failed queued write, a cancel or a module restart. Neither edge is a native SAVE result (#1231 keeps that boundary). |
+| `EXIT` | both | The Projects exit request, `exit request set` or `exit request cleared`, with the same meaning. |
 | `DROP` | reader | More than 32 entries were written since the last read. The count of lost entries is given. |
 | `RING_RESET` | reader | The ring was created again (cold boot, card install, or first read). |
+
+Every decoded event carries `baseline`. It is true for the first retained entry on a first read, after a `RING_RESET` and after a `DROP`: that entry is the state as first seen, not a change. Don't use a baseline transport, project or mask state to line the Rhythm log up with the FM-1 trace. Use an edge between two adjacent known states (`baseline` false).
 
 `FILE_BEGIN`, `FILE_END` and `FILE_RESULT` are reserved but not recorded yet. The Novation file service runs in stock firmware, and the stock memory field that shows an open file session hasn't been found on the 7474 emulator. Until it is, file-session events come from the FM-1 side (#1273).
 
@@ -58,7 +60,7 @@ Each module calls `dl_frame()` once per LED frame (Main task, scheduler suspende
 
 - Buddy Grid: load, Play, Stop, a Track 1 level edit, then three panel SAVE presses. Old and new gave the same native state (slot 0, running 1 then 0, level 100, step 6 off), the same six module MIDI messages (CC 94 and CC 67 on channel 16) and the same saved project (level 83, SHA-256 `2082a53c…ca55eed`).
 - Blunt: load, Play, Stop. Same native state. Blunt sent no module MIDI in either run, so only the state was compared.
-- The old images leave no ring. With the new ones the ring read back over `7D` as `MOD_START` Buddy Grid, `PROJECT` slot 0, `TRANSPORT` on and off, then `SAVE` (exit to native SAVE) after the SAVE press. In a Buddy Grid → Blunt switch the earlier entries stayed, followed by `MOD_START` Blunt and its `TRANSPORT` changes.
+- The old images leave no ring. With the new ones the ring read back over `7D` as `MOD_START` Buddy Grid, `PROJECT` slot 0, `TRANSPORT` on and off, then `SAVE` `exit request set` after the SAVE press (logged by the earlier decoder wording as "exit to native SAVE"). In a Buddy Grid → Blunt switch the earlier entries stayed, followed by `MOD_START` Blunt and its `TRANSPORT` changes.
 
 Limits: module MIDI sent during the panel Play/Stop request itself isn't captured by the harness. No file-session, Buddy Play track or `DROP` events came up in these runs.
 

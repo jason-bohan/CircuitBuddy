@@ -1,6 +1,7 @@
 """Rhythm-side dock diagnostics ring (#1274): the shipped Buddy Grid and Blunt images run
 in an ARM emulator as the Arrhythmia host does, and the ring they leave at ITCM 0x3E00 is
 read back through the SysEx 7D codec in tools/rhythm_dock_log.py."""
+import json
 import struct
 import subprocess
 import sys
@@ -95,6 +96,47 @@ def names(events):
     return [e["event"] for e in events]
 
 
+def ring(rows, seq=None):
+    """A synthetic ring image: rows of (frame, started, state), the last one newest."""
+    seq = len(rows) if seq is None else seq
+    blob = bytearray(dock.SIZE)
+    struct.pack_into("<4I", blob, 0, dock.MAGIC, seq, rows[-1][2] if rows else 0, rows[-1][0] if rows else 0)
+    for i, (frame, started, state) in enumerate(rows):
+        n = seq - len(rows) + i
+        struct.pack_into("<2I", blob, 16 + 8 * (n % dock.SLOTS), frame | started << 31, state)
+    return bytes(blob)
+
+
+class SyntheticDecode(unittest.TestCase):
+    """Decoder-only fixtures (no emulator): what an edge may and may not claim."""
+
+    def test_save_flag_edges_are_exit_requests_not_save_results(self):
+        grid = 2 | 0x80 << 16                              # Buddy Grid, project slot 0
+        events, _ = dock.decode(ring([(10, 1, grid), (20, 0, grid | 4 << 8), (30, 0, grid)]))
+        save = [(e["phase"], e["baseline"]) for e in events if e["event"] == "SAVE"]
+        self.assertEqual(save, [("exit request set", False), ("exit request cleared", False)])
+        self.assertFalse(any("done" in json.dumps(e) or "native" in json.dumps(e) for e in events))
+
+    def test_restart_after_an_exit_request_is_a_clear_not_a_save(self):
+        grid = 2 | 0x80 << 16
+        events, _ = dock.decode(ring([(10, 1, grid), (20, 0, grid | 4 << 8), (90, 1, grid)]))
+        tail = [(e["event"], e.get("phase")) for e in events if e["seq"] == 2]
+        self.assertEqual(tail, [("MOD_START", None), ("SAVE", "exit request cleared")])
+
+    def test_first_entry_after_drop_or_reset_is_a_baseline(self):
+        rows = [(100 + i, 0, 2 | (i & 1) << 8) for i in range(40)]      # transport toggles 40 times
+        blob = ring(rows[-dock.SLOTS:], seq=40)
+        events, _ = dock.decode(blob, since=3, previous_state=rows[2][2])
+        self.assertEqual(events[0]["event"], "DROP")
+        first = [e for e in events if e.get("seq") == 8]
+        self.assertTrue(first and all(e["baseline"] for e in first))
+        self.assertEqual({e["event"] for e in first}, {"MOD_START", "TRANSPORT", "PROJECT", "BP_MASK"})
+        later = [e for e in events if e.get("seq") == 9]
+        self.assertEqual([(e["event"], e["baseline"]) for e in later], [("TRANSPORT", False)])
+        events, _ = dock.decode(ring([(5, 1, 2)]))                     # a fresh ring
+        self.assertTrue(all(e["baseline"] for e in events if "baseline" in e))
+
+
 class DockLog(unittest.TestCase):
     def test_images_fit_and_ring_sits_above_the_request_block(self):
         for path in (GRID, BLUNT):
@@ -167,7 +209,10 @@ class DockLog(unittest.TestCase):
         more, cursor = dock.decode(rh.ring(), cursor["seq"], cursor["state"])
         self.assertEqual(more[0]["event"], "DROP")
         self.assertEqual(more[0]["lost"], 50 - 32)
-        self.assertEqual(names(more[1:]), ["TRANSPORT"] * 32)
+        # The first retained entry is a baseline (full state), then 31 real edges.
+        self.assertEqual(names(more[1:5]), ["MOD_START", "TRANSPORT", "PROJECT", "BP_MASK"])
+        self.assertTrue(all(e["baseline"] for e in more[1:5]))
+        self.assertEqual([(e["event"], e["baseline"]) for e in more[5:]], [("TRANSPORT", False)] * 31)
 
     def test_reader_uses_7d_and_refuses_during_a_file_session(self):
         rh = Rhythm()

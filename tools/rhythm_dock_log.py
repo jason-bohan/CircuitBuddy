@@ -89,12 +89,14 @@ def decode(blob, since=None, previous_state=None):
         events.append({"event": "DROP", "lost": first - since, "seq": since})
     elif since is None and first > 0:
         events.append({"event": "DROP", "lost": first, "seq": 0})
-    prev = previous_state
+    # A state is only an edge when the entry before it is known and adjacent: after a DROP,
+    # a reset or on a first read, the first retained entry is a baseline observation.
+    prev = None if (since is not None and first > since) else previous_state
     for n, frame, started, state in rows:
         if since is not None and n < since:
             prev = state
             continue
-        t = {"seq": n, "frame": frame, "t": round(frame / FRAME_HZ, 3)}
+        t = {"seq": n, "frame": frame, "t": round(frame / FRAME_HZ, 3), "baseline": prev is None}
         b = [state >> 8 * k & 255 for k in range(4)]
         p = None if prev is None else [prev >> 8 * k & 255 for k in range(4)]
         if n == 0:
@@ -105,9 +107,11 @@ def decode(blob, since=None, previous_state=None):
         if p is None or (b[1] ^ flags) & 1:
             events.append(dict(t, event="TRANSPORT", running=bool(b[1] & 1)))
         if (b[1] ^ flags) & 4:
-            events.append(dict(t, event="SAVE", phase="exit to native SAVE" if b[1] & 4 else "done"))
+            # Buddy Grid's exit request, sampled before queued edits drain and AF 4B 01 is sent.
+            # Cleared also means cancelled, failed or a module restart: never a native SAVE result.
+            events.append(dict(t, event="SAVE", phase="exit request set" if b[1] & 4 else "exit request cleared"))
         if (b[1] ^ flags) & 2:
-            events.append(dict(t, event="EXIT", to="Projects" if b[1] & 2 else "cleared"))
+            events.append(dict(t, event="EXIT", phase="exit request set" if b[1] & 2 else "exit request cleared"))
         if p is None or b[2] != p[2]:
             events.append(dict(t, event="PROJECT", project=project(b[2])))
         if p is None or b[3] != p[3]:
