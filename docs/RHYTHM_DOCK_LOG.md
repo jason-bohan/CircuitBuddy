@@ -1,6 +1,6 @@
 # Rhythm-side dock log (#1274)
 
-The Rhythm half of the computerless dock diagnostics. The FM-1 half is [#1273](https://github.com/jason-bohan/CircuitBuddy/issues/1273). Both use the same event names, so the two logs can be lined up.
+The Rhythm half of the computerless dock diagnostics. The FM-1 half is [#1273](https://github.com/jason-bohan/CircuitBuddy/issues/1273) ([SECOND_SCREEN.md](SECOND_SCREEN.md), `web/dock-diagnostics.js`). The FM-1 trace numbers its event kinds. The decoder adds `fm1_kind` to the Rhythm events that match one: `PROJECT` is FM-1 kind 4 (applied project), `BP_MASK` kind 5 (Buddy state) and `TRANSPORT` kind 6 (file/transport flags). The FM-1 times events in milliseconds since its boot and the Rhythm in frames since its boot, so line the two logs up on a shared change such as a transport start.
 
 ## What the Rhythm already logs (Arrhythmia 0.3.3, host 7474)
 

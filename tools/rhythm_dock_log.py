@@ -26,6 +26,8 @@ SIZE = 16 + SLOTS * 8            # header + entries
 FRAME_HZ = 94.0                  # the host's LED frame rate (grid.c HOLD_FRAMES)
 PREFIX = [0xF0, 0x00, 0x20, 0x29, 0x00, 0x60, 0x7D]
 MODULES = {2: "Buddy Grid", 8: "Blunt"}
+# The FM-1 trace (#1273, web/dock-diagnostics.js) numbers its kinds; these are the matching ones.
+FM1_KIND = {"PROJECT": 4, "BP_MASK": 5, "TRANSPORT": 6}
 
 
 def read_request(address):
@@ -111,6 +113,9 @@ def decode(blob, since=None, previous_state=None):
         if p is None or b[3] != p[3]:
             events.append(dict(t, event="BP_MASK", mask=b[3], tracks=[i + 1 for i in range(8) if b[3] >> i & 1]))
         prev = state
+    for e in events:
+        if e["event"] in FM1_KIND:
+            e["fm1_kind"] = FM1_KIND[e["event"]]
     return events, {"seq": h["seq"], "state": prev}
 
 
