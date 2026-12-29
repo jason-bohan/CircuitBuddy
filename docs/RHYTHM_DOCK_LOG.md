@@ -52,4 +52,14 @@ Each module calls `dl_frame()` once per LED frame (Main task, scheduler suspende
 - Blunt grew 136 bytes, to 3,244 bytes.
 - A frame with no change writes one word (the frame number). `tests/rhythm/test_dock_log.py` checks that, checks that the ring survives a module switch, that an overflow is reported as `DROP`, and that both modules send the same MIDI, notes and lights as before the ring.
 
+## Stock 7474 proof (Renode)
+
+`tools/emulation_dashboard/dock_log_guest.py` ran on 2026-12-29 against the pinned 7474 application and synthetic NOR, with fresh guests on disposable synthetic cards (about 12 minutes). It compares the module images from before the ring (d98bb13) with the new ones:
+
+- Buddy Grid: load, Play, Stop, a Track 1 level edit, then three panel SAVE presses. Old and new gave the same native state (slot 0, running 1 then 0, level 100, step 6 off), the same six module MIDI messages (CC 94 and CC 67 on channel 16) and the same saved project (level 83, SHA-256 `2082a53c…ca55eed`).
+- Blunt: load, Play, Stop. Same native state. Blunt sent no module MIDI in either run, so only the state was compared.
+- The old images leave no ring. With the new ones the ring read back over `7D` as `MOD_START` Buddy Grid, `PROJECT` slot 0, `TRANSPORT` on and off, then `SAVE` (exit to native SAVE) after the SAVE press. In a Buddy Grid → Blunt switch the earlier entries stayed, followed by `MOD_START` Blunt and its `TRANSPORT` changes.
+
+Limits: module MIDI sent during the panel Play/Stop request itself isn't captured by the harness. No file-session, Buddy Play track or `DROP` events came up in these runs.
+
 Physical check: bench row 1.58 in [BENCH_SESSION.md](BENCH_SESSION.md).
