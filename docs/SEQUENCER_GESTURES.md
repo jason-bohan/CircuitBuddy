@@ -2,6 +2,25 @@
 
 Hold **Sample** and tap an engine number to open its grid. Release both. In Note view each Rhythm column is one sixteenth, so buttons **1** and **2** show steps 1–8 and 9–16. The four synth rows are adjacent pitches. The arrows move the pitch window by four. **Patterns / View Lock** pins the current page and FM‑1 bar. Press it again to follow playback.
 
+## Recording without the laptop
+
+On a synth track, open **Note** and read both settings above the FM-1 roll. Choose them before playing, or while armed. An active pass locks both settings. Tap REC to end the pass before changing either.
+
+| Control | Left | Right |
+| --- | --- | --- |
+| FM-1 **K3** with no step held | **Overdub** keeps existing notes. | **Replace** clears the steps covered by the pass once you play a note. |
+| FM-1 **PRESETS** in the synth roll | **Fixed loop** repeats the current number of bars. | **Growing take** adds a bar on the next downbeat after reaching the end, up to 16 bars. |
+
+Rhythm **Record + 7** selects Overdub and **Record + 8** selects Replace. These shortcuts do not start a pass. The length choice is independent and defaults to Growing take. These are session settings for each part. Track 2 Bass uses its separate dashboard and has no Note roll. The drum kit follows its native pattern lengths.
+
+Tap REC while stopped to arm, then Play to record. Tap REC during playback to punch in or out. **Wait key** means the first key starts the pass. **Bar 1/2** means the first bar of a two-bar part. One bar is 16 sixteenths across two Rhythm pages. **Pin** identifies the editing bar. The playhead disappears when another bar is sounding. Small violet arrows mark higher and lower attacks in each column relative to the four Rhythm rows.
+
+For a drum step, select the kit and press **Note**. Tap and release in under about 350 ms. Longer presses enter hit editing. In **Sample**, a row previews the sound. On a 16-step pattern use pages 1 and 2. Pages 3 and 4 address steps 17–32, which only accept edits within the native row's loop. Tap a page number during playback to stay on it. Tap Patterns to follow again.
+
+This adapts the separate Overdub and Loop settings in the OXI ONE MkII v2.2.5b manual, printed pp. 83–85. Buddy keeps REC + PLAY for first-key recording and uses the eight-column page width.
+
+## Grid shortcuts
+
 | Gesture | Result |
 | --- | --- |
 | Tap two synth rows in the same column | Two separate attacks, each with its own gate. |
