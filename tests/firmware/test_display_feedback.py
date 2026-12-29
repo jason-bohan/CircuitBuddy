@@ -1,9 +1,8 @@
 """Replay display controls with constrained MIDI send space; no device required."""
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -31,3 +30,6 @@ class DisplayFeedback(unittest.TestCase):
         # Worst-case knob latency in steps and packets, fairness under a sweep, a tap
         # while the link is full, and final state equal to a fresh full snapshot.
         run_harness("tests/firmware/logical_priority.c", "logical-priority")
+
+    def test_dock_diagnostics_preserves_display_queue_and_bounds_trace(self):
+        run_harness("tests/firmware/dock_diag_pressure.c", "dock-diag-pressure")

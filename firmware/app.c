@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "audio.h"
+#include "dock-diagnostics.h"
+/* Observe all application-side USB submissions, excluding the audio ISR. */
+#define plat_midi_send(pkt,to) dock_diag_send((pkt),(to))
 #include "cb-wire.h"
 /* tools/build_fm1.py applies platform/patches, without which the FM-1 cannot reach the Rhythm through a hub. */
 #if !defined(PLAT_HOST) && !defined(FELUCCA_USB_HOST_STATUS_RETRY)
@@ -1167,6 +1170,17 @@ static uint8_t panel_sent[27];
 #include "hub-library.h"
 #include "hub-layout.h"
 #include "hub-transport.h"
+static void dock_diag_snapshot(void){
+    dock_diag_state(0,DD_LINK,direct.host,direct.connected,direct.raw);
+    dock_diag_state(1,DD_PROJECT,direct.have_pack?direct.pack:255,
+                    direct.known_project?direct.project:255,direct.beacon);
+    dock_diag_state(2,DD_BUDDY,direct.bp_mask,direct.bp_choice,
+                    direct.bp_ready | (direct.bp_auto<<2));
+    dock_diag_state(3,DD_FILE,direct.job,
+                    direct.file_open | (direct.ack<<1) | (direct.started<<2) | (direct.close_pending<<3),
+                    direct.explicit_stop | (direct.transport_wait<<1));
+}
+
 
 /* Additive logical Buddy Play snapshot, same values as the FM-1 rings and
    native voice allocator. Every payload fits one logical display fragment. */
@@ -2419,3 +2433,5 @@ int app_expect(const char *what,int *got){
     return 1;
 }
 #endif
+
+#undef plat_midi_send
