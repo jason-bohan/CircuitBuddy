@@ -246,9 +246,15 @@ def compare(reference, observed):
             return {"result": "different", "first_difference": index + 1,
                     "expected": left[1] if left[1] in known else "unknown",
                     "observed": right[1], "direction": right[0]}
-    if len(expected) != len(actual):
-        return {"result": "different", "first_difference": min(len(expected), len(actual)) + 1,
-                "expected_operations": len(expected), "observed_operations": len(actual)}
+    length_difference = {"result": "different", "first_difference": min(len(expected), len(actual)) + 1,
+                         "expected_operations": len(expected), "observed_operations": len(actual)}
+    # V1 Bluetooth can export a loss-free prefix before the transfer ends.
+    # A missing suffix alone does not distinguish a stall from an early export.
+    # Retain recorded refusal/failure and USB's deterministic length comparison.
+    may_be_clipped = (ble and len(actual) < len(expected) and not any(
+        row["event"] in ("FILE_RESULT", "JOB_FAILED") for row in observed["events"]))
+    if len(expected) != len(actual) and not may_be_clipped:
+        return length_difference
     opened = False
     for _, event, _ in actual:
         if event == "FILE_BEGIN":
@@ -260,7 +266,13 @@ def compare(reference, observed):
         elif event == "FILE_END":
             opened = False
     if opened:
+        if may_be_clipped:
+            return {"result": "inconclusive", "reason": "capture ended before file session closed",
+                    "first_missing_operation": len(actual) + 1,
+                    "expected_operations": len(expected), "observed_operations": len(actual)}
         return {"result": "inconclusive", "reason": "session still open"}
+    if len(expected) != len(actual):
+        return length_difference
     return {"result": "same file operations", "operations": len(actual)}
 
 

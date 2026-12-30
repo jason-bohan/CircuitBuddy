@@ -44,6 +44,29 @@ class BluetoothViewer(unittest.TestCase):
                      (133, IN, frame(12, 5, 7, 1, *b"private"))]
         self.assertEqual(compare(summarize(rows), observed)["operations"], 5)
 
+    def test_exact_open_prefix_may_be_clipped_not_different(self):
+        rows = session(frame(4))
+        rows[2:2] = [(131, OUT, frame(11, 5, 7, 2)), (132, IN, frame(11, 5, 7, 1, 0))]
+        reference = summarize(rows)
+        prefix = [(10, 64, 1, 0), (11, 4, 0, 0), (10, 11, 1, 0), (11, 11, 0, 0)]
+        observed = bluetooth_report(viewer(*prefix))
+        self.assertEqual(compare(reference, observed), {
+            "result": "inconclusive", "reason": "capture ended before file session closed",
+            "first_missing_operation": 5, "expected_operations": 5, "observed_operations": 4,
+        })
+        full = bluetooth_report(viewer(*prefix, (10, 65, 1, 0)))
+        self.assertEqual(compare(reference, full), {"result": "same file operations", "operations": 5})
+        # Explicit divergence/refusal takes precedence over the missing tail.
+        refused = bluetooth_report(viewer(prefix[0], (11, 5, 3, 0)))
+        self.assertEqual(compare(reference, refused)["first_difference"], 2)
+        failed = bluetooth_report(viewer(*prefix, (9, 7, 2, 0)))
+        self.assertEqual(compare(reference, failed)["result"], "different")
+        # The USB count mismatch remains useful to the deterministic test hub.
+        self.assertEqual(compare(reference, summarize(rows[:-1]))["first_difference"], 5)
+        # A shorter trace of a completely closed session retains length mismatch.
+        extra = summarize(rows + [(180, OUT, frame(64)), (190, OUT, frame(65))])
+        self.assertEqual(compare(extra, full)["result"], "different")
+
     def test_loss_and_session_change_rejected(self):
         doc = viewer(*[(10, 64, 1, 0)] * 5)
         for field in ("gaps", "localLost", "remoteLost"):
