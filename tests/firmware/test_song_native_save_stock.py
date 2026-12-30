@@ -18,8 +18,8 @@ static struct state guest;
 static struct state *region(void) { return &guest; }
 static uint32_t now, current, target, offset, short_write, write_error, sync_error, writes, syncs;
 #define NS_TICK() now
-enum { FIL = 42, STORE = 73, SLOT = 5, BTN_CELL = 123 };
-static uint32_t taps, armed_store, arm_error;
+enum { FIL = 42, STORE = 73, SLOT = 5, BTN_CELL = 123, CTRL_VT = 88 };
+static uint32_t taps, armed_store, arm_error, session, open_on_arm;
 static uint32_t ss_check(uint32_t pack, uint32_t slot, unsigned armed) {
     assert(pack == 7 && slot == SLOT);
     return armed ? arm_error : 0;
@@ -30,15 +30,21 @@ static uint32_t ss_store(uint32_t pack, uint32_t slot) {
 }
 static void STOCK_BUTTON(uint32_t ctx, uint32_t key, uint32_t down, uint32_t copy) {
     assert(ctx == 11 && copy == ctx && key == 25);
-    if (!down) ++taps;
+    if (!down) {
+        ++taps;
+        if (taps == 1 && open_on_arm) session = 1;
+    }
 }
 static uint32_t link(uint32_t fil, uint32_t field) {
+    if (fil == 0x20006de8u && field == 0) return session;
     if (fil == BTN_CELL && field == 4) return 11;
+    if (fil == 11 && field == 0) return 12;
+    if (fil == 12 && field == 0) return CTRL_VT;
     assert(fil == FIL && field == 0x14);
     return offset;
 }
-static uint32_t ss_current(volatile uint32_t *q) {
-    assert(q == guest.stock_save);
+static uint32_t ss_stopped(uint32_t ctrl) {
+    assert(ctrl == 12);
     return current;
 }
 static uint32_t ss_target(uint32_t fil, uint32_t slot) {
@@ -61,7 +67,7 @@ CASES = r'''
 static void begin(void) {
     memset(&guest, 0, sizeof guest);
     now = UINT32_MAX - 100;
-    taps = arm_error = 0;
+    taps = arm_error = session = open_on_arm = 0;
     armed_store = STORE;
     assert(stock_start(7, SLOT) == 255 && taps == 2);
     assert(stock_start(7, SLOT) == 3 && taps == 2);
@@ -82,6 +88,30 @@ static void project_write(void) {
     uint32_t written;
     assert(hook_save_write(FIL, STORE, SS_BYTES, &written) == write_error);
     assert(written == SS_BYTES - short_write);
+}
+static void borrowed(void) {
+    /* The project checks still pass. Only the stock session flag changes. */
+    armed_store = STORE;
+    session = 1;
+    assert(stock_validate(7, SLOT) == 3);
+    assert(stock_start(7, SLOT) == 3 && taps == 0);
+    session = 0x100; /* Only the low byte belongs to the session. */
+    assert(stock_validate(7, SLOT) == 0);
+    open_on_arm = 1;
+    assert(stock_start(7, SLOT) == 3 && taps == 1);
+    session = 0;
+    assert(stock_validate(7, SLOT) == 3);
+    for (unsigned stage = 0; stage < 3; ++stage) {
+        begin();
+        session = stage == 0;
+        project_write();
+        session = stage == 1;
+        hook_save_sync(FIL);
+        session = stage == 2;
+        assert(stock_poll() == 6);
+        session = 0;
+        assert(stock_validate(7, SLOT) == 3 && writes == 1 && syncs == 1);
+    }
 }
 static void synced(void) {
     begin();
@@ -179,6 +209,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "repeated")) repeated();
     else if (!strcmp(argv[1], "resync")) resync();
     else if (!strcmp(argv[1], "arming")) arming();
+    else if (!strcmp(argv[1], "borrowed")) borrowed();
     else return 2;
     return 0;
 }
@@ -196,8 +227,8 @@ class StockSaveHooks(unittest.TestCase):
         # calls and the 32-bit project buffer address for this host process.
         stock = STOCK.read_text()
         constants = stock[:stock.index("static uint32_t ss_observe")]
-        start = stock[stock.index("static uint32_t stock_validate"):stock.index("/* Stock may reuse")]
-        hooks = stock[stock.index("uint32_t hook_save_write"):]
+        start = stock[stock.index("static uint32_t ss_file_busy"):stock.index("/* Stock may reuse")]
+        hooks = stock[stock.index("static uint32_t ss_current"):]
         for old, new in (("((f_read_fn)0x080220fdu)", "fake_write"),
                          ("((f_obj_fn)0x080222bdu)", "fake_sync"),
                          ("(const volatile uint8_t *)buf", "project")):
@@ -211,6 +242,9 @@ class StockSaveHooks(unittest.TestCase):
 
     def test_arm_refused_or_project_store_changed(self):
         subprocess.run([self.binary, "arming"], check=True)
+
+    def test_file_service_borrow_blocks_save_and_invalidates_inflight_completion(self):
+        subprocess.run([self.binary, "borrowed"], check=True)
 
     def test_second_write_before_poll(self):
         subprocess.run([self.binary, "repeated"], check=True)

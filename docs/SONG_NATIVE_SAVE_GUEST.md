@@ -90,6 +90,23 @@ This covers orderly sessions only. Do not assume that interrupted sessions
 or concurrent edits are safe. Repeat on hardware with disposable media
 before enabling the gesture.
 
+## Interrupted file sessions
+
+The private 5706 guest checks the low byte at `0x20006DE8`. Stock sets
+it at `0x0803FE7A` and clears it at `0x0803FE94` after restoring the
+borrowed buffer. A queued END or a plausible project header cannot prove
+release. An observed open session revokes READY. A new probe while the
+session is open returns BUSY. A session observed during the native write,
+sync or final poll invalidates completion and blocks retry until guest boot.
+
+The optional `--interrupt` control uses the private guest only. It opens
+and closes the file service within one READY window, then checks that
+the old confirmation returns canceled. In a second session it delays
+END beyond the deadline, probes while busy, sends END explicitly and
+requires a fresh READY. Both cycles check the borrowed bytes. This test
+keeps USB connected throughout. It cannot prove recovery after unplug,
+power loss or a transition entirely between observations.
+
 ## Reproduce on a disposable guest
 
 Use the private [Renode stage](RHYTHM_RENODE.md#find-the-guest-switch),
@@ -107,6 +124,7 @@ work=$(mktemp -d)
 python3 -I "$sdk/tools/syx.py" unpack "$stock_syx" "$work/5706.bin"
 python3 "$model/build_guest.py" "$sdk" "$work/5706.bin" "$work/guest.bin"
 python3 "$model/preserve.py" "$stage" "$stage/rhythm.bin" "$renode"
+python3 "$model/preserve.py" "$stage" "$work/guest.bin" "$renode" --interrupt
 python3 "$model/exercise.py" "$stage" "$work/guest.bin" "$renode"
 python3 "$model/joined_guest.py" "$stage" "$work/guest.bin" "$renode"
 python3 -B -m unittest discover -s tests/firmware -p 'test_song_native_save*.py'
@@ -348,7 +366,7 @@ physical storage capacity, real guest live-store continuity, and the
 production Saved Titles/Open experience remain open. Do not flash this
 test variant or interpret its synthetic-card results as a physical pass.
 
-The eight focused compiled cases passed: the positive cold Open restored
+The original eight focused compiled cases passed: the positive cold Open restored
 both saved notes and Cutoff 115, while the missing-title, same-full-CRC
 wrong title, wrong Parts binding and ambiguous generations refused without
 applying notes or knobs (including after leaving the refused guide).
@@ -356,6 +374,17 @@ A native change at final readback also refused before Buddy application.
 Replacing Parts or Knobs between preflight and recall refused the changed
 bytes and did not report a completed managed Open. The latter cases do
 not establish restoration of all prior RAM contents.
+
+### Late interruption during cold Open
+
+The temporary Current reader re-reads the approved title after native
+verification and any PCM receipt scan. It compares the full bytes against
+the original copy before releasing the guide. A removed title or a
+substituted name with an identical whole-file CRC must leave zero notes
+and send no saved Cutoff. If Knobs fail after Parts replay, the reader
+discards those newly loaded Parts and clears their identity. It cannot
+recover an older in-memory performance that the loader already released.
+The checks do not lock the directory against a concurrent writer.
 
 ## Managed automatic recall interlock experiment
 
@@ -1422,6 +1451,26 @@ remain unproven. A third attempted cold-audit repeat with a bounded
 .NET GC heap also encountered a closed Renode socket during writer
 preflight; its unclean output was discarded. The first clean stock
 handoff remains the only complete actual-guest receipt run.
+
+### Interrupted successor with a protected original
+
+The [protected Previous test](../tests/linked/test_protected_previous_pcm_identity.py)
+captures the compiled writer's card before each upload of B's Parts,
+Knobs and Title. Each cut starts a fresh host. The current native slot
+already contains B. Current must refuse without writing, loading notes
+or applying the saved Cutoff.
+
+The earliest cut leaves only A's three Buddy files. Requiring two Parts
+rows here would hide the only restorable version. The experimental
+reader permits the sole A triplet only for explicit Previous through
+the protected native recovery path. It checks the original PCM receipt
+and the exact Parts locator. Confirmation copies the verified historical
+project to a free pad. The player must select that pad and confirm again
+before the older performance can load. B stays on its original pad and
+the reader sends no Program Change. Missing protection must refuse
+without writing. These synthetic cuts cover completed file boundaries.
+They do not model torn sectors, damage to the filesystem or a live
+hardware power failure.
 
 ### Same-slot reload is not a live-state lease
 

@@ -240,6 +240,40 @@ class ManagedColdOpen(bp_open.BuddyPlaySongOpen):
         files[3] = name, bytes(changed)
         self.refuse(files)
 
+    def test_title_disappears_during_native_recheck(self):
+        self.late_title_change(remove=True)
+
+    def test_same_outer_crc_title_swap_during_native_recheck(self):
+        self.late_title_change(remove=False)
+
+    def late_title_change(self, remove):
+        c = self.cold(self.saved)
+        answer = c.card.answer
+        changed = []
+        start = len(c.hub_log)
+
+        def peer(msg):
+            if msg[:8] == knobs.FILES + [1] and c.fm1_value("ns_open") == 8 and not changed:
+                name, title = c.card.samples.pop(4)
+                if not remove:
+                    data = bytearray(title)
+                    data[56] = ord("B")
+                    data[120:124] = zlib.crc32(data[44:120]).to_bytes(4, "little")
+                    self.assertEqual(zlib.crc32(data), zlib.crc32(title))
+                    c.card.samples[4] = name, bytes(data)
+                changed.append(True)
+            return answer(msg)
+
+        c.card.answer = peer
+        c.fm1_tap("SEL")
+        c.pump(15000)
+        self.assertTrue(changed)
+        self.assertEqual(c.fm1_value("ns_open"), 6)
+        self.assertFalse(c.fm1_value("ns_parts_applied"))
+        self.assertEqual(c.fm1_value("ns_notes"), 0)
+        self.assertIsNone(self.last_cutoff(start))
+        self.assertFalse(c.card.writes)
+
     def test_replaced_knobs_after_preflight_cannot_apply(self):
         c = self.cold(self.saved)
         answer = c.card.answer
@@ -264,6 +298,8 @@ class ManagedColdOpen(bp_open.BuddyPlaySongOpen):
         self.assertEqual(c.fm1_value("ns_open"), 6)
         self.assertEqual(c.fm1_value("songs_open_status"), text_hash("Managed song incomplete"))
         self.assertNotEqual(self.last_cutoff(start), 37)
+        self.assertEqual(c.fm1_value("ns_notes"), 0)
+        self.assertFalse(c.fm1_value("ns_parts_applied"))
         self.assertFalse(c.card.writes)
 
     def test_replaced_parts_after_preflight_cannot_apply(self):

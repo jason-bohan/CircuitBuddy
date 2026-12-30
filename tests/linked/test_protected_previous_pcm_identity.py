@@ -5,6 +5,8 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
+import chain
+import test_buddy_play_knob_hub as knobs
 import test_hub_song_open as song_open
 import test_managed_auto_recall as auto
 import test_managed_current_open as current
@@ -18,6 +20,7 @@ import test_managed_protected_restore_ownership as ownership
 import test_managed_retained_previous_open as historical
 import test_managed_song_cold_open as cold
 import test_protected_prior_pcm_identity as prior
+from test_managed_native_retention_gate import RetentionCard
 from test_protected_native_playable_filter import instrument_candidate_filter
 from test_song_native_save_handshake_hub import FIRMWARE
 
@@ -27,6 +30,27 @@ def instrument_previous_pcm(folder):
     instrument_candidate_filter(folder)
     original.instrument_candidate_pcm(folder)
     f = "managed_song_cold_open.h"
+    # Power can fail after B overwrites the native slot but before B Parts.
+    # Admit exactly the A-only directory for explicit Previous. A must lead
+    # through the protected restore path, never the same-native shortcut.
+    replace(folder, f, "ns_o.dir_bad || ns_o.mask[0]!=3 ||",
+            "ns_o.dir_bad || (ns_o.mask[0]!=3 && !(ns_o.gen==1 && ns_o.mask[0]==1 && "
+            "ns_o.mask[1]==1 && ns_o.mask[2]==1)) ||")
+    replace(folder, f, "        if(rh_begin(s,d,g))return 1;",
+            "        if(rh_begin(s,d,g))return 1;\n"
+            "        if(ns_o.mask[0]==1){ns_o_refuse();return 1;}")
+    # The usual older-of-two Parts lookup cannot select the sole A row.
+    replace(folder, "app.c", '#include "direct-rhythm.h"',
+            'struct hpf_state;static int rp_only_parts(struct hpf_state *);\n#include "direct-rhythm.h"')
+    replace(folder, f, "static int ns_o_part_target(struct hpf_state *f){", """
+static int rp_only_parts(struct hpf_state *f){
+    return ns_o.state==NSO_APPLY && ns_o_open_active() && ns_o.gen==1 && ns_o.mask[0]==1 &&
+           f->listed==1 && f->gen[0]==1 && f->slot[0]==ns_o.slot[0];
+}
+static int ns_o_part_target(struct hpf_state *f){""")
+    replace(folder, "hub-parts-file.h", "        if(so_open_wants_previous()){   /* Songs Open previous: the older generation, never the newest */",
+            "        if(so_open_wants_previous()){\n"
+            "            if(rp_only_parts(f)){f->tried=0;f->load_pending=2;return;}")
     p = folder / f
     s = p.read_text()
     a = s.index("static int ns_o_knobs(void){")
@@ -134,8 +158,19 @@ class ProtectedPreviousPCM(prior.ProtectedPriorPCM):
     open_current_guide = restore.ManagedProtectedRestore.open_current_guide
     initiate_previous = historical.ManagedRetainedPreviousOpen.initiate_previous
 
-    def media(self):
+    def media(self, cuts=None):
         writer = self.prepare_b(rename=False)
+        if cuts is not None:
+            answer = writer.card.answer
+
+            def snapshot(msg):
+                # Freeze committed media before the next sidecar upload begins.
+                if (msg[:8] == knobs.FILES + [1] and len(msg) >= 20
+                        and msg[16:18] == [5, 7] and msg[18] in (6, 7, 8) and msg[19] == 1):
+                    cuts.setdefault(msg[18], (dict(writer.card.projects), dict(writer.card.samples)))
+                return answer(msg)
+
+            writer.card.answer = snapshot
         _, sent = self.execute_protected(writer)
         self.assertEqual(len(sent), 1)
         self.assertEqual(writer.fm1_value("ns_managed"), 2)
@@ -147,6 +182,49 @@ class ProtectedPreviousPCM(prior.ProtectedPriorPCM):
     def test_previous_recovers_original_with_current_sample_identity(self):
         projects, files = self.media()
         c = self.open_current_guide(projects, files)
+        self.assert_previous_a(c, files)
+
+    def test_previous_recovers_protected_a_after_interrupted_b(self):
+        cuts = {}
+        projects, complete = self.media(cuts)
+        self.assertEqual(set(cuts), {6, 7, 8})
+        self.assertTrue(projects[5][1] != self.projects[5][1])
+        for slot, after, missing in ((6, "native", False), (7, "Parts", False),
+                                     (8, "Knobs", False), (6, "native", True)):
+            with self.subTest(after=after, missing_container=missing):
+                frozen, files = cuts[slot]
+                self.assertTrue(frozen == projects)
+                self.assertTrue(files == {k: v for k, v in complete.items() if not slot <= k <= 8})
+                if missing:
+                    files = dict(files)
+                    del files[5]
+                with patch.object(self, "projects", frozen), patch.object(chain, "SyntheticCard", RetentionCard):
+                    c = self.cold(files, named=False)
+                c.card.accept_writes = True
+                start = len(c.hub_log)
+                c.fm1_tap("SEL")
+                c.pump(18000)
+                self.assertEqual(c.fm1_value("ns_open"), 6)
+                self.assertEqual(c.fm1_value("ns_notes"), 0)
+                self.assertIsNone(self.last_cutoff(start))
+                self.assertFalse(c.card.native_writes)
+                self.assertFalse(c.card.writes)
+                if missing:
+                    self.initiate_previous(c)
+                    c.pump(80000)
+                    self.assertEqual(c.fm1_value("ns_open"), 6)
+                    self.assertEqual(c.fm1_value("ns_notes"), 0)
+                    self.assertIsNone(self.last_cutoff(start))
+                    self.assertFalse(c.card.native_writes)
+                    self.assertFalse(c.card.writes)
+                else:
+                    self.assert_previous_a(c, files)
+                self.assertTrue(c.card.projects[5] == frozen[5])
+                self.assertFalse(any(way == "F->R" and msg and 0xc0 <= msg[0] <= 0xcf
+                                     for _, way, msg in c.hub_log[start:]))
+                c.close()
+
+    def assert_previous_a(self, c, files):
         start = self.initiate_previous(c)
         c.pump(80000)
         self.assertEqual(c.fm1_value("rh_stage"), 9)
@@ -163,6 +241,7 @@ class ProtectedPreviousPCM(prior.ProtectedPriorPCM):
         c.fm1_tap("SEL")
         c.pump(20000)
         self.assertEqual(c.fm1_value("ns_open"), 7)
+        self.assertEqual(c.fm1_value("ns_notes"), 2)
         self.assertEqual(c.fm1_value("ns_applied_gen"), 1)
         self.assertEqual(c.fm1_value("ns_applied_crc") & 0xFFFFFFFF, zlib.crc32(files[2][1]))
         self.assertEqual(self.last_cutoff(start), self.cutoff)

@@ -9,6 +9,7 @@ static struct {
     uint8_t pair[SRB_PAIR4];
     uint8_t raw[65536],parts_bytes[65536],knob_bytes[8192];
     uint32_t knobs_crc;
+    unsigned title_pending,title_recheck,parts_replayed;
     unsigned knob_size,parts_read,knob_read,parts_bad,knob_bad,knob_replay,apply_bad;
 } ns_o;
 static struct hpf_state ns_o_parts;
@@ -46,7 +47,17 @@ static int ns_o_bound(struct song_native_deps *d,struct sb_manual_guide *g){
         d->pack==ns_o.pack && d->project==ns_o.project &&
         direct_le32(d->native_crc)==ns_o.native && g->reported_slot==ns_o.project;
 }
+/* A late Knobs error must not leave just the new notes playable. Only
+   discard the Parts loaded by this Open, never another project's pages. */
+static void ns_o_drop_partial(void){
+    if(!ns_o.parts_replayed || !ks_parts_id.valid || direct.pack!=ns_o.pack ||
+       direct.project!=ns_o.project || ks_parts_id.pack!=ns_o.pack ||
+       ks_parts_id.project!=ns_o.project || ks_parts_id.slot!=ns_o.slot[0] ||
+       ks_parts_id.size!=ns_o.parts.size || ks_parts_id.crc!=ns_o.parts.crc)return;
+    hp_clear();ks_parts_id.valid=0;ns_o.parts_replayed=0;
+}
 static void ns_o_refuse(void){
+    if(ns_o.state==NSO_APPLY)ns_o_drop_partial();
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
     struct sb_manual_guide *g=sb_guide(d);
     ns_o.state=NSO_REFUSED;
@@ -74,11 +85,16 @@ static int ns_o_gate(struct sb_state *s,struct song_native_deps *d,struct sb_man
         ns_o_refuse();return 1;
     }
     ns_o.native_file=(struct srb_file){CB_RUSE_PROJECT_SIZE,ns_o.native,1};
+    ns_o.title_pending=ns_o.title_recheck=ns_o.parts_replayed=0;
     ns_o_queue(s,d,g,NSO_PARTS);return 1;
 }
 static int ns_o_read_byte(unsigned pos,uint8_t b){
     if(ns_o.state<NSO_PARTS || ns_o.state>NSO_TITLE)return 0;
     if(pos>=sizeof ns_o.raw || pos!=ns_o.bytes){ns_o.bad=1;return 1;}
+    if(ns_o.title_recheck){
+        if(pos>=ns_o.title.size || b!=ns_o.raw[pos])ns_o.bad=1;
+        ns_o.bytes++;return 1;
+    }
     ns_o.raw[pos]=b;ns_o.bytes++;
     if(ns_o.state==NSO_PARTS)hpf_parse_byte(&ns_o_parts,pos,b);
     if(ns_o.state==NSO_TITLE)st_observe(&ns_o_title,pos,b);
@@ -112,6 +128,13 @@ static int ns_o_read_done(void){
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);
     struct sb_manual_guide *g=sb_guide(d);
     if(!ns_o_bound(d,g) || ns_o.bad || ns_o.bytes!=direct.declared){ns_o_refuse();return 1;}
+    if(ns_o.title_recheck){
+        if(ns_o.bytes!=ns_o.title.size || direct_slot()!=ns_o.slot[2] ||
+           direct_file_pack()!=ns_o.pack){ns_o_refuse();return 1;}
+        sb_end_read();ns_o.title_recheck=0;d->check_state=0;
+        ns_o.state=NSO_READY;g->stage=SG_MATCH;s->phase=SB_READY;
+        return 1;
+    }
     if(ns_o.state==NSO_PARTS){
         if(!ns_o_wave("cbpt",ns_o_parts.rd_size) ||
            !hpf_archive_valid(&ns_o_parts,ns_o.bytes,1)){ns_o_refuse();return 1;}
@@ -147,6 +170,9 @@ static int ns_o_native_done(void){
     if(!ns_o_bound(d,g) || direct.declared!=CB_RUSE_PROJECT_SIZE || ~direct.crc!=ns_o.native){
         ns_o_refuse();return 1;
     }
+    /* Native and PCM verification may outlive a disappearing commit
+       marker. The last archive in raw is still the exact approved Title. */
+    ns_o.title_pending=1;
     sb_end_read();ns_o.state=NSO_READY;g->stage=SG_MATCH;s->phase=SB_READY;return 1;
 }
 static int ns_o_poll(void){
@@ -163,6 +189,10 @@ static int ns_o_poll(void){
     struct sb_manual_guide *g=sb_guide(d);
     if(!ns_o_bound(d,g)){ns_o_refuse();return 1;}
     if(direct.job!=DR_IDLE || direct.quiet || direct.close_pending)return 1;
+    if(ns_o.title_pending){
+        ns_o.title_pending=0;ns_o.title_recheck=1;
+        ns_o_queue(s,d,g,NSO_TITLE);return 1;
+    }
     ns_o.state=NSO_APPLY;
     so_open_from_guide(s,d,g);
     return 1;
@@ -192,6 +222,7 @@ static int ns_o_part_replay(struct hpf_state *f){
        ~direct.crc!=ns_o.parts.crc || f->slot[f->tried]!=ns_o.slot[0] || f->gen[f->tried]!=1){
         ns_o.apply_bad=1;return 0;
     }
+    ns_o.parts_replayed=1;
     for(unsigned i=0;i<ns_o.parts.size;i++)hpf_parse_byte(f,i,ns_o.parts_bytes[i]);
     return 1;
 }
@@ -226,6 +257,7 @@ static void ns_o_finish(unsigned parts,unsigned missing){
        direct.bp_ready==2 && direct.pack==ns_o.pack && direct.project==ns_o.project){
         ns_o.state=NSO_COMPLETE;
     }else{
+        ns_o_drop_partial();
         ns_o.state=NSO_REFUSED;direct_status("Managed song incomplete");
     }
 }
