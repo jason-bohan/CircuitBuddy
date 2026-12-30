@@ -17,9 +17,9 @@ FIXTURE = r"""
     characteristic.value=new DataView(data.buffer);
     characteristic.dispatchEvent(new Event("characteristicvaluechanged"));
   };
-  fixture.frame=(seq=0,drop=0,mask=208)=>{
+  fixture.frame=(seq=0,drop=0,mask=208,session=1)=>{
     // Actual BLE MIDI syntax: header+timestamp before F0 and F7.
-    const frame=[240,125,70,83,54,1,0,seq&127,seq>>7,drop&127,drop>>7,1,
+    const frame=[240,125,70,83,54,session&127,session>>7,seq&127,seq>>7,drop&127,drop>>7,1,
       10,0,0,0,0,5,1,mask&127,27,2,247];
     notify([128,129,...frame.slice(0,16)]);
     notify([128,...frame.slice(16,-1),129,247]);
@@ -27,7 +27,7 @@ FIXTURE = r"""
   characteristic.startNotifications=async()=>characteristic;
   characteristic.writeValueWithoutResponse=async bytes=>{
     fixture.sent.push(Array.from(bytes));
-    if(bytes[6]===3 && fixture.sent.filter(a=>a[6]===3).length===1)queueMicrotask(()=>fixture.frame());
+    if(bytes[6]===3 && fixture.sent.filter(a=>a[6]===3).length===1)queueMicrotask(()=>fixture.frame(0,0,208,fixture.initialSession??1));
     if(fixture.pending)await new Promise(resolve=>{fixture.resolve=resolve;});
   };
   const service={getCharacteristic:async()=>characteristic};
@@ -88,6 +88,82 @@ class DockDiagnosticsBrowser(unittest.TestCase):
                     expect(page.locator("#download")).to_be_enabled()
                     self.assertTrue(all(a[6] in (3, 4) for a in page.evaluate("testRig.sent")))
                     self.assertEqual(errors, [])
+            finally:
+                server.shutdown()
+                worker.join()
+
+    def test_restart_ignores_retired_session_even_across_rollover(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(WEB))
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None
+                ) as browser:
+                    for old, new in ((7, 8), (16383, 0)):
+                        with self.subTest(old=old, new=new):
+                            page = browser.new_page(accept_downloads=True)
+                            errors = []
+                            page.on("pageerror", lambda error: errors.append(str(error)))
+                            page.clock.install()
+                            page.add_init_script(FIXTURE)
+                            page.goto(f"http://127.0.0.1:{server.server_port}/dock-diagnostics.html")
+                            page.evaluate("(old) => testRig.initialSession=old", old)
+                            page.locator("#connect").click()
+                            page.locator("#start").click()
+                            expect(page.locator("#loss")).to_contain_text(f"Session {old} ·")
+                            page.locator("#stop").click()
+                            expect(page.locator("#status")).to_have_text("Trace stopped")
+                            page.locator("#start").click()
+                            # A fragment already queued by the old session arrives first.
+                            page.evaluate("(old) => testRig.frame(1,4,128,old)", old)
+                            expect(page.locator("#status")).to_contain_text("Waiting for diagnostic frames")
+                            expect(page.locator("#download")).to_be_disabled()
+                            # First real frame is #2; account for missing frame zero and one.
+                            page.evaluate("(fresh) => testRig.frame(2,0,64,fresh)", new)
+                            expect(page.locator("#loss")).to_contain_text(f"Session {new} ·")
+                            expect(page.locator("#loss")).to_contain_text("missing frames: 2")
+                            # Delayed old data must not terminate the active new capture.
+                            page.evaluate("(old) => testRig.frame(3,4,128,old)", old)
+                            page.evaluate("(fresh) => testRig.frame(3,0,32,fresh)", new)
+                            expect(page.locator("#status")).to_contain_text("Trace active")
+                            expect(page.locator("#stop")).to_be_enabled()
+                            with page.expect_download() as download:
+                                page.locator("#download").click()
+                            saved = json.loads(download.value.path().read_text())
+                            self.assertEqual(saved["session"], new)
+                            self.assertEqual(saved["gaps"], 2)
+                            self.assertEqual(saved["remoteLost"], 0)
+                            self.assertEqual([f["frame"] for f in saved["frames"]], [2, 3])
+                            self.assertTrue(all(f["session"] == new for f in saved["frames"]))
+                            # A genuinely different newer session still ends capture.
+                            page.evaluate("(s) => testRig.frame(0,0,16,s)", (new+1)%16384)
+                            expect(page.locator("#status")).to_contain_text("New trace session")
+                            expect(page.locator("#stop")).to_be_disabled()
+
+                            # Reconnect after a firmware reboot: session numbers can
+                            # restart, so old connection history must not veto it.
+                            page.locator("#disconnect").click()
+                            page.locator("#connect").click()
+                            page.locator("#start").click()
+                            page.evaluate("(s) => testRig.frame(0,0,16,s)", old)
+                            expect(page.locator("#loss")).to_contain_text(f"Session {old} ·")
+                            page.locator("#stop").click()
+                            expect(page.locator("#status")).to_have_text("Trace stopped")
+                            page.locator("#start").click()
+                            # If the stop never reached firmware, stale same-session
+                            # traffic cannot keep the viewer alive indefinitely.
+                            page.clock.fast_forward(4000)
+                            page.evaluate("(s) => testRig.frame(1,0,16,s)", old)
+                            page.clock.fast_forward(3000)
+                            expect(page.locator("#status")).to_contain_text("No diagnostic frames")
+                            expect(page.locator("#download")).to_be_disabled()
+                            expect(page.locator("#start")).to_be_enabled()
+                            self.assertEqual(errors, [])
+                            page.close()
             finally:
                 server.shutdown()
                 worker.join()

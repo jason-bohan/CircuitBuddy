@@ -11,9 +11,16 @@ function paint(){
 }
 function record(l,frame){
   if(link!==l || !l.capturing)return;
+  // The firmware increments its u14 session on each real Start. A BLE
+  // notification from the previous trace can still be in flight after Stop.
+  // Ignore that session (and older ones) without refreshing the watchdog.
+  if(l.retiredSession!==null){
+    const advance=(frame.session-l.retiredSession+16384)%16384;
+    if(advance===0||advance>=8192)return;
+  }
   if(session!==frame.session){
     if(session!==null){$("status").textContent="New trace session; start a fresh capture.";l.capturing=false;clearInterval(l.timer);paint();return;}
-    session=frame.session;last=null;
+    session=frame.session;l.lastSession=session;last=null;
   }
   if(last!==null){const diff=(frame.frame-last+16384)%16384;if(!diff||diff>8192)return;gaps+=diff-1;}
   else gaps+=frame.frame; // firmware starts from frame zero
@@ -45,7 +52,7 @@ $("connect").onclick=async()=>{
   try{
     const device=await navigator.bluetooth.requestDevice({filters:[{services:[MIDI_SERVICE]}]});
     if(epoch!==connectEpoch)return;
-    l={device,capturing:false,ready:false,busy:false,timer:null};
+    l={device,capturing:false,ready:false,busy:false,timer:null,lastSession:null,retiredSession:null};
     link=l;l.decoder=new BleTraceDecoder(frame=>record(l,frame));
     l.lost=()=>retire(l,"Bluetooth disconnected — trace retained");
     device.addEventListener("gattserverdisconnected",l.lost);
@@ -61,6 +68,7 @@ $("connect").onclick=async()=>{
 };
 $("start").onclick=async()=>{
   const l=link;if(!l?.ready||l.capturing||l.busy)return;
+  l.retiredSession=l.lastSession;
   frames=[];count=0;session=last=null;gaps=localLost=remoteLost=0;$("events").textContent="";
   l.decoder.reset();l.capturing=true;l.busy=true;l.lastFrame=performance.now();paint();
   $("status").textContent="Waiting for diagnostic frames…";
