@@ -74,10 +74,18 @@ static uint32_t ss_check(uint32_t pack, uint32_t slot, unsigned armed)
     return 0;
 }
 
+/* Stock 5706 sets this byte at 0803fe7a and clears it at 0803fe94
+ * after END restores the borrowed project RAM. A valid RUSE header
+ * alone cannot prove that the file service has released the store. */
+static uint32_t ss_file_busy(void)
+{
+    return link(0x20006de8u, 0) & 255;
+}
+
 static uint32_t stock_validate(uint32_t pack, uint32_t slot)
 {
     struct state *s = region();
-    if (!s || s->stock_save[SS_PHASE] != SS_IDLE) return 3;
+    if (!s || s->stock_save[SS_PHASE] != SS_IDLE || ss_file_busy()) return 3;
     return ss_check(pack, slot, 0);
 }
 
@@ -96,7 +104,7 @@ static uint32_t stock_start(uint32_t pack, uint32_t slot)
     uint32_t ctx = link(BTN_CELL, 4), store = ss_store(pack, slot);
     if (!store) return 6;
     ss_tap(ctx);
-    error = ss_check(pack, slot, 1);
+    error = ss_file_busy() ? 3 : ss_check(pack, slot, 1);
     if (error || link(BTN_CELL, 4) != ctx || ss_store(pack, slot) != store) {
         /* The first tap may have armed SAVE. Never tap again to clean up. */
         q[SS_PHASE] = SS_EXPIRED;
@@ -137,7 +145,7 @@ static uint32_t ss_target(uint32_t fil, uint32_t slot)
 static uint32_t ss_current(volatile uint32_t *q)
 {
     uint32_t ctrl = link(link(BTN_CELL, 4), 0);
-    return link(ctrl, 0) == CTRL_VT && ss_stopped(ctrl) &&
+    return !ss_file_busy() && link(ctrl, 0) == CTRL_VT && ss_stopped(ctrl) &&
            ss_store(q[SS_PACK], q[SS_SLOT]) == q[SS_STORE];
 }
 
