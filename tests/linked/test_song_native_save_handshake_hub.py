@@ -30,6 +30,7 @@ def instrument(folder, preflight=False, managed=False):
 #include "song-native-save-handshake.h"
 static struct sns_gate ns_test_gate;
 static void ns_test_frame(unsigned n);
+static void ns_test_disconnect(void);
 static void ns_test_confirm(void);
 static int ns_test_take_title(void);
 static int ns_test_poll(void);
@@ -49,6 +50,9 @@ static void ns_m_fail(void);
             '#include "hub-song-browser.h"\n' + f"#define NS_TEST_PREFLIGHT {int(preflight)}\n" + header.read_text())
     probe = 'else if(!strcmp(what,"direct_job"))*got=direct.job;'
     replace("app.c", probe, probe + '''
+    else if(!strcmp(what,"ns_phase"))*got=ns_test_gate.phase;
+    else if(!strcmp(what,"ns_named_snap"))*got=ns_name.length;
+    else if(!strcmp(what,"ns_locked"))*got=direct.status && !strcmp(direct.status,"Rhythm Save Lock");
     else if(!strcmp(what,"ns_result"))*got=sc.title && sc.stage==SC_DONE;
     else if(!strcmp(what,"ns_editor"))*got=sb() && sb()->title_edit;
     else if(!strcmp(what,"ns_probe"))*got=ns_test_probe();
@@ -95,6 +99,8 @@ static void ns_m_fail(void);
                 "static void sc_finish(unsigned stage,const char *msg){\n    ns_m_title_done(&stage,&msg);")
     frame = "static void direct_finish_frame(unsigned n){"
     replace("direct-rhythm.h", frame, frame + "\n    ns_test_frame(n);")
+    detached = "        if(was_rhythm){"
+    replace("direct-rhythm.h", detached, detached + "\n            ns_test_disconnect();")
     poll = "static void hpf_poll(void){"
     replace("hub-parts-file.h", poll, poll + "\n    if(ns_test_poll())return;")
     listed = "static void hpf_list_done(void){"
@@ -133,7 +139,7 @@ class NativeSaveHub(knobs.BuddyPlayKnobHub):
         with patch("shutil.copytree", side_effect=with_gate):
             super().setUpClass()
 
-    def delayed(self, title=False):
+    def probe_ready(self, title=False, refusal=None):
         c = self.joined_rig()
         if title:
             c.fm1_turn("K4", -1)
@@ -147,12 +153,18 @@ class NativeSaveHub(knobs.BuddyPlayKnobHub):
                 return answer(msg)
             requests.append(msg)
             if msg[8] == 0:
+                if refusal is not None:
+                    return [PREFIX + [3] + msg[9:16] + [refusal] + [0]*5 + [247]]
                 return [PREFIX + [1] + msg[9:]]
             return []
 
         c.card.answer = peer
         self.assertEqual(c.fm1_value("ns_probe"), 1)
         c.pump(100)
+        return c, requests
+
+    def delayed(self, title=False):
+        c, requests = self.probe_ready(title)
         if title:
             self.assertEqual(c.fm1_value("ns_editor"), 1)
             c.fm1_tap("SEL")
@@ -171,6 +183,34 @@ class NativeSaveHub(knobs.BuddyPlayKnobHub):
         crc = zlib.crc32(raw)
         result = PREFIX + [3] + address + [0] + [(crc >> i) & 127 for i in (28, 21, 14, 7, 0)] + [247]
         return c, requests, result, crc
+
+    def test_probe_refusal_preserves_draft_and_ignores_late_ready(self):
+        for status in (1, 2, 3):
+            with self.subTest(status=status):
+                c, requests = self.probe_ready(title=True, refusal=status)
+                self.assertEqual(c.fm1_value("ns_locked"), int(status == 2))
+                c._hub_in(PREFIX + [1] + requests[0][9:])
+                c.pump(100)
+                c.fm1_tap("SAVE")
+                c.pump(300)
+                self.assertEqual(c.fm1_value("ns_editor"), 1)
+                self.assertEqual(c.fm1_value("ns_held"), 0)
+                self.assertEqual(len(requests), 1)
+                self.assertFalse(c.card.writes)
+
+    def test_save_lock_releases_frozen_song_and_ignores_late_success(self):
+        c, requests, result, _ = self.delayed(title=True)
+        reads = len(c.card.reads)
+        c._hub_in(result[:16] + [2] + [0]*5 + [247])
+        c.pump(100)
+        self.assertEqual(c.fm1_value("ns_locked"), 1)
+        self.assertEqual(c.fm1_value("ns_held"), 0)
+        self.assertEqual(c.fm1_value("ns_named_snap"), 0)
+        c._hub_in(result)
+        c.pump(1000)
+        self.assertEqual(len(c.card.reads), reads)
+        self.assertFalse(c.card.writes)
+        self.assertEqual(len(requests), 2)
 
     def test_probe_timeout_keeps_editor_and_stale_ready_cannot_authorize_retry(self):
         c = self.joined_rig()

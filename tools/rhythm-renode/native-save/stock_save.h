@@ -7,6 +7,14 @@
 enum { SS_PHASE, SS_PACK, SS_SLOT, SS_STORE, SS_FIL, SS_CRC, SS_TIME, SS_ERROR };
 enum { SS_IDLE, SS_AWAIT, SS_WRITING, SS_WROTE, SS_SYNCED, SS_FAILED, SS_EXPIRED };
 
+/* In paired 5706 boots, Shift+Save toggles bit 0 of project field 2
+ * (stock guard at 0804ed98). An unreadable observer also has bit 0 set. */
+static uint32_t ss_permission(uint32_t flags, uint32_t project)
+{
+    if (flags == 0xffffffffu || !(flags & 8) || project == 0xffffffffu) return 1;
+    return (project & 1) ? 2 : 0;
+}
+
 static uint32_t ss_observe(uint32_t obj, unsigned i)
 {
     uint32_t p = link(obj, 12 + 4 * ((link(obj, 4) >> i) & 1u));
@@ -69,9 +77,7 @@ static uint32_t ss_check(uint32_t pack, uint32_t slot, unsigned armed)
         (ss_observe(link(save, 0x14), 1) & 255)) return 3;
     if ((ss_observe(link(save, 0x18), 11) & 255) != slot) return 6;
     uint32_t flags = ss_observe(link(save, 0x24), 0);
-    if (flags == 0xffffffffu || !(flags & 8) || (ss_observe(link(save, 0x18), 2) & 1))
-        return 1; /* stock refusal, not independent proof of lock */
-    return 0;
+    return ss_permission(flags, ss_observe(link(save, 0x18), 2));
 }
 
 /* Stock 5706 sets this byte at 0803fe7a and clears it at 0803fe94

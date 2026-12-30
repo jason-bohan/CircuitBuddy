@@ -3,8 +3,9 @@
  * opt-in candidate title binding in the managed temporary host only.
  * Only a first title explicitly confirmed at SAVE can be published.
  * No production routing or whole-song hardware proof. */
+static uint32_t ns_link_epoch=1;
 static struct sns_context ns_test_live(void){
-    return (struct sns_context){1,direct.pack,direct.project,
+    return (struct sns_context){ns_link_epoch,direct.pack,direct.project,
         direct.connected && direct.have_pack && direct.known_project && !direct.parts_parked && sb_stopped()};
 }
 static uint32_t ns_test_lease(void){
@@ -27,7 +28,11 @@ static int ns_pf_match(void){
         live.pack==ns_pf_target.pack && live.slot==ns_pf_target.slot &&
         ns_test_lease()==ns_pf_lease && ns_pf_lease;
 }
+/* The name comes from the real editor. Keep a private copy across both
+   verified writes, then use the guarded title writer exactly once. */
+static struct song_name_editor ns_name;
 static void ns_test_drop(void){
+    ns_name.length=0;
     unsigned pf=ns_pf_phase;
     if(pf && (prg_owner()==PRG_PARTS || direct.job==DR_PART_LIST))direct_end();
     ns_pf_phase=NSP_IDLE;ns_pf_final=0;
@@ -39,13 +44,17 @@ static void ns_test_drop(void){
         bp_store_drop_snapshot();bs_join_status(BS_REFUSED,"Native SAVE unverified");
     }else if(pf){bp_store_drop_snapshot();bs_join_status(BS_REFUSED,"Native SAVE unverified");}
 }
-/* The name comes from the real editor. Keep a private copy across both
-   verified writes, then use the guarded title writer exactly once. */
-static struct song_name_editor ns_name;
 /* Candidate title-binding publication, isolated to the opt-in host. Knobs
    remains uncommitted until the actual title writer verifies every byte. */
 enum { NSM_IDLE, NSM_PENDING, NSM_COMPLETE, NSM_PARTIAL };
 static unsigned ns_m_state;
+/* The disconnected host skips hpf_poll. Retire the lease while the old
+   pages are still owned, retaining the transaction ID and its outcome. */
+static void ns_test_disconnect(void){
+    if(++ns_link_epoch==0)++ns_link_epoch;
+    if(sns_pending(&ns_test_gate) || ns_pf_phase || ns_name.length)ns_test_drop();
+    if(ns_m_state==NSM_PENDING)ns_m_state=NSM_PARTIAL;
+}
 #if NS_TEST_MANAGED
 static int ns_m_prepare(void){
     if(!ns_name.length)return 1;
@@ -96,7 +105,7 @@ static void ns_m_title_done(unsigned *stage,const char **msg){
 #endif
 static void ns_pf_fail(const char *why){
     unsigned post=ns_test_gate.phase==SNS_VERIFIED;
-    ns_pf_refused=1;ns_name.length=0;ns_test_drop();
+    ns_pf_refused=1;ns_test_drop();
     bs_join_status(BS_REFUSED,post?"Native saved; Buddy preflight refused":why);
 }
 static int ns_pf_start(unsigned post){
@@ -259,7 +268,11 @@ static void ns_test_frame(unsigned n){
     unsigned before=ns_test_gate.phase;
     sns_receive(&ns_test_gate,&live,plat_ms(),msg,n+1);
     if(!sns_pending(&ns_test_gate)){
-        if(ns_pf_phase)ns_pf_fail("SAVE readiness unverified");else ns_test_drop();return;
+        if(ns_pf_phase)ns_pf_fail("SAVE readiness unverified");else ns_test_drop();
+        /* Only an explicit, validated refusal establishes Save Lock. */
+        if(ns_test_gate.phase==SNS_REFUSED && ns_test_gate.status==SNS_LOCKED)
+            direct_status("Rhythm Save Lock");
+        return;
     }
     if(before!=SNS_SENT || ns_test_gate.phase!=SNS_READBACK)return;
     struct sb_state *s=sb();struct song_native_deps *d=sb_deps(s);

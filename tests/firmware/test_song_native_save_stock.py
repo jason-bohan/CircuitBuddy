@@ -19,10 +19,12 @@ static struct state *region(void) { return &guest; }
 static uint32_t now, current, target, offset, short_write, write_error, sync_error, writes, syncs;
 #define NS_TICK() now
 enum { FIL = 42, STORE = 73, SLOT = 5, BTN_CELL = 123, CTRL_VT = 88 };
+static uint32_t ss_permission(uint32_t flags, uint32_t project);
+static uint32_t project_flags;
 static uint32_t taps, armed_store, arm_error, session, open_on_arm;
 static uint32_t ss_check(uint32_t pack, uint32_t slot, unsigned armed) {
     assert(pack == 7 && slot == SLOT);
-    return armed ? arm_error : 0;
+    return armed ? arm_error : ss_permission(15, project_flags);
 }
 static uint32_t ss_store(uint32_t pack, uint32_t slot) {
     assert(pack == 7 && slot == SLOT);
@@ -73,6 +75,16 @@ static void begin(void) {
     assert(stock_start(7, SLOT) == 3 && taps == 2);
     current = target = 1;
     writes = syncs = offset = short_write = write_error = sync_error = 0;
+}
+static void locked(void) {
+    assert(ss_permission(15, 0x6281c) == 0);
+    assert(ss_permission(7, 0x6281d) == 1);
+    assert(ss_permission(UINT32_MAX, 0x6281d) == 1);
+    assert(ss_permission(15, UINT32_MAX) == 1);
+    project_flags = 0x6281d;
+    assert(stock_validate(7, SLOT) == 2);
+    assert(stock_start(7, SLOT) == 2);
+    assert(!taps && !writes && !syncs && guest.stock_save[SS_PHASE] == SS_IDLE);
 }
 static void arming(void) {
     for (unsigned i = 0; i < 3; ++i) {
@@ -208,6 +220,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[1], "late")) late();
     else if (!strcmp(argv[1], "repeated")) repeated();
     else if (!strcmp(argv[1], "resync")) resync();
+    else if (!strcmp(argv[1], "locked")) locked();
     else if (!strcmp(argv[1], "arming")) arming();
     else if (!strcmp(argv[1], "borrowed")) borrowed();
     else return 2;
@@ -239,6 +252,9 @@ class StockSaveHooks(unittest.TestCase):
         source.write_text(STUBS + constants + start + "static uint8_t project[SS_BYTES];\n" + hooks + CASES)
         subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
                         f"-DEXPECTED_CRC={crc}u", str(source), "-o", str(cls.binary)], check=True)
+
+    def test_save_lock_refuses_before_first_tap_and_invalid_observers_are_not_lock(self):
+        subprocess.run([self.binary, "locked"], check=True)
 
     def test_arm_refused_or_project_store_changed(self):
         subprocess.run([self.binary, "arming"], check=True)
