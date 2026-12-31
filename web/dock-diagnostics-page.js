@@ -2,6 +2,7 @@ import {MIDI_SERVICE,MIDI_CHAR,traceRequest,BleTraceDecoder,describeEvent} from 
 const $=id=>document.getElementById(id);
 let link=null,connecting=false,connectEpoch=0,frames=[],count=0,session=null,last=null,gaps=0,localLost=0,remoteLost=0;
 const LIMIT=4096;
+let previousTrace=false;  // retained export while a requested replacement has no accepted frame
 // Only an accepted same-session empty frame shows the firmware queue was
 // empty at that observed boundary. This is not a flush or completion receipt.
 function traceTail(){
@@ -13,12 +14,14 @@ function paint(){
   $("start").disabled=!link||!link.ready||link.capturing||link.busy;
   $("stop").disabled=!link?.capturing;
   $("download").disabled=!frames.length;
+  $("download").textContent=previousTrace?"Download previous trace JSON":"Download trace JSON";
   const tail=traceTail();
-  $("tail").textContent=tail.lastFrame===null?"No trace tail":
+  const prefix=previousTrace?"Previous trace · ":"";
+  $("tail").textContent=prefix+(tail.lastFrame===null?"No trace tail":
     tail.queueSeenEmpty?`Queue seen empty at frame ${tail.lastFrame} — check expected events and loss.`:
-    link?.capturing?"Partial snapshot — wait for an empty heartbeat, then download again.":
-      "Partial snapshot — no trailing empty heartbeat received.";
-  $("loss").textContent=session===null?"No trace":`Session ${session} · firmware lost: ${remoteLost}${remoteLost===16383?" or more":""} · missing frames: ${gaps} · viewer dropped: ${localLost}`;
+    link?.capturing&&!previousTrace?"Partial snapshot — wait for an empty heartbeat, then download again.":
+      "Partial snapshot — no trailing empty heartbeat received.");
+  $("loss").textContent=session===null?"No trace":`${prefix}Session ${session} · firmware lost: ${remoteLost}${remoteLost===16383?" or more":""} · missing frames: ${gaps} · viewer dropped: ${localLost}`;
 }
 function record(l,frame){
   if(link!==l || !l.capturing)return;
@@ -28,6 +31,12 @@ function record(l,frame){
   if(l.retiredSession!==null){
     const advance=(frame.session-l.retiredSession+16384)%16384;
     if(advance===0||advance>=8192)return;
+  }
+  // A Start write is not a receipt. Only a decoded, non-retired frame
+  // replaces the last exportable capture, even when that frame is empty.
+  if(l.awaitingFrame){
+    l.awaitingFrame=false;previousTrace=false;
+    frames=[];count=0;session=last=null;gaps=localLost=remoteLost=0;
   }
   if(session!==frame.session){
     if(session!==null){$("status").textContent="New trace session; start a fresh capture.";l.capturing=false;clearInterval(l.timer);paint();return;}
@@ -63,7 +72,7 @@ $("connect").onclick=async()=>{
   try{
     const device=await navigator.bluetooth.requestDevice({filters:[{services:[MIDI_SERVICE]}]});
     if(epoch!==connectEpoch)return;
-    l={device,capturing:false,ready:false,busy:false,timer:null,lastSession:null,retiredSession:null};
+    l={device,capturing:false,ready:false,busy:false,timer:null,lastSession:null,retiredSession:null,awaitingFrame:false};
     link=l;l.decoder=new BleTraceDecoder(frame=>record(l,frame));
     l.lost=()=>retire(l,"Bluetooth disconnected — trace retained");
     device.addEventListener("gattserverdisconnected",l.lost);
@@ -80,7 +89,7 @@ $("connect").onclick=async()=>{
 $("start").onclick=async()=>{
   const l=link;if(!l?.ready||l.capturing||l.busy)return;
   l.retiredSession=l.lastSession;
-  frames=[];count=0;session=last=null;gaps=localLost=remoteLost=0;$("events").textContent="";
+  previousTrace=frames.length>0;l.awaitingFrame=true;
   l.decoder.reset();l.capturing=true;l.busy=true;l.lastFrame=performance.now();paint();
   $("status").textContent="Waiting for diagnostic frames…";
   try{
@@ -114,7 +123,7 @@ $("stop").onclick=async()=>{
 $("disconnect").onclick=()=>{if(link)retire(link,"Disconnected — trace retained");};
 $("download").onclick=()=>{
   const blob=new Blob([JSON.stringify({schema:"circuitbuddy-dock-trace-v1",session,gaps,localLost,remoteLost,tail:traceTail(),frames},null,2)],{type:"application/json"});
-  const u=URL.createObjectURL(blob);const a=document.createElement("a");a.href=u;a.download="circuitbuddy-dock-trace.json";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);
+  const u=URL.createObjectURL(blob);const a=document.createElement("a");a.href=u;a.download=previousTrace?"circuitbuddy-dock-trace-previous.json":"circuitbuddy-dock-trace.json";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);
 };
 window.addEventListener("pagehide",()=>{connectEpoch++;connecting=false;if(link)retire(link,"Disconnected");});
 paint();

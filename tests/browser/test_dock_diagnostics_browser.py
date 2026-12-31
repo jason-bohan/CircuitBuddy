@@ -31,6 +31,7 @@ FIXTURE = r"""
   characteristic.startNotifications=async()=>characteristic;
   characteristic.writeValueWithoutResponse=async bytes=>{
     fixture.sent.push(Array.from(bytes));
+    if(bytes[6]===3 && fixture.rejectStart){fixture.rejectStart=false;throw Error("Start write rejected");}
     if(bytes[6]===3 && fixture.sent.filter(a=>a[6]===3).length===1)queueMicrotask(()=>fixture.frame(0,0,208,fixture.initialSession??1));
     if(fixture.pending)await new Promise(resolve=>{fixture.resolve=resolve;});
   };
@@ -119,16 +120,25 @@ class DockDiagnosticsBrowser(unittest.TestCase):
                             page.locator("#connect").click()
                             page.locator("#start").click()
                             expect(page.locator("#loss")).to_contain_text(f"Session {old} ·")
+                            page.evaluate("(s) => testRig.empty(1,0,s)", old)
                             page.locator("#stop").click()
                             expect(page.locator("#status")).to_have_text("Trace stopped")
+                            with page.expect_download() as download:
+                                page.locator("#download").click()
+                            previous = download.value.path().read_bytes()
                             page.locator("#start").click()
                             # A fragment already queued by the old session arrives first.
                             page.evaluate("(old) => testRig.frame(1,4,128,old)", old)
                             expect(page.locator("#status")).to_contain_text("Waiting for diagnostic frames")
-                            expect(page.locator("#download")).to_be_disabled()
+                            expect(page.locator("#download")).to_be_enabled()
+                            expect(page.locator("#loss")).to_contain_text("Previous trace")
+                            with page.expect_download() as download:
+                                page.locator("#download").click()
+                            self.assertEqual(download.value.path().read_bytes(), previous)
                             # First real frame is #2; account for missing frame zero and one.
                             page.evaluate("(fresh) => testRig.frame(2,0,64,fresh)", new)
                             expect(page.locator("#loss")).to_contain_text(f"Session {new} ·")
+                            expect(page.locator("#loss")).not_to_contain_text("Previous trace")
                             expect(page.locator("#loss")).to_contain_text("missing frames: 2")
                             # Delayed old data must not terminate the active new capture.
                             page.evaluate("(old) => testRig.frame(3,4,128,old)", old)
@@ -157,6 +167,9 @@ class DockDiagnosticsBrowser(unittest.TestCase):
                             expect(page.locator("#loss")).to_contain_text(f"Session {old} ·")
                             page.locator("#stop").click()
                             expect(page.locator("#status")).to_have_text("Trace stopped")
+                            with page.expect_download() as download:
+                                page.locator("#download").click()
+                            previous = download.value.path().read_bytes()
                             page.locator("#start").click()
                             # If the stop never reached firmware, stale same-session
                             # traffic cannot keep the viewer alive indefinitely.
@@ -164,10 +177,113 @@ class DockDiagnosticsBrowser(unittest.TestCase):
                             page.evaluate("(s) => testRig.frame(1,0,16,s)", old)
                             page.clock.fast_forward(3000)
                             expect(page.locator("#status")).to_contain_text("No diagnostic frames")
-                            expect(page.locator("#download")).to_be_disabled()
+                            expect(page.locator("#download")).to_be_enabled()
+                            expect(page.locator("#loss")).to_contain_text("Previous trace")
+                            expect(page.locator("#tail")).to_contain_text("Partial snapshot")
+                            expect(page.locator("#tail")).not_to_contain_text("wait for an empty heartbeat")
+                            with page.expect_download() as download:
+                                page.locator("#download").click()
+                            self.assertEqual(download.value.path().read_bytes(), previous)
                             expect(page.locator("#start")).to_be_enabled()
+                            # A later valid empty frame zero is enough to establish a fresh capture.
+                            page.locator("#start").click()
+                            page.evaluate("(s) => testRig.empty(0,0,s)", new)
+                            expect(page.locator("#loss")).not_to_contain_text("Previous trace")
+                            with page.expect_download() as download:
+                                page.locator("#download").click()
+                            fresh = json.loads(download.value.path().read_text())
+                            self.assertEqual(fresh["session"], new)
+                            self.assertEqual([fresh[k] for k in ("gaps", "localLost", "remoteLost")], [0, 0, 0])
+                            self.assertEqual(fresh["tail"], {"lastFrame": 0, "queueSeenEmpty": True})
+                            self.assertEqual(len(fresh["frames"]), 1)
+                            self.assertEqual(fresh["frames"][0]["events"], [])
                             self.assertEqual(errors, [])
                             page.close()
+            finally:
+                server.shutdown()
+                worker.join()
+
+    def test_failed_or_cancelled_start_preserves_previous_export(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(WEB))
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None
+                ) as browser:
+                    page = browser.new_page(accept_downloads=True)
+                    page.add_init_script(FIXTURE)
+                    page.goto(f"http://127.0.0.1:{server.server_port}/dock-diagnostics.html")
+                    page.locator("#connect").click()
+                    page.locator("#start").click()
+                    expect(page.locator("#events")).to_contain_text("Buddy Play voices")
+                    page.evaluate("testRig.frame(2,3,128); testRig.empty(3,3)")
+                    page.locator("#stop").click()
+                    expect(page.locator("#status")).to_have_text("Trace stopped")
+
+                    def snapshot(previous=False):
+                        sent = page.evaluate("testRig.sent")
+                        with page.expect_download() as download:
+                            page.locator("#download").click()
+                        self.assertEqual(download.value.suggested_filename,
+                                         "circuitbuddy-dock-trace-previous.json" if previous else
+                                         "circuitbuddy-dock-trace.json")
+                        self.assertEqual(page.evaluate("testRig.sent"), sent)
+                        return download.value.path().read_bytes()
+
+                    previous = snapshot()
+                    previous_events = page.locator("#events").inner_text()
+                    page.evaluate("testRig.rejectStart=true")
+                    page.locator("#start").click()
+                    expect(page.locator("#status")).to_contain_text("Start write rejected")
+
+                    def retained():
+                        expect(page.locator("#download")).to_be_enabled()
+                        expect(page.locator("#download")).to_contain_text("previous")
+                        expect(page.locator("#loss")).to_contain_text("Previous trace")
+                        expect(page.locator("#tail")).to_contain_text("Queue seen empty")
+                        self.assertEqual(page.locator("#events").inner_text(), previous_events)
+                        self.assertEqual(snapshot(previous=True), previous)
+
+                    retained()
+                    # Reconnect and explicitly Stop before a first valid frame.
+                    page.locator("#connect").click()
+                    page.locator("#start").click()
+                    expect(page.locator("#status")).to_contain_text("Waiting for diagnostic frames")
+                    retained()
+                    page.locator("#stop").click()
+                    expect(page.locator("#status")).to_have_text("Trace stopped")
+                    retained()
+                    # Stop during an unresolved Start write retires the link. A late
+                    # resolution cannot clear the evidence or start a keepalive timer.
+                    page.evaluate("testRig.pending=true")
+                    page.locator("#start").click()
+                    expect(page.locator("#status")).to_contain_text("Waiting for diagnostic frames")
+                    page.locator("#stop").click()
+                    expect(page.locator("#status")).to_contain_text("Bluetooth disconnected")
+                    page.evaluate("testRig.pending=false; testRig.resolve()")
+                    retained()
+                    # A disconnect while waiting also keeps the export intact.
+                    page.locator("#connect").click()
+                    page.locator("#start").click()
+                    page.evaluate("testRig.disconnect()")
+                    expect(page.locator("#status")).to_contain_text("disconnected")
+                    retained()
+                    # Reboot/reconnect may restart the firmware session number.
+                    page.locator("#connect").click()
+                    page.locator("#start").click()
+                    page.evaluate("testRig.empty(0,0,1)")
+                    expect(page.locator("#status")).to_contain_text("Trace active")
+                    expect(page.locator("#loss")).not_to_contain_text("Previous trace")
+                    expect(page.locator("#download")).to_have_text("Download trace JSON")
+                    fresh = json.loads(snapshot())
+                    self.assertEqual([fresh[k] for k in ("session", "gaps", "localLost", "remoteLost")], [1, 0, 0, 0])
+                    self.assertEqual(fresh["tail"], {"lastFrame": 0, "queueSeenEmpty": True})
+                    self.assertEqual(len(fresh["frames"]), 1)
+                    self.assertEqual(fresh["frames"][0]["events"], [])
             finally:
                 server.shutdown()
                 worker.join()
