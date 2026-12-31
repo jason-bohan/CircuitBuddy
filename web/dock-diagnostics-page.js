@@ -2,11 +2,22 @@ import {MIDI_SERVICE,MIDI_CHAR,traceRequest,BleTraceDecoder,describeEvent} from 
 const $=id=>document.getElementById(id);
 let link=null,connecting=false,connectEpoch=0,frames=[],count=0,session=null,last=null,gaps=0,localLost=0,remoteLost=0;
 const LIMIT=4096;
+// Only an accepted same-session empty frame shows the firmware queue was
+// empty at that observed boundary. This is not a flush or completion receipt.
+function traceTail(){
+  const frame=frames[frames.length-1];
+  return {lastFrame:frame?.frame??null,queueSeenEmpty:frame?.events.length===0};
+}
 function paint(){
   $("connect").disabled=!!link||connecting;$("disconnect").disabled=!link;
   $("start").disabled=!link||!link.ready||link.capturing||link.busy;
   $("stop").disabled=!link?.capturing;
   $("download").disabled=!frames.length;
+  const tail=traceTail();
+  $("tail").textContent=tail.lastFrame===null?"No trace tail":
+    tail.queueSeenEmpty?`Queue seen empty at frame ${tail.lastFrame} — check expected events and loss.`:
+    link?.capturing?"Partial snapshot — wait for an empty heartbeat, then download again.":
+      "Partial snapshot — no trailing empty heartbeat received.";
   $("loss").textContent=session===null?"No trace":`Session ${session} · firmware lost: ${remoteLost}${remoteLost===16383?" or more":""} · missing frames: ${gaps} · viewer dropped: ${localLost}`;
 }
 function record(l,frame){
@@ -102,7 +113,7 @@ $("stop").onclick=async()=>{
 };
 $("disconnect").onclick=()=>{if(link)retire(link,"Disconnected — trace retained");};
 $("download").onclick=()=>{
-  const blob=new Blob([JSON.stringify({schema:"circuitbuddy-dock-trace-v1",session,gaps,localLost,remoteLost,frames},null,2)],{type:"application/json"});
+  const blob=new Blob([JSON.stringify({schema:"circuitbuddy-dock-trace-v1",session,gaps,localLost,remoteLost,tail:traceTail(),frames},null,2)],{type:"application/json"});
   const u=URL.createObjectURL(blob);const a=document.createElement("a");a.href=u;a.download="circuitbuddy-dock-trace.json";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);
 };
 window.addEventListener("pagehide",()=>{connectEpoch++;connecting=false;if(link)retire(link,"Disconnected");});
