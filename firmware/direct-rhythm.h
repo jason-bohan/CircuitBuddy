@@ -1112,6 +1112,9 @@ static int direct_event(uint32_t pkt){
     if(cin==10 && status==0xab && ((key==126 && v>=80 && v<=88) || ((key==124 || key==125) && v<128))){
         unsigned mask=key==126 ? (v==80?0:1u<<(v-81)) : ((key-124)<<7)|v;
         if(mask!=direct.bp_mask){
+            /* Removing the last lane is an explicit end to the Buddy Play input.
+               A nonzero lane change/temporary preset lookup is not. */
+            if(!mask)hp_buddy_leave();
             direct.bp_ready=0;
             if(direct.job==DR_PLAY_SETTINGS || direct.job==DR_PLAY_NAMES)direct_fail("Rhythm track changed");
             bp_store_cancel_recall();

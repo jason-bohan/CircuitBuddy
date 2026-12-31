@@ -503,6 +503,14 @@ static int hp_hub_connected(void){return direct.connected;}
    1 tap, 3 arm), as web/engine-slots.js record() does over the bridge. */
 static int hp_rec(unsigned slot,unsigned v){
     if(direct.connected && direct.parts_parked){direct_status("Project unknown - parts parked");return 1;}
+    /* Ending an existing Buddy pass is a local operation, even if preset
+       lookup or a temporarily unready nonzero route prevents new notes. */
+    if(slot==HP_BUDDY && (v==1 || v==3 || v==6)){
+        struct hp_dir *active=hp_table(0);
+        if(active && active->rec_slot==HP_BUDDY && active->rec_state!=HP_IDLE){
+            hp_buddy_leave();return 1;
+        }
+    }
     if(!direct.connected || slot<1 || slot>HP_BUDDY || !hp_plays(slot) || (v!=1 && v!=3 && v!=4 && v!=5 && v!=6))return 0;
     if(slot==HP_BUDDY && (v==4 || v==5)){direct_status("Buddy Play records Overdub");return 1;}
     if(v==4 || v==5){   /* K3 on the roll, or Rhythm REC held + 7/8: Overdub or Replace for this track */
