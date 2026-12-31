@@ -8,6 +8,7 @@ import unittest
 from test_chord_engine import run, sample, values
 from test_native_blunt import announcement, open_blunt
 
+ZERO_LANES = "usbh pkt 0aab7e50"    # 08blunt.mod: explicit no tracks
 BEACON = "usbh pkt 0aab7e56"          # 08blunt.mod: track 6 chosen (channel 10 in open_blunt)
 
 
@@ -127,6 +128,41 @@ class BuddyPlayHubParts(unittest.TestCase):
                           ["expect hub_part_rec 4", "expect hub_part_buddy_notes 0", "expect led_playing 1"] + STOP)
                 out, _, _ = run(script)
                 self.assertEqual(out.returncode, 0, out.stdout[-3000:] + out.stderr)
+
+    def test_zero_lanes_finishes_held_gate_and_no_latent_rec(self):
+        script = (ready() + REC_TAP + clocks(4, start=True) + ["key 7 down"] +
+                  clocks(10) + [ZERO_LANES, "wait 40", "expect cb_page 18",
+                    "expect hub_part_rec 4", "expect cb_record_lamp 0",
+                    "expect hub_part_buddy_gate 9", "expect led_playing 1"] +
+                  REC_TAP + ["expect hub_part_rec 4", "expect cb_record_lamp 0"] +
+                  ["usbh midi F8", "wait 20"] * 100 + ["key 7 up",
+                    "expect hub_part_buddy_gate 9", "expect hub_part_buddy_bars 1",
+                    "expect hub_part_buddy_notes 1", "expect led_playing 1"] + STOP)
+        out, _, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout[-3000:] + out.stderr)
+
+    def test_zero_lanes_disarms_before_start(self):
+        first_key = ["press REC", "press PLAY", "wait 100", "release PLAY", "release REC", "wait 40"]
+        for arm, state in ((REC_TAP, 1), (first_key, 2)):
+            with self.subTest(state=state):
+                script = (ready() + arm + [f"expect hub_part_rec {state}", ZERO_LANES,
+                    "wait 40", "expect hub_part_rec 4", "expect cb_record_lamp 0",
+                    "usbh midi FA", "wait 20", "key 7 down", "key 7 up",
+                    "expect hub_part_rec 4", "expect hub_part_buddy_notes 0",
+                    "expect led_playing 1"] + STOP)
+                out, _, _ = run(script)
+                self.assertEqual(out.returncode, 0, out.stdout[-3000:] + out.stderr)
+
+    def test_rec_tap_ends_pass_when_nonzero_route_temporarily_unready(self):
+        # A different nonzero lane starts a preset lookup, not an explicit removal.
+        # Merely becoming unready must not end REC, but REC itself must still work.
+        script = (ready() + REC_TAP + clocks(4, start=True) + ["key 7 down"] +
+                  clocks(6) + ["key 7 up", "usbh pkt 0aab7e55", "wait 20",
+                    "expect bp_ready 0", "expect hub_part_rec 3"] +
+                  REC_TAP + ["expect hub_part_rec 4", "expect cb_record_lamp 0",
+                    "expect hub_part_buddy_notes 1", "expect led_playing 1"] + STOP)
+        out, _, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout[-3000:] + out.stderr)
 
     def test_buddy_play_knob_page_does_not_finish_rec(self):
         script = (ready() + REC_TAP + clocks(4, start=True) + ["key 7 down"] + clocks(6) +

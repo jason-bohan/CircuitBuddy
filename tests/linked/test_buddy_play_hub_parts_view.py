@@ -69,7 +69,10 @@ class BuddyPlayHubPartsView(unittest.TestCase):
     def test_leaving_during_rec_finishes_the_pass_without_stopping_other_parts(self):
         self.check_view_playback(end_by_home=True)
 
-    def check_view_playback(self, end_by_home):
+    def test_last_blunt_lane_removed_during_rec_finishes_only_buddy_play(self):
+        self.check_view_playback(end_by_home=False, end_by_lane=True)
+
+    def check_view_playback(self, end_by_home, end_by_lane=False):
         c = Chain(self.host, {}, card=BP_CARD, hub=True)
         self.addCleanup(c.close)
         c.pump(1500)
@@ -84,9 +87,10 @@ class BuddyPlayHubPartsView(unittest.TestCase):
             c.rhythm_pad(pad); c.pump(80); c.rhythm_pad(pad, 0)
         c.pump(300)
         self.assertEqual(c.fm1_value("hub_part_notes"), 2)
-        # 08blunt.mod: tracks 4-6 play Buddy Play.
+        # 08blunt.mod: Track 4 alone for the last-lane test, tracks 4-6 otherwise.
         c.rhythm = RhythmStandin(image=BLUNT.read_bytes(), pack=7)
-        for i in (3, 4, 5):
+        lanes = (3,) if end_by_lane else (3, 4, 5)
+        for i in lanes:
             c.rhythm_tap(i)
         c.pump(3000)
         self.assertEqual(c.fm1_value("bp_ready"), 2, c.hub_log_text(40))
@@ -98,11 +102,17 @@ class BuddyPlayHubPartsView(unittest.TestCase):
         c.rhythm_start(); c.pump(400)
         c.fm1_key(7, 100); c.pump(150); c.fm1_key(7, 0)
         c.pump(600)
-        # Both gestures deliberately end the pass inside bar 1. HOME must not grow
-        # a silent bar with the REC lamp off or stop the other part.
+        # End the pass inside bar 1. Neither HOME nor last-lane removal should
+        # grow a silent bar or stop the other part.
         gate = c.fm1_value("hub_part_buddy_gate")
-        c.fm1_tap("HOME" if end_by_home else "REC")
-        if end_by_home:
+        if end_by_lane:
+            # The actual shipped module sends the zero-mask beacon, not a fabricated FM-1 reply.
+            c.rhythm_tap(lanes[0]); c.pump(100)
+            self.assertEqual(c.fm1_value("cb_page"), BUDDY_PLAY)
+            self.assertEqual(c.fm1_value("bp_ready"), 0)
+        else:
+            c.fm1_tap("HOME" if end_by_home else "REC")
+        if end_by_home or end_by_lane:
             self.assertEqual(c.fm1_value("cb_record_lamp"), 0)
             self.assertEqual(c.fm1_value("hub_part_rec"), 4)
             mark, plays = len(c.hub_log), c.fm1_value("hub_part_plays")
@@ -113,7 +123,15 @@ class BuddyPlayHubPartsView(unittest.TestCase):
             self.assertGreaterEqual(c.fm1_value("hub_part_plays") - plays, 4)
             self.assertEqual(onsets(c, mark)[0], [])
             self.assertFalse(c.card.writes)
+            if end_by_lane:
+                # REC with no lane must refuse a new pass, not arm a latent one.
+                c.fm1_tap("REC")
+                self.assertEqual(c.fm1_value("hub_part_rec"), 4)
+                self.assertEqual(c.fm1_value("cb_record_lamp"), 0)
         c.rhythm_stop(); c.pump(200)
+        if end_by_lane:
+            c.rhythm_tap(lanes[0]); c.pump(3000)
+            self.assertEqual(c.fm1_value("bp_ready"), 2, c.hub_log_text(40))
         if end_by_home:
             c.fm1_turn("PRESET", 1); c.pump(1500)
             self.assertEqual(c.fm1_value("cb_page"), BUDDY_PLAY)
@@ -170,11 +188,11 @@ class BuddyPlayHubPartsView(unittest.TestCase):
         _, sent = onsets(c, 0)
         ok, held = balanced(sent)
         self.assertTrue(ok, held)
-        if end_by_home:
-            # The navigation-ended pass remains one Undo, even after returning
+        if end_by_home or end_by_lane:
+            # The ended pass remains one Undo, even after returning
             # to Grid and then reopening Buddy Play, and leaves Track 3 intact.
             c.rhythm = RhythmStandin(image=BLUNT.read_bytes(), pack=7)
-            for i in (3, 4, 5):
+            for i in lanes:
                 c.rhythm_tap(i)
             c.pump(3000)
             self.assertEqual(c.fm1_value("bp_ready"), 2, c.hub_log_text(40))
