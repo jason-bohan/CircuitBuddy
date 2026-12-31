@@ -17,12 +17,16 @@ FIXTURE = r"""
     characteristic.value=new DataView(data.buffer);
     characteristic.dispatchEvent(new Event("characteristicvaluechanged"));
   };
-  fixture.frame=(seq=0,drop=0,mask=208,session=1)=>{
+  fixture.frame=(seq=0,drop=0,mask=208,session=1,kind=5)=>{
     // Actual BLE MIDI syntax: header+timestamp before F0 and F7.
     const frame=[240,125,70,83,54,session&127,session>>7,seq&127,seq>>7,drop&127,drop>>7,1,
-      10,0,0,0,0,5,1,mask&127,27,2,247];
+      10,0,0,0,0,kind,1,mask&127,27,2,247];
     notify([128,129,...frame.slice(0,16)]);
     notify([128,...frame.slice(16,-1),129,247]);
+  };
+  fixture.empty=(seq,drop=0,session=1)=>{
+    const frame=[240,125,70,83,54,session&127,session>>7,seq&127,seq>>7,drop&127,drop>>7,0];
+    notify([128,129,...frame,129,247]);
   };
   characteristic.startNotifications=async()=>characteristic;
   characteristic.writeValueWithoutResponse=async bytes=>{
@@ -164,6 +168,64 @@ class DockDiagnosticsBrowser(unittest.TestCase):
                             expect(page.locator("#start")).to_be_enabled()
                             self.assertEqual(errors, [])
                             page.close()
+            finally:
+                server.shutdown()
+                worker.join()
+
+    def test_export_distinguishes_partial_tail_from_observed_empty_queue(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(WEB))
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None
+                ) as browser:
+                    page = browser.new_page(accept_downloads=True)
+                    page.clock.install()
+                    page.add_init_script(FIXTURE)
+                    page.goto(f"http://127.0.0.1:{server.server_port}/dock-diagnostics.html")
+                    page.locator("#connect").click()
+                    page.locator("#start").click()
+                    expect(page.locator("#events")).to_contain_text("Buddy Play voices")
+                    page.evaluate("testRig.frame(1,0,0,1,7)")
+                    sent = page.evaluate("testRig.sent")
+
+                    def snapshot():
+                        with page.expect_download() as download:
+                            page.locator("#download").click()
+                        return json.loads(download.value.path().read_text())
+
+                    # No observed loss, but the job result is still queued.
+                    first = snapshot()
+                    self.assertEqual([first[k] for k in ("gaps", "localLost", "remoteLost")], [0, 0, 0])
+                    self.assertEqual([f["frame"] for f in first["frames"]], [0, 1])
+                    self.assertEqual(first["tail"], {"lastFrame": 1, "queueSeenEmpty": False})
+                    expect(page.locator("#tail")).to_contain_text("Partial snapshot")
+
+                    # Receiving the terminal event is not itself proof of a drained ring.
+                    page.evaluate("testRig.frame(2,0,0,1,8)")
+                    self.assertEqual(snapshot()["tail"], {"lastFrame": 2, "queueSeenEmpty": False})
+                    page.evaluate("testRig.empty(3)")
+                    expect(page.locator("#tail")).to_contain_text("Queue seen empty")
+                    drained = snapshot()
+                    self.assertEqual(drained["tail"], {"lastFrame": 3, "queueSeenEmpty": True})
+                    self.assertEqual(drained["frames"][-1]["events"], [])
+
+                    # An old heartbeat cannot certify later live activity.
+                    page.evaluate("testRig.frame(4,0,64)")
+                    page.evaluate("testRig.empty(3)")
+                    expect(page.locator("#tail")).to_contain_text("Partial snapshot")
+                    page.evaluate("testRig.disconnect()")
+                    expect(page.locator("#status")).to_contain_text("disconnected")
+                    expect(page.locator("#tail")).to_contain_text("Partial snapshot")
+                    after = snapshot()
+                    self.assertEqual(after["tail"], {"lastFrame": 4, "queueSeenEmpty": False})
+                    self.assertEqual([f["frame"] for f in after["frames"]], [0, 1, 2, 3, 4])
+                    # Export is local-only; no poll/flush commands were introduced.
+                    self.assertEqual(page.evaluate("testRig.sent"), sent)
             finally:
                 server.shutdown()
                 worker.join()
