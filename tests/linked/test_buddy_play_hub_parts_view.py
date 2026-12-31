@@ -64,6 +64,12 @@ class BuddyPlayHubPartsView(unittest.TestCase):
         cls.host = build_serve_host(cls.folder.name, hub=True)
 
     def test_leaving_the_page_and_buddy_grid_returning(self):
+        self.check_view_playback(end_by_home=False)
+
+    def test_leaving_during_rec_finishes_the_pass_without_stopping_other_parts(self):
+        self.check_view_playback(end_by_home=True)
+
+    def check_view_playback(self, end_by_home):
         c = Chain(self.host, {}, card=BP_CARD, hub=True)
         self.addCleanup(c.close)
         c.pump(1500)
@@ -92,8 +98,26 @@ class BuddyPlayHubPartsView(unittest.TestCase):
         c.rhythm_start(); c.pump(400)
         c.fm1_key(7, 100); c.pump(150); c.fm1_key(7, 0)
         c.pump(600)
-        c.fm1_tap("REC")                         # end the pass inside bar 1: a one-bar part
+        # Both gestures deliberately end the pass inside bar 1. HOME must not grow
+        # a silent bar with the REC lamp off or stop the other part.
+        gate = c.fm1_value("hub_part_buddy_gate")
+        c.fm1_tap("HOME" if end_by_home else "REC")
+        if end_by_home:
+            self.assertEqual(c.fm1_value("cb_record_lamp"), 0)
+            self.assertEqual(c.fm1_value("hub_part_rec"), 4)
+            mark, plays = len(c.hub_log), c.fm1_value("hub_part_plays")
+            c.pump(2 * BAR_MS)
+            self.assertEqual(c.fm1_value("hub_part_buddy_bars"), 1)
+            self.assertEqual(c.fm1_value("hub_part_buddy_gate"), gate)
+            self.assertEqual(c.fm1_value("led_playing"), 1)
+            self.assertGreaterEqual(c.fm1_value("hub_part_plays") - plays, 4)
+            self.assertEqual(onsets(c, mark)[0], [])
+            self.assertFalse(c.card.writes)
         c.rhythm_stop(); c.pump(200)
+        if end_by_home:
+            c.fm1_turn("PRESET", 1); c.pump(1500)
+            self.assertEqual(c.fm1_value("cb_page"), BUDDY_PLAY)
+            self.assertEqual(c.fm1_value("bp_ready"), 2, c.hub_log_text(40))
         self.assertEqual(c.fm1_value("hub_part_buddy_notes"), 1)
         self.assertEqual(c.fm1_value("hub_part_buddy_bars"), 1)
         self.assertEqual(c.fm1_value("hub_part_notes"), 3)   # Track 3's two and Buddy Play's one
@@ -146,6 +170,18 @@ class BuddyPlayHubPartsView(unittest.TestCase):
         _, sent = onsets(c, 0)
         ok, held = balanced(sent)
         self.assertTrue(ok, held)
+        if end_by_home:
+            # The navigation-ended pass remains one Undo, even after returning
+            # to Grid and then reopening Buddy Play, and leaves Track 3 intact.
+            c.rhythm = RhythmStandin(image=BLUNT.read_bytes(), pack=7)
+            for i in (3, 4, 5):
+                c.rhythm_tap(i)
+            c.pump(3000)
+            self.assertEqual(c.fm1_value("bp_ready"), 2, c.hub_log_text(40))
+            c.fm1_buttons("REC"); c.pump(1200); c.fm1_buttons(); c.pump(400)
+            self.assertEqual(c.fm1_value("hub_part_buddy_notes"), 0)
+            self.assertEqual(c.fm1_value("hub_part_notes"), 2)
+            self.assertFalse(c.card.writes)
 
 
 if __name__ == "__main__":

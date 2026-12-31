@@ -71,6 +71,7 @@ static void cb_kit_fx_reset(void){
 }
 static unsigned cb_replacing,cb_kit_pack;
 static void cb_enter(enum cb_page page);
+static void hp_buddy_leave(void);  /* hub-parts.h: finish Buddy REC before leaving its page */
 static unsigned panel_fine,panel_last_marker,panel_preview_since;
 static char panel_pack_name[96];
 static uint8_t panel_preview_peaks[200];
@@ -167,6 +168,7 @@ static void cb_select_take(unsigned slot){
 }
 static int lib_fetch(unsigned kind);
 static void cb_fetch(unsigned kind,unsigned continuing){
+    if(cb_page==CB_BUDDY_PLAY)hp_buddy_leave();
     cb_finish_capture();cb_editor_frames=0;
     cb_kind=kind;cb_token=cb_token%16383u+1;cb_seq=0;cb_loading=1;cb_received=0;cb_expected=0;cb_got_peaks=0;
     cb_stop_preview();cb_resample_keys=0;cb_sample_mode=CB_VOICE_BROWSER;cb_record=0;cb_take_play=0;
@@ -763,6 +765,7 @@ static int cb_resample_roll(enum cb_page page){
         cb_slot_kind==3 && track_focus==cb_slot_number-2 && track_kind[track_focus]==3;
 }
 static void cb_enter(enum cb_page page){
+    if(cb_page==CB_BUDDY_PLAY && page!=CB_BUDDY_PLAY)hp_buddy_leave();
     cb_direct_view=0;
     if((page!=CB_SYNTH && page!=CB_ROLL) || cb_slot_number!=1 || cb_slot_kind!=2)t2_pick_close();
     if(cb_track_fx && page!=cb_page){cb_track_fx=0;cb_dirty=1;}

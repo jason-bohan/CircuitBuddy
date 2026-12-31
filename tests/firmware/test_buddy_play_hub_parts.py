@@ -93,6 +93,49 @@ class BuddyPlayHubParts(unittest.TestCase):
         self.assertEqual(values(stdout, "hub_part_buddy_bars"), [2])
         self.assertEqual(len(note_ons(midi)), 2, midi)
 
+    def test_leaving_buddy_play_finishes_only_its_active_pass(self):
+        for exit_button in ("HOME", "FX", "EDIT", "SEQ"):
+            with self.subTest(exit_button=exit_button):
+                script = (ready() + REC_TAP + clocks(4, start=True) + ["key 7 down"] +
+                          clocks(6) + ["key 7 up"] + clocks(30) +
+                          ["expect cb_record_lamp 2", "expect hub_part_buddy_gate 5",
+                           "tap " + exit_button, "wait 40", "expect cb_record_lamp 0",
+                           "expect hub_part_rec 4", "expect led_playing 1"] + clocks(60) +
+                          ["expect hub_part_buddy_bars 1", "expect hub_part_buddy_notes 1",
+                           "expect hub_part_buddy_gate 5", "expect led_playing 1"] + STOP)
+                out, _, _ = run(script)
+                self.assertEqual(out.returncode, 0, out.stdout[-3000:] + out.stderr)
+
+    def test_leaving_buddy_play_finishes_a_held_note(self):
+        # The ending gesture closes the recorded gate just as a REC tap would,
+        # even if the player hasn't released the physical key yet.
+        for gesture in (REC_TAP, ["tap HOME", "wait 40"]):
+            with self.subTest(gesture=gesture):
+                script = (ready() + REC_TAP + clocks(4, start=True) + ["key 7 down"] +
+                          clocks(10) + gesture + ["expect hub_part_rec 4",
+                          "expect hub_part_buddy_gate 9"] + clocks(40) + ["key 7 up"] +
+                          ["expect hub_part_buddy_gate 9", "expect hub_part_buddy_notes 1"] + STOP)
+                out, _, _ = run(script)
+                self.assertEqual(out.returncode, 0, out.stdout[-3000:] + out.stderr)
+
+    def test_leaving_disarms_buddy_play_before_start(self):
+        first_key = ["press REC", "press PLAY", "wait 100", "release PLAY", "release REC", "wait 40"]
+        for arm, state in ((REC_TAP, 1), (first_key, 2)):
+            with self.subTest(state=state):
+                script = (ready() + arm + [f"expect hub_part_rec {state}", "tap HOME", "wait 40",
+                          "expect cb_record_lamp 0", "expect hub_part_rec 4"] + clocks(100, start=True) +
+                          ["expect hub_part_rec 4", "expect hub_part_buddy_notes 0", "expect led_playing 1"] + STOP)
+                out, _, _ = run(script)
+                self.assertEqual(out.returncode, 0, out.stdout[-3000:] + out.stderr)
+
+    def test_buddy_play_knob_page_does_not_finish_rec(self):
+        script = (ready() + REC_TAP + clocks(4, start=True) + ["key 7 down"] + clocks(6) +
+                  ["key 7 up", "spin SELECT 1", "wait 30", "expect cb_page 18",
+                   "expect hub_part_rec 3", "expect cb_record_lamp 2"] + clocks(90) +
+                  ["expect hub_part_buddy_bars 2"] + STOP)
+        out, _, _ = run(script)
+        self.assertEqual(out.returncode, 0, out.stdout[-3000:] + out.stderr)
+
     def test_a_part_made_while_playing_takes_the_shared_bar_phase(self):
         # REC on a running Rhythm makes the part (and the part table) mid-bar: its position
         # follows the bar the clock is in, so a key 40 pulses in lands on step 7, not step 1.
