@@ -370,6 +370,12 @@ static void hp_rec_state(struct hp_dir *d,unsigned slot,unsigned state){
     if(cb_page==CB_ROLL && hub_focus==slot && !(slot==1 && track_two_bass_armed))hp_show(slot,127);
     cb_dirty=1;
 }
+/* Buddy Play cannot record keys off its page. Finish just that pass (or disarm it)
+   before the REC lamp loses its focus; keep the take, gate, Undo and transport. */
+static void hp_buddy_leave(void){
+    struct hp_dir *d=hp_table(0);
+    if(d && d->rec_slot==HP_BUDDY && d->rec_state!=HP_IDLE)hp_rec_state(d,HP_BUDDY,HP_IDLE);
+}
 /* An engine switch must finish the old pass before changing its part
    identity; it is not a request to commit WTS back to the native project. */
 static int hp_t2_switch(void){
