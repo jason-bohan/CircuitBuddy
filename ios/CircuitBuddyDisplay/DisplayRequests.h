@@ -8,3 +8,10 @@ static inline int cb_display_request(unsigned long tick, bool logical, bool mirr
     if (logical) return -1;
     return tick % (mirror_ready ? 60 : 4) == 1 ? 1 : 0;
 }
+
+/* Logical STATUS is periodic even when the displayed page is unchanged.
+   Mirror-only peers may legitimately send nothing until a full refresh. */
+static inline bool cb_display_feed_lost(bool ready, bool logical,
+                                        double last_receipt, double now) {
+    return ready && logical && now - last_receipt >= 7.0;
+}
