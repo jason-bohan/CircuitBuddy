@@ -67,6 +67,47 @@ class BluetoothViewer(unittest.TestCase):
         extra = summarize(rows + [(180, OUT, frame(64)), (190, OUT, frame(65))])
         self.assertEqual(compare(extra, full)["result"], "different")
 
+    def test_closed_matching_file_headers_can_hide_lookup_failure(self):
+        rows = session(frame(4))
+        rows[2:2] = [(131, OUT, frame(11, 5, 7, 2)), (132, IN, frame(11, 5, 7, 1, 0)),
+                     (133, IN, frame(12, 5, 7, 1, *b"private"))]
+        reference = summarize(rows)
+        prefix = [(10, 64, 1, 0), (11, 4, 0, 0), (10, 11, 1, 0), (11, 11, 0, 0)]
+        end = (10, 65, 1, 0)
+        timeout = (9, 7, 1, 0)
+        expected = {"result": "inconclusive",
+                    "reason": "file operation order matched but FM-1 reported a job failure",
+                    "operations": 5}
+        failed = viewer(*prefix, timeout, end)
+        observed = bluetooth_report(failed)
+        self.assertEqual(observed["events"][-2]["detail"], "timeout")
+        self.assertEqual(compare(reference, observed), expected)
+        # Other failure reasons and even a later ready beacon cannot erase
+        # the failure recorded during the compared session.
+        for reason in (2, 3, 4, 5):
+            doc = viewer(*prefix, (9, 7, reason, 0), end, (5, 208, 6, 14))
+            self.assertEqual(compare(reference, bluetooth_report(doc)), expected)
+        matched = {"result": "same file operations", "operations": 5}
+        for doc in (viewer(*prefix, end), viewer(timeout, *prefix, end),
+                    viewer(*prefix, end, timeout)):
+            self.assertEqual(compare(reference, bluetooth_report(doc)), matched)
+        # An unrelated earlier failure does not make a clipped prefix different.
+        clipped = compare(reference, bluetooth_report(viewer(timeout, *prefix)))
+        self.assertEqual(clipped["reason"], "capture ended before file session closed")
+        # A failure in the second apparent success is still a failure.
+        second = summarize(rows + [(ms + 100, direction, data) for ms, direction, data in rows])
+        self.assertEqual(compare(second, bluetooth_report(viewer(*prefix, end, *prefix, timeout, end))),
+                         dict(expected, operations=10))
+        # The public offline CLI must not exit successfully for this trace.
+        with TemporaryDirectory() as folder:
+            raw, ref = Path(folder) / "capture.json", Path(folder) / "report.json"
+            raw.write_text(json.dumps(failed))
+            ref.write_text(json.dumps(reference))
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(main([str(raw), "--against", str(ref)]), 1)
+            self.assertEqual(json.loads(output.getvalue())["comparison"], expected)
+
     def test_loss_and_session_change_rejected(self):
         doc = viewer(*[(10, 64, 1, 0)] * 5)
         for field in ("gaps", "localLost", "remoteLost"):

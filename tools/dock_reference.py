@@ -248,11 +248,26 @@ def compare(reference, observed):
                     "observed": right[1], "direction": right[0]}
     length_difference = {"result": "different", "first_difference": min(len(expected), len(actual)) + 1,
                          "expected_operations": len(expected), "observed_operations": len(actual)}
+    # JOB_FAILED is omitted from the shared wire-operation list, but a
+    # failure inside a compared file session is evidence of an unsuccessful
+    # job. A submitted cleanup END does not acknowledge successful completion.
+    in_session_failure = False
+    if ble:
+        inside = False
+        for row in observed["events"]:
+            event = row["event"]
+            if event == "FILE_BEGIN":
+                inside = True
+            elif event == "FILE_END":
+                inside = False
+            elif event == "JOB_FAILED" and inside:
+                in_session_failure = True
+
     # V1 Bluetooth can export a loss-free prefix before the transfer ends.
     # A missing suffix alone does not distinguish a stall from an early export.
     # Retain recorded refusal/failure and USB's deterministic length comparison.
-    may_be_clipped = (ble and len(actual) < len(expected) and not any(
-        row["event"] in ("FILE_RESULT", "JOB_FAILED") for row in observed["events"]))
+    may_be_clipped = (ble and len(actual) < len(expected) and not in_session_failure
+                      and not any(row["event"] == "FILE_RESULT" for row in observed["events"]))
     if len(expected) != len(actual) and not may_be_clipped:
         return length_difference
     opened = False
@@ -273,6 +288,10 @@ def compare(reference, observed):
         return {"result": "inconclusive", "reason": "session still open"}
     if len(expected) != len(actual):
         return length_difference
+    if in_session_failure:
+        return {"result": "inconclusive",
+                "reason": "file operation order matched but FM-1 reported a job failure",
+                "operations": len(actual)}
     return {"result": "same file operations", "operations": len(actual)}
 
 
