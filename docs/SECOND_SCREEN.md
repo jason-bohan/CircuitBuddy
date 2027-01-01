@@ -89,7 +89,7 @@ Opening Kit sends eight names first. Each thumbnail fits its own peak amplitude 
 
 ## Native iPhone verification
 
-The app asks for logical state on connection and every two seconds. While waiting for HELLO it requests a pixel frame after one second and keeps the mirror alive. A later HELLO switches to native graphics. If a quick restart joins an existing logical subscription mid-stream, the app disconnects for five seconds so the FM-1 can issue a fresh HELLO on reconnection.
+The app asks for logical state on connection and every two seconds. While waiting for HELLO it requests a pixel frame after one second and keeps the mirror alive. A later HELLO switches to native graphics. If a quick restart joins an existing logical subscription mid-stream, the app disconnects for five seconds so the FM-1 can issue a fresh HELLO on reconnection. A ready logical display that receives no successfully decoded logical messages for seven seconds clears its picture and uses the same reconnect path, even if the MIDI endpoint still appears online. Periodic STATUS keeps idle pages fresh; legacy pixel-only refresh timing is unchanged.
 
 The host tests replay the four recorded scenarios through the same C decoder and layout functions used by the Xcode target. The zoom test checks the cursor at the midpoint of a visible range and outside it. UIKit, Core Graphics, signing and physical Bluetooth timing require Xcode and an iPhone.
 

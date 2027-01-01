@@ -34,6 +34,42 @@ static void test_request_and_hello(void) {
     assert(st.logical && st.version == 1);
 }
 
+static void test_logical_feed_watchdog(void) {
+    CBLogicalState saved = st;
+    cb_logical_reset(&st);
+    assert(feed(CB_MSG_HELLO, (uint8_t[]){1, 3}, 2));
+    assert(feed(CB_MSG_PAGE, (uint8_t[]){8, 3, 1, 7, 0}, 5));
+    double last = 10.0;
+    /* A quiet logical page receives periodic STATUS even with no edits.
+       Feed readiness is independent from whether outbound sends succeed. */
+    for (unsigned second = 11; second <= 30; second++) {
+        assert(!cb_display_feed_lost(true, st.logical, last, second));
+        if (feed(CB_MSG_STATUS, (uint8_t[]){42, 0, 0, 0, 0}, 5)) last = second;
+    }
+    /* Playback MIDI and diagnostics cannot prolong that decoded feed. */
+    uint8_t notes[] = {0x90, 60, 100, 0xf8, 0x80, 60, 0};
+    assert(!cb_logical_receive(&st, notes, sizeof notes));
+    uint8_t diag[7] = {1, 0, 0, 0, 0, 0, 0};
+    assert(!feed(CB_MSG_DIAG, diag, sizeof diag));
+    assert(!feed(CB_MSG_STATUS, (uint8_t[]){42}, 1));
+    assert(!cb_display_feed_lost(true, st.logical, last, 36.999));
+    assert(cb_display_feed_lost(true, st.logical, last, 37.0));
+    assert(cb_display_feed_lost(true, st.logical, last, 100.0));
+    /* Still negotiating or using legacy pixels: do not apply the logical
+       STATUS cadence; the old pixel refresh schedule remains unchanged. */
+    assert(!cb_display_feed_lost(false, true, last, 100.0));
+    assert(!cb_display_feed_lost(true, false, last, 100.0));
+    assert(cb_display_request(61, false, true) == 1);
+    /* A fresh logical session establishes a new receipt time. */
+    cb_logical_reset(&st);
+    assert(feed(CB_MSG_HELLO, (uint8_t[]){1, 3}, 2));
+    assert(feed(CB_MSG_PAGE, (uint8_t[]){10, 4, 4, 8, 0}, 5));
+    last = 105.0;
+    assert(!cb_display_feed_lost(true, st.logical, last, 111.0));
+    assert(cb_display_feed_lost(true, st.logical, last, 112.0));
+    st = saved;
+}
+
 static void test_split_bytes_and_pixel_rows_ignored(void) {
     uint8_t m[64]; size_t k = msg(m, CB_MSG_CURSOR, (uint8_t[]){0x10, 0x20}, 2);
     for (size_t i = 0; i < k; i++) {
@@ -173,6 +209,7 @@ static void test_engine(void) {
 int main(void) {
     cb_logical_reset(&st);
     test_request_and_hello();
+    test_logical_feed_watchdog();
     test_split_bytes_and_pixel_rows_ignored();
     test_page_title_markers();
     test_peaks_in_order_and_gaps();
@@ -180,6 +217,6 @@ int main(void) {
     test_phrase_bars_replace();
     test_transport_rack_kit();
     test_engine();
-    puts("Logical second-screen decoder: 7 groups passed.");
+    puts("Logical second-screen decoder: 8 groups passed.");
     return 0;
 }

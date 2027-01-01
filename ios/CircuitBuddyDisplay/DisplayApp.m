@@ -189,6 +189,7 @@ static NSString *endpointName(MIDIEndpointRef endpoint) {
     NSUInteger _session, _ticks;
     NSTimer *_heartbeat;
     BOOL _ready;
+    double _lastLogicalReceipt;
 }
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
@@ -252,6 +253,7 @@ static NSString *endpointName(MIDIEndpointRef endpoint) {
 - (void)resetPicture {
     _screen->timing = (CBDisplayTiming){0};
     _ready = NO;
+    _lastLogicalReceipt = 0;
     _ticks = 0;
     memset(&_screen->frameData,0,sizeof _screen->frameData);
     cb_logical_reset(&_screen->logical);
@@ -270,11 +272,21 @@ static NSString *endpointName(MIDIEndpointRef endpoint) {
     [self resetPicture];
     [_action setTitle:@"Connect FM-1" forState:UIControlStateNormal];
 }
+- (void)reconnect {
+    _retryPeer = _source; _retryAfter = NSProcessInfo.processInfo.systemUptime + 5;
+    [self detach];
+    [_action setTitle:@"Reconnecting to FM-1…" forState:UIControlStateNormal];
+}
 - (void)receive:(NSData *)data session:(NSUInteger)session received:(double)received {
     if (!_source || session != _session) return;
+    if (cb_display_feed_lost(_ready,_screen->logical.logical,_lastLogicalReceipt,timingNow())) {
+        [self reconnect]; return;
+    }
     BOOL wasKit = _screen->logical.page==11;
     double decodeStart = _screen->timingEnabled ? timingNow() : 0;
     unsigned changed = cb_logical_receive(&_screen->logical,data.bytes,data.length);
+    if (changed && _screen->logical.logical && received > _lastLogicalReceipt)
+        _lastLogicalReceipt = received;
     if (!_screen->logical.logical)
         changed |= cb_display_receive(&_screen->frameData,data.bytes,data.length);
     if (!changed) return;
@@ -294,11 +306,10 @@ static NSString *endpointName(MIDIEndpointRef endpoint) {
 - (void)start {
     if (_heartbeat) return;
     __weak DisplayController *weakSelf = self;
-    BOOL measure = _screen->timingEnabled;
     OSStatus status = MIDIClientCreate(CFSTR("CircuitBuddy Display"),NULL,NULL,&_client);
     if (status == noErr) status = MIDIInputPortCreateWithBlock(_client,CFSTR("Display in"),&_input,
         ^(const MIDIPacketList *packets, void *connection) {
-            double received = measure ? timingNow() : 0;
+            double received = timingNow();
             NSMutableData *bytes = [NSMutableData data];
             const MIDIPacket *p = &packets->packet[0];
             for (UInt32 i=0; i<packets->numPackets; i++, p=MIDIPacketNext(p))
@@ -328,7 +339,10 @@ static NSString *endpointName(MIDIEndpointRef endpoint) {
     }
     if (source != _source || destination != _destination) {
         [self detach];
-        if (source && source == _retryPeer && NSProcessInfo.processInfo.systemUptime < _retryAfter) return;
+        if (source && source == _retryPeer && NSProcessInfo.processInfo.systemUptime < _retryAfter) {
+            [_action setTitle:@"Reconnecting to FM-1…" forState:UIControlStateNormal];
+            return;
+        }
         if (source && MIDIPortConnectSource(_input,source,(void *)_session) == noErr) {
             _source = source; _destination = destination;
             [_action setTitle:@"Waiting for FM-1 display…" forState:UIControlStateNormal];
@@ -337,11 +351,9 @@ static NSString *endpointName(MIDIEndpointRef endpoint) {
     if (!_destination) return;
     /* A quick app restart can join a live BLE subscription after its only HELLO.
        Close that session and let the firmware's 4.5 s lease expire before reopening. */
-    if (!_ready && _ticks >= 4 && _screen->logical.updates && !_screen->logical.logical) {
-        _retryPeer = _source; _retryAfter = NSProcessInfo.processInfo.systemUptime + 5;
-        [self detach];
-        [_action setTitle:@"Reconnecting to FM-1…" forState:UIControlStateNormal];
-        return;
+    if (cb_display_feed_lost(_ready,_screen->logical.logical,_lastLogicalReceipt,timingNow()) ||
+        (!_ready && _ticks >= 4 && _screen->logical.updates && !_screen->logical.logical)) {
+        [self reconnect]; return;
     }
     int request = cb_display_request(_ticks++,_screen->logical.logical,_ready);
     if (request < 0) return;
