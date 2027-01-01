@@ -288,6 +288,82 @@ class DockDiagnosticsBrowser(unittest.TestCase):
                 server.shutdown()
                 worker.join()
 
+    def test_stalled_writes_timeout_without_losing_capture(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(WEB))
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with sync_playwright() as pw, pw.chromium.launch(
+                    executable_path=os.getenv("CB_BROWSER_EXECUTABLE") or None
+                ) as browser:
+                    for stall in ("start", "renew", "stop", "watchdog-stop"):
+                        with self.subTest(stall=stall):
+                            page = browser.new_page(accept_downloads=True)
+                            errors = []
+                            page.on("pageerror", lambda error: errors.append(str(error)))
+                            page.clock.install()
+                            page.add_init_script(FIXTURE)
+                            page.goto(f"http://127.0.0.1:{server.server_port}/dock-diagnostics.html")
+                            page.locator("#connect").click()
+                            page.locator("#start").click()
+                            expect(page.locator("#status")).to_contain_text("Trace active")
+                            page.evaluate("testRig.empty(1)")
+                            if stall in ("start", "watchdog-stop"):
+                                page.locator("#stop").click()
+                                expect(page.locator("#status")).to_have_text("Trace stopped")
+
+                            def snapshot():
+                                with page.expect_download() as download:
+                                    page.locator("#download").click()
+                                return download.value.path().read_bytes()
+
+                            before = snapshot()
+                            if stall == "watchdog-stop":
+                                page.locator("#start").click()
+                                expect(page.locator("#status")).to_contain_text("Waiting for diagnostic frames")
+                            page.evaluate("testRig.pending=true")
+                            if stall == "start":
+                                page.locator("#start").click()
+                                expect(page.locator("#status")).to_contain_text("Waiting for diagnostic frames")
+                            elif stall == "stop":
+                                page.locator("#stop").click()
+                            else:
+                                page.clock.fast_forward(7000 if stall == "watchdog-stop" else 2000)
+
+                            sent = page.evaluate("testRig.sent")
+                            self.assertTrue(page.evaluate("typeof testRig.resolve === 'function'"))
+                            self.assertEqual(sent[-1][6], 4 if stall in ("stop", "watchdog-stop") else 3)
+                            # Fake clock expiry must not depend on the pending GATT promise.
+                            page.clock.fast_forward(10000)
+                            expect(page.locator("#status")).to_contain_text("timed out", timeout=1000)
+                            expect(page.locator("#connect")).to_be_enabled()
+                            self.assertEqual(page.evaluate("testRig.sent"), sent)
+                            self.assertEqual(snapshot(), before)
+                            if stall in ("start", "watchdog-stop"):
+                                expect(page.locator("#download")).to_contain_text("previous")
+
+                            # Late settlement belongs to the retired link, even after reconnect.
+                            page.evaluate("testRig.pending=false; testRig.oldResolve=testRig.resolve")
+                            page.locator("#connect").click()
+                            page.locator("#start").click()
+                            page.evaluate("testRig.empty(0,0,2)")
+                            expect(page.locator("#status")).to_contain_text("Trace active")
+                            fresh = snapshot()
+                            page.evaluate("testRig.oldResolve()")
+                            expect(page.locator("#status")).to_contain_text("Trace active")
+                            self.assertEqual(snapshot(), fresh)
+                            self.assertEqual(json.loads(fresh)["session"], 2)
+                            page.locator("#stop").click()
+                            expect(page.locator("#status")).to_have_text("Trace stopped")
+                            self.assertEqual(errors, [])
+                            page.close()
+            finally:
+                server.shutdown()
+                worker.join()
+
     def test_export_distinguishes_partial_tail_from_observed_empty_queue(self):
         from playwright.sync_api import expect, sync_playwright
 

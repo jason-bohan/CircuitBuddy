@@ -1,7 +1,7 @@
 import {MIDI_SERVICE,MIDI_CHAR,traceRequest,BleTraceDecoder,describeEvent} from "./dock-diagnostics.js";
 const $=id=>document.getElementById(id);
 let link=null,connecting=false,connectEpoch=0,frames=[],count=0,session=null,last=null,gaps=0,localLost=0,remoteLost=0;
-const LIMIT=4096;
+const LIMIT=4096,WRITE_TIMEOUT_MS=4000;
 let previousTrace=false;  // retained export while a requested replacement has no accepted frame
 // Only an accepted same-session empty frame shows the firmware queue was
 // empty at that observed boundary. This is not a flush or completion receipt.
@@ -63,7 +63,15 @@ async function write(l,enabled){
   if(link!==l || !l.ready)return;
   // No note, CC, project or storage messages are ever sent by this page.
   const bytes=traceRequest(enabled,Math.floor(performance.now()));
-  await l.characteristic.writeValueWithoutResponse(bytes);
+  // Web Bluetooth exposes a promise even for a write without response.
+  // Never queue another write behind one that has stopped settling. The
+  // caller retires this link; a late settlement cannot revive it.
+  let timer;
+  const timeout=new Promise((_,reject)=>{
+    timer=setTimeout(()=>reject(new Error("diagnostic write timed out — trace retained")),WRITE_TIMEOUT_MS);
+  });
+  try{await Promise.race([l.characteristic.writeValueWithoutResponse(bytes),timeout]);}
+  finally{clearTimeout(timer);}
 }
 $("connect").onclick=async()=>{
   if(link||connecting)return;
@@ -95,14 +103,16 @@ $("start").onclick=async()=>{
   try{
     await write(l,true);if(link!==l||!l.capturing)return;
     l.timer=setInterval(async()=>{
-      if(link!==l||!l.capturing||l.busy)return;
+      if(link!==l||!l.capturing)return;
       if(performance.now()-l.lastFrame>6000){
+        if(l.busy){retire(l,"Bluetooth: diagnostic write timed out — trace retained");return;}
         clearInterval(l.timer);l.capturing=false;l.busy=true;
-        try{await write(l,false);}catch{/* lease expires */}
+        try{await write(l,false);}catch(e){retire(l,"Bluetooth: "+e.message);}
         finally{l.busy=false;}
         if(link===l){$("status").textContent="No diagnostic frames — check the FM-1 firmware and dock connection.";paint();}
         return;
       }
+      if(l.busy)return;
       l.busy=true;try{await write(l,true);}catch(e){retire(l,"Bluetooth: "+e.message);}
       finally{l.busy=false;paint();}
     },2000);
@@ -115,7 +125,7 @@ $("stop").onclick=async()=>{
   // A keepalive might already be in flight; disconnect if busy so the
   // 4.5-second firmware lease expires without another request.
   if(l.busy){retire(l,"Trace stopped — Bluetooth disconnected; retained events remain available.");return;}
-  l.busy=true;paint();
+  l.busy=true;$("status").textContent="Stopping trace…";paint();
   try{await write(l,false);if(link===l)$("status").textContent="Trace stopped";}
   catch(e){retire(l,"Bluetooth: "+e.message);}
   finally{l.busy=false;paint();}
