@@ -198,31 +198,59 @@ class ProtectedPreviousPCM(prior.ProtectedPriorPCM):
                 if missing:
                     files = dict(files)
                     del files[5]
-                with patch.object(self, "projects", frozen), patch.object(chain, "SyntheticCard", RetentionCard):
-                    c = self.cold(files, named=False)
-                c.card.accept_writes = True
-                start = len(c.hub_log)
-                c.fm1_tap("SEL")
-                c.pump(18000)
-                self.assertEqual(c.fm1_value("ns_open"), 6)
-                self.assertEqual(c.fm1_value("ns_notes"), 0)
-                self.assertIsNone(self.last_cutoff(start))
-                self.assertFalse(c.card.native_writes)
-                self.assertFalse(c.card.writes)
-                if missing:
-                    self.initiate_previous(c)
-                    c.pump(80000)
-                    self.assertEqual(c.fm1_value("ns_open"), 6)
-                    self.assertEqual(c.fm1_value("ns_notes"), 0)
-                    self.assertIsNone(self.last_cutoff(start))
-                    self.assertFalse(c.card.native_writes)
-                    self.assertFalse(c.card.writes)
-                else:
-                    self.assert_previous_a(c, files)
-                self.assertTrue(c.card.projects[5] == frozen[5])
-                self.assertFalse(any(way == "F->R" and msg and 0xc0 <= msg[0] <= 0xcf
-                                     for _, way, msg in c.hub_log[start:]))
-                c.close()
+                self.assert_incomplete_b(frozen, files, protected=not missing)
+
+    def test_cold_recovery_with_torn_files(self):
+        cuts = {}
+        projects, complete = self.media(cuts)
+        # All B directory entries survived. Give the peer the damaged bytes
+        # so transport CRCs are correct and the content checks must catch it.
+        for slot, kind in ((6, "Parts"), (7, "Knobs"), (8, "Title")):
+            with self.subTest(torn=kind):
+                name, raw = complete[slot]
+                # Short final write, or B title header with A's stale native
+                # CRC, text and checksum still in the first sector.
+                torn = raw[:-1] if slot != 8 else raw[:52] + complete[4][1][52:]
+                self.assertTrue(torn != raw)
+                self.assert_incomplete_b(projects, {**complete, slot: (name, torn)}, damaged=slot)
+
+        # No B sidecars yet. A's protected native source keeps its name and
+        # declared size, but part of the first sector never reached storage.
+        frozen, files = cuts[6]
+        name, raw = files[5]
+        torn = raw[:256] + b"\xff" * 256 + raw[512:]
+        self.assertTrue(torn != raw)
+        self.assert_incomplete_b(frozen, {**files, 5: (name, torn)}, protected=False)
+
+    def assert_incomplete_b(self, frozen, files, *, protected=True, damaged=None):
+        with patch.object(self, "projects", frozen), patch.object(chain, "SyntheticCard", RetentionCard):
+            c = self.cold(files, named=False)
+        c.card.accept_writes = True
+        start = len(c.hub_log)
+        before = len(c.card.reads)
+        c.fm1_tap("SEL")
+        c.pump(18000)
+        if damaged is not None:
+            self.assertIn((5, 7, damaged), c.card.reads[before:])
+        self.assertEqual(c.fm1_value("ns_open"), 6)
+        self.assertEqual(c.fm1_value("ns_notes"), 0)
+        self.assertIsNone(self.last_cutoff(start))
+        self.assertFalse(c.card.native_writes)
+        self.assertFalse(c.card.writes)
+        if not protected:
+            self.initiate_previous(c)
+            c.pump(80000)
+            self.assertEqual(c.fm1_value("ns_open"), 6)
+            self.assertEqual(c.fm1_value("ns_notes"), 0)
+            self.assertIsNone(self.last_cutoff(start))
+            self.assertFalse(c.card.native_writes)
+            self.assertFalse(c.card.writes)
+        else:
+            self.assert_previous_a(c, files)
+        self.assertTrue(c.card.projects[5] == frozen[5])
+        self.assertFalse(any(way == "F->R" and msg and 0xc0 <= msg[0] <= 0xcf
+                             for _, way, msg in c.hub_log[start:]))
+        c.close()
 
     def assert_previous_a(self, c, files):
         start = self.initiate_previous(c)

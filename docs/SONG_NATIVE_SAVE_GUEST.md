@@ -44,7 +44,7 @@ experimental within this local devkit build. It has no upstream assignment.
 | 3 | guest to host | Terminal status and CRC, echoing that request |
 
 Status 0 means full write and sync. Errors carry zero CRC. Codes are
-1 rejected, 2 reserved for confirmed Save Lock, 3 busy, 4 canceled,
+1 rejected, 2 Save Lock, 3 busy, 4 canceled,
 5 I/O or timeout and 6 identity changed. A timeout after dispatch or
 identity change can leave the project changed. Never retry automatically.
 While READY is outstanding, Main rechecks admission on each poll. If it
@@ -61,6 +61,51 @@ after timeout or any post-dispatch error. A second observed write to the
 same file before completion invalidates the first CRC. A failed repeat
 sync overrides earlier success. These checks cover the instrumented call
 sites only. They cannot undo a write or recover an older revision.
+
+## Save Lock on the private 5706 guest
+
+The [Rhythm manual](https://userguides.novationmusic.com/hc/en-gb/articles/25494352755730-Circuit-Rhythm-appendix)
+describes holding Shift and Save at power-on to toggle the lock.
+`save_lock.py` boots two fresh guests from the same disposable card seed,
+releases both switches and probes stopped pack 2, slot 0. It never sends
+confirmation. The normal boot should reply READY. The Shift+Save boot
+should reply with status 2 and zero CRC.
+
+In the paired trial the stock permission word stayed at `0x0F`. Field 2
+of the project observer at `save + 0x18` changed from `0x6281C` to
+`0x6281D`. The stock SAVE branch tests that low bit at `0x0804ED98`.
+The guest checks permission before the first tap. An invalid observer
+(`0xFFFFFFFF`) or missing general permission still returns generic
+rejection. This observation is specific to the pinned build and does
+not verify persistence across boots on owner hardware.
+
+## Interrupted combined SAVE in the linked host
+
+The test hub handles the USB detach event before the disconnected poll
+path stops running. A new connection to the same pack and project cannot
+inherit permission from the old link.
+
+| Detach point | What the host knows |
+| --- | --- |
+| READY, before confirmation | Permission expired. No native SAVE was sent. |
+| Confirmation sent, no result | Native outcome unknown. Do not replay SAVE. |
+| Success reported, readback footer missing | Native bytes unverified. Do not publish Buddy files. |
+
+`test_native_save_disconnect.py` reconnects the simulated USB host and
+delivers stale replies. Check that the frozen name and snapshot pages
+are released, no new request goes out and no Buddy file is written.
+`test_song_native_save_handshake_hub.py` also injects terminal refusals.
+Only an explicit status 2 displays “Rhythm Save Lock”. A refused probe
+leaves the draft editable. A refusal after confirmation drops the frozen
+copy and a late success cannot start readback.
+
+For cold recovery, `test_protected_previous_pcm_identity.py` supplies
+damaged files with valid transport checksums. The presence of Parts,
+Knobs and Title directory entries does not establish a complete revision.
+Current must refuse incomplete B. Explicit Previous may use verified A
+without rewriting B's native project. If A's protected source is damaged,
+Previous must refuse too. This models recovered bytes on disposable media.
+It does not establish FAT or SD controller behavior during power loss.
 
 ## File sessions and live sequence memory
 
@@ -125,6 +170,7 @@ python3 -I "$sdk/tools/syx.py" unpack "$stock_syx" "$work/5706.bin"
 python3 "$model/build_guest.py" "$sdk" "$work/5706.bin" "$work/guest.bin"
 python3 "$model/preserve.py" "$stage" "$stage/rhythm.bin" "$renode"
 python3 "$model/preserve.py" "$stage" "$work/guest.bin" "$renode" --interrupt
+python3 "$model/save_lock.py" "$stage" "$work/guest.bin" "$renode"
 python3 "$model/exercise.py" "$stage" "$work/guest.bin" "$renode"
 python3 "$model/joined_guest.py" "$stage" "$work/guest.bin" "$renode"
 python3 -B -m unittest discover -s tests/firmware -p 'test_song_native_save*.py'
